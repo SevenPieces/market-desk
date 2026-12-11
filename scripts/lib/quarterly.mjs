@@ -50,6 +50,29 @@ function derivesChannelNamed(reasoning) {
   return typeof reasoning === 'string' && CHANNEL_CUES.test(reasoning);
 }
 
+/**
+ * The figure a phrase is actually comparing: the number just after its
+ * comparator ("below 3.0"), else its last figure. Index names in the 9.8 tape
+ * (S&P 500, Nasdaq 100, Nikkei 225, CSI 300, STOXX 600) carry numbers that are
+ * not the threshold (F-1).
+ */
+function thresholdFigure(text) {
+  const value = String(text ?? '');
+  const figures = [...value.matchAll(/-?\d+(?:[.,]\d+)?/g)].map((match) => ({
+    value: Number(match[0].replace(',', '.')),
+    index: match.index ?? 0,
+  }));
+  if (figures.length === 0) return null;
+  const comparator = /\b(?:below|under|less\s+than|at\s+or\s+below|above|over|more\s+than|at\s+or\s+above|at|exactly|equal(?:s|\s+to)?)\b/i.exec(
+    value,
+  );
+  if (comparator !== null) {
+    const after = figures.find((figure) => figure.index >= (comparator.index ?? 0) + comparator[0].length);
+    if (after !== undefined) return after.value;
+  }
+  return figures[figures.length - 1].value;
+}
+
 /** The numeric figures in a phrase, normalized for comparison. */
 function figuresIn(text) {
   return new Set(
@@ -93,10 +116,8 @@ function derivesFalsifierConsistent(proposition, falsifier) {
 
   const propositionFigures = figuresIn(proposition);
   const falsifierFigures = figuresIn(falsifier);
-  const propositionNumbers = [...propositionFigures].map(Number);
-  const falsifierNumbers = [...falsifierFigures].map(Number);
-  const propositionFigure = Number.isFinite(propositionNumbers[0]) ? propositionNumbers[0] : null;
-  const falsifierFigure = Number.isFinite(falsifierNumbers[0]) ? falsifierNumbers[0] : null;
+  const propositionFigure = thresholdFigure(proposition);
+  const falsifierFigure = thresholdFigure(falsifier);
   const differentFigure =
     propositionFigures.size > 0 &&
     falsifierFigures.size > 0 &&

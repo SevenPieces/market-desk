@@ -676,3 +676,54 @@ test('a bare "at" threshold and an exact-value proposition are handled as contra
     'the unit-figure control stays consistent',
   );
 });
+
+
+test('an exact-value instrument claim uses the threshold figure, not the index-name digits (F-1)', () => {
+  const audit = (proposition, falsifier) =>
+    QUARTERLY.judgementAudit({
+      claims: [
+        {
+          id: 'claim-f1',
+          kind: 'claim',
+          state: 'settled',
+          proposition,
+          falsifier,
+          reasoning: 'Asset prices are the channel: the discount rate reprices the index.',
+          outcome: true,
+        },
+      ],
+    })[0].falsifierConsistent;
+
+  assert.equal(
+    audit('The S&P 500 closed at 5123.45', 'The S&P 500 closed below 5100'),
+    true,
+    'the S&P 500 exact-value threshold is 5123.45, not the index-name 500',
+  );
+  assert.equal(
+    audit('Nasdaq 100 closed at 18000', 'Nasdaq 100 closed below 17900'),
+    true,
+    'the Nasdaq 100 exact-value threshold is 18000, not the index-name 100',
+  );
+  assert.equal(
+    audit('Nikkei 225 closed at 39100', 'Nikkei 225 closed below 39000'),
+    true,
+    'the Nikkei 225 exact-value threshold is 39100, not the index-name 225',
+  );
+  assert.equal(
+    audit('The CPI closed at 3.0', 'The CPI closed below 2.9'),
+    true,
+    'the no-index-number control stays consistent',
+  );
+
+  // Same-side and opposite controls are unchanged.
+  assert.equal(
+    audit('The S&P 500 closed above 5100', 'The S&P 500 closed below 5000'),
+    true,
+    'the opposite-side control stays consistent',
+  );
+  assert.equal(
+    audit('CPI below 3.0', 'CPI below 3.1'),
+    false,
+    'the same-side weaker control stays inconsistent',
+  );
+});

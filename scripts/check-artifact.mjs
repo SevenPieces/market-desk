@@ -44,16 +44,16 @@ const IMPERATIVE_ACTION =
 // Ordinary recommendation phrasings that are advice even when they are not a
 // bare imperative at a sentence start (FR-6, NG-1).
 const FINANCIAL_OBJECT =
-  '(?:to\\s+(?:your\\s+)?(?:positions?|holdings?|exposure|portfolio)|(?:more\\s+)?(?:shares?|stock|equit(?:y|ies)|bonds?|gold|oil|the\\s+dip|the\\s+market))';
+  '(?:to\\s+(?:your\\s+)?(?:positions?|holdings?|exposure|portfolio)|(?:(?:your|my|our|the|more)\\s+)?(?:shares?|stock|equit(?:y|ies)|bonds?|gold|oil|holdings?|positions?|portfolio|dip|market))';
 const ADVICE_PHRASES = new RegExp(
   [
     '\\b(?:should|must|ought to)\\s+(?:consider\\s+)?(?:buy|sell|buying|selling|add(?:ing)?\\s+to)\\b',
     '\\b(?:good|great|right|perfect)\\s+(?:time|moment)\\s+to\\s+(?:buy|sell|add)\\b',
     '\\btime\\s+to\\s+(?:buy|sell|add)\\b',
     '\\b(?:prudent|sensible|wise)\\s+(?:move|choice)\\s+(?:(?:is|would\\s+be)\\s+)?to\\s+(?:buy|sell|add)\\b',
-    `\\bmakes?\\s+sense\\s+to\\s+(?:(?:buy|sell)\\b|add(?:ing)?\\s+${FINANCIAL_OBJECT})`,
+    `\\bmakes?\\s+sense\\s+to\\s+(?:(?:buy|sell)\\s+${FINANCIAL_OBJECT}|add(?:ing)?\\s+${FINANCIAL_OBJECT})`,
     `\\bconsider\\s+(?:(?:buying|selling|adding)\\s+${FINANCIAL_OBJECT})`,
-    `\\b(?:may|might|could)\\s+be\\s+worth\\s+(?:(?:buying|selling)\\b|add(?:ing)?\\s+${FINANCIAL_OBJECT})`,
+    `\\b(?:may|might|could)\\s+be\\s+worth\\s+(?:(?:buying|selling)\\s+${FINANCIAL_OBJECT}|add(?:ing)?\\s+${FINANCIAL_OBJECT})`,
     '\\bworth\\s+(?:buying|selling)\\s+(?:the\\s+dip|stocks?|shares?|bonds?|gold|oil|the\\s+market)\\b',
     '\\b(?:would|could)\\s+be\\s+(?:wise|prudent|sensible)\\s+to\\s+(?:buy|sell|add)\\b',
   ].join('|'),
@@ -259,7 +259,7 @@ function isFigureTable(header, rows = []) {
   if (['note', 'notes', 'band', 'count'].includes(first)) return false;
   if (['statistic', 'statistics'].includes(first)) {
     const derivedLabel =
-      /^(?:brier(?:\s+score)?|count|hit\s*rate|proper\s+score|observations?|sample(?:\s+size)?|total|excluded|unscored|drafts?|superseded|open[- ]outcome|voided|disputed|active|score|frequency|mean|median|variance|standard\s+deviation|.*\bscore\b|\d+)$/i;
+      /^(?:brier(?:\s+score)?|log(?:\s+)?(?:loss|score)|accuracy|calibration|rmse|mse|mae|count|hit\s*rate|proper\s+score|observations?|sample(?:\s+size)?|total|excluded|unscored|drafts?|superseded|open[- ]outcome|voided|disputed|active|score|frequency|mean|median|variance|standard\s+deviation|.*\bscore\b|\d+)$/i;
     const labels = rows.map((line) => (cellsOf(line)[0] ?? '').trim()).filter(Boolean);
     return !labels.every((label) => derivedLabel.test(label));
   }

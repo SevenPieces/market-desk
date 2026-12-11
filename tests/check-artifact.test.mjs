@@ -588,7 +588,7 @@ test('common recommendation phrasings are refused while a market description pas
   for (const statement of [
     'One should consider buying the dip.',
     'The prudent move is to buy stocks.',
-    'It makes sense to sell here.',
+    'It makes sense to sell your holdings here.',
   ]) {
     assertRejected(runCheck(`${dailySample()}\n${statement}\n`), `advice phrasing: ${statement}`);
   }
@@ -806,4 +806,37 @@ test('an A.5 expectation line with no expected content is refused (E-4)', () => 
   const withExpected =
     '- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: a 25bp cut in March; scored: no.';
   assertAccepted(runCheck(`${dailySample()}\n${withExpected}\n`), 'an A.5 line with a real expected value');
+});
+
+
+test('non-financial "makes sense to buy/sell" and "worth selling" pass while financial ones fail (F-2)', () => {
+  for (const statement of [
+    'It makes sense to buy a licence.',
+    'It makes sense to sell the division.',
+    'It may be worth selling the old equipment.',
+  ]) {
+    assertAccepted(runCheck(`${dailySample()}\n${statement}\n`), `non-financial phrasing: ${statement}`);
+  }
+
+  for (const statement of [
+    'It makes sense to buy stocks.',
+    'It may be worth selling holdings.',
+    'It makes sense to add to positions.',
+  ]) {
+    assertRejected(runCheck(`${dailySample()}\n${statement}\n`), `financial advice phrasing: ${statement}`);
+  }
+});
+
+test('derived Statistic/Value tables with Log loss or Accuracy pass; a quoted market one fails (F-3)', () => {
+  const logLoss = `${dailySample()}\n| Statistic | Value |\n|---|---|\n| Log loss | 0.34 |\n`;
+  assertAccepted(runCheck(logLoss), 'a derived Log loss statistic table');
+
+  const accuracy = `${dailySample()}\n| Statistic | Value |\n|---|---|\n| Accuracy | 0.78 |\n`;
+  assertAccepted(runCheck(accuracy), 'a derived Accuracy statistic table');
+
+  const brier = `${dailySample()}\n| Statistic | Value |\n|---|---|\n| Brier score | 0.12 |\n`;
+  assertAccepted(runCheck(brier), 'a derived Brier score table');
+
+  const quoted = `${dailySample()}\n| Statistic | Value |\n|---|---|\n| S&P 500 | 5123.45 |\n`;
+  assertRejected(runCheck(quoted), 'a quoted market statistic without attribution');
 });
