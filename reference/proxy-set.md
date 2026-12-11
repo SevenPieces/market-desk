@@ -6,7 +6,7 @@ The proxy set is the market exposure layer of [FR-26](../docs/design/market-desk
 
 - The first run proposes five to seven public indices spanning global and China markets. Five is the minimum and seven the maximum.
 - The proposed set is S&P 500, Nasdaq 100, STOXX 600 and Nikkei 225 for global markets, and CSI 300 and Hang Seng for China markets.
-- Every index is a public index named in the 9.8 tape; no private basket, fund holding or personal instrument enters the set.
+- Every index is a public index; the set is five to seven public indices spanning global and China markets (FR-26), and it is not restricted to the 9.8 tape instruments, so a public index outside the tape (for example FTSE 100 or ChiNext) may be included. No private basket, fund holding or personal instrument enters the set.
 - The proxy set is a proxy for exposure, never the reader's holdings: it describes which markets are watched, not what the reader owns.
 - Readers confirm or adjust the proposal. A valid set is five to seven unique public indices that span both global and China markets; a set outside that bound, with a duplicate index or missing a market, is refused.
 - The set is a named proxy basket of the record model (FR-27): it is stored as a record when the reader confirms it, and adjusting it writes a new record rather than editing the old one.

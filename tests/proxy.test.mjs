@@ -350,3 +350,24 @@ test('the proxy set still rejects the size, duplicate, single-market and kind vi
   assert.equal(wrongKind.valid, false, 'a non-public-index kind is invalid');
   assert.ok(wrongKind.problems.some((problem) => /not-a-public-index/i.test(problem)));
 });
+
+
+test('an empty proxy set does not produce a complete transmission map (A-14)', () => {
+  const map = PROXY.transmissionMap({ indices: [] });
+  assert.equal(map.count, 0);
+  assert.equal(map.complete, false, 'an empty set is not a complete transmission map');
+});
+
+test('a whitespace-padded duplicate proxy name is refused (A-17)', () => {
+  const result = PROXY.validateProxySet({
+    indices: [
+      { name: 'S&P 500', market: 'global', kind: 'public_index' },
+      { name: 'S&P 500 ', market: 'global', kind: 'public_index' },
+      { name: 'FTSE 100', market: 'global', kind: 'public_index' },
+      { name: 'CSI 300', market: 'china', kind: 'public_index' },
+      { name: 'ChiNext', market: 'china', kind: 'public_index' },
+    ],
+  });
+  assert.equal(result.valid, false, 'the padded duplicate is not a second unique index');
+  assert.ok(result.problems.some((problem) => /duplicate/i.test(problem)));
+});

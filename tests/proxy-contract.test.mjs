@@ -357,3 +357,19 @@ test('the module proposes exactly the documented proxy set', async () => {
 
   assert.deepEqual(names, EXPECTED_INDICES);
 });
+
+
+test('proxy-set.md states the five-to-seven public-index span and does not require tape membership (A-18)', () => {
+  const document = read('../reference/proxy-set.md');
+  const text = normalize(document);
+
+  assert.match(text, /(five to seven|five-seven|5 to 7|5-7)/i, 'the five-to-seven bound');
+  assert.match(text, /public index/i, 'the indices are public indices');
+  assert.match(text, /global/i, 'the set spans global markets');
+  assert.match(text, /china/i, 'the set spans China markets');
+  assert.doesNotMatch(
+    text,
+    /(every|each)\s+index[^.]{0,120}(named\s+in\s+the\s+9\.8\s+tape|9\.8\s+tape\s+instrument)/i,
+    'the document no longer claims every index is a 9.8 tape instrument',
+  );
+});

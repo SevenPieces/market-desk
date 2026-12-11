@@ -1443,3 +1443,58 @@ test('a reading keyed to one claim settles only that claim (H-14)', () => {
     undefined,
   );
 });
+
+
+test('a published reading without a boolean outcome does not settle (A-16)', () => {
+  const claim = acceptedClaim({ id: 'claim-outcome-shape' });
+
+  const stringOutcome = PRACTICE.settleClaim({
+    claim,
+    now: RUN_START,
+    reading: { status: 'published', outcome: 'yes', value: '3.1 per cent' },
+  });
+  assert.notEqual(stringOutcome.status, 'settled', 'a string outcome does not settle');
+  assert.notEqual(stringOutcome.claim.state, 'settled');
+
+  const missingOutcome = PRACTICE.settleClaim({
+    claim,
+    now: RUN_START,
+    reading: { status: 'published', value: '3.1 per cent' },
+  });
+  assert.notEqual(missingOutcome.status, 'settled', 'a missing outcome does not settle');
+  assert.notEqual(missingOutcome.claim.state, 'settled');
+
+  const report = CALIBRATION.calibrationReport({
+    claims: [stringOutcome.claim, missingOutcome.claim],
+  });
+  assert.equal(report.totalResolved, 0, 'no malformed outcome enters calibration');
+
+  const booleanOutcome = PRACTICE.settleClaim({
+    claim,
+    now: RUN_START,
+    reading: { status: 'published', outcome: true, value: '3.1 per cent' },
+  });
+  assert.equal(booleanOutcome.status, 'settled');
+  assert.equal(booleanOutcome.claim.outcome, true);
+  assert.equal(booleanOutcome.claim.state, 'settled');
+});
+
+test('disputing the same claim twice does not reuse the record id (A-20)', () => {
+  const settled = PRACTICE.settleClaim({
+    claim: acceptedClaim({ id: 'claim-dispute-twice' }),
+    now: RUN_START,
+    reading: published(),
+  }).claim;
+
+  const first = PRACTICE.disputeClaim({ claim: settled, evidence: { ...EVIDENCE }, now: RUN_START });
+  const second = PRACTICE.disputeClaim({
+    claim: first.claim,
+    evidence: { ...EVIDENCE },
+    now: addDays(RUN_START, 1),
+  });
+
+  if (second.disputed === false) return; // refusing a second dispute is also acceptable
+  assert.ok(second.record, 'the second dispute is recorded');
+  assert.notEqual(second.record.id, first.record.id, 'the two dispute records keep distinct ids');
+  assert.equal(new Set([first.record.id, second.record.id]).size, 2);
+});

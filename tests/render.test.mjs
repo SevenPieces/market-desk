@@ -46,8 +46,15 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import { tapeRow } from '../scripts/lib/market.mjs';
+import { TAPE_INSTRUMENTS } from '../scripts/lib/parameters.mjs';
+import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
 import { createFigure, createItem } from '../scripts/lib/contract.mjs';
 import { renderArtifact, renderArchive } from '../scripts/lib/render.mjs';
 import * as PRACTICE from '../scripts/lib/practice.mjs';
@@ -121,25 +128,15 @@ function makeArtifact(overrides = {}) {
     date: DATE,
     timeZone: 'Asia/Shanghai',
     generatedAt: '2026-12-09T12:05:00Z',
-    marketSummary: [
-      tapeRow({
-        instrument: 'S&P 500',
-        status: 'open',
-        value: 5123.45,
-        asOf: '2026-12-09T15:00:00+08:00',
-        source: 'Example Market Data',
-        publicationTime: '2026-12-09T15:00:00+08:00',
-      }),
-      tapeRow({
-        instrument: 'Nasdaq 100',
+    marketSummary: tapeSummaryRows({
+      'S&P 500': { status: 'open', value: 5123.45 },
+      'Nasdaq 100': {
         status: 'closed',
         lastClose: 18000.25,
-        asOf: '2026-12-09T15:00:00+08:00',
-        source: 'Example Market Data',
         publicationTime: '2026-12-09T14:00:00+08:00',
-      }),
-      tapeRow({ instrument: 'copper', status: 'unavailable' }),
-    ],
+      },
+      copper: { status: 'unavailable' },
+    }),
     clearedBarCount: 6,
     items: makeItems(),
     carry: { count: 2, items: ['dev-3', 'dev-4'] },
@@ -175,7 +172,7 @@ test('a daily artifact renders a dated Markdown + self-contained HTML pair', () 
 
   assert.match(rendered.html, /^<!doctype html>/i);
   assert.match(rendered.html, /<style[\s>]/i, 'CSS is inline');
-  assert.deepEqual(rendered.measures, ['S&P 500', 'Nasdaq 100', 'copper']);
+  assert.deepEqual(rendered.measures, [...TAPE_INSTRUMENTS], 'the twenty tape instruments keep the 9.8 order');
   assert.match(rendered.fileNames.markdown, /^2026-12-09-daily\.md$/);
   assert.match(rendered.fileNames.html, /^2026-12-09-daily\.html$/);
 });
@@ -200,7 +197,7 @@ test('the same measures appear in the same order across runs', () => {
     }),
   );
   assert.deepEqual(first.measures, second.measures);
-  assert.deepEqual(first.measures, ['S&P 500', 'Nasdaq 100', 'copper']);
+  assert.deepEqual(first.measures, [...TAPE_INSTRUMENTS]);
   assert.ok(first.html.indexOf('S&P 500') < first.html.indexOf('Nasdaq 100'));
   assert.ok(first.html.indexOf('Nasdaq 100') < first.html.indexOf('copper'));
 });
@@ -686,4 +683,97 @@ test('a settled practice claim renders a whole-percent confidence and Settled: y
     .find((line) => /Claim:/.test(line));
   assert.match(projectedLine, /Confidence: 70%/);
   assert.match(projectedLine, /Settled: yes/);
+});
+
+
+const DAILY_GATE_CLI = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
+
+function dailyRow(instrument) {
+  return tapeRow({
+    instrument,
+    status: 'open',
+    value: 100,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+  });
+}
+
+function dailyGateAccepts(markdown) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-daily-shape-'));
+  try {
+    const file = path.join(dir, 'daily.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [DAILY_GATE_CLI, '--check', file], { encoding: 'utf8' })
+      .status === 0;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** True when the renderer refuses the artifact or the rendered Markdown fails the gate. */
+function dailyStructureRejected(artifact) {
+  let rendered = null;
+  try {
+    rendered = renderArtifact(artifact);
+  } catch (error) {
+    return error instanceof TypeError;
+  }
+  return !dailyGateAccepts(rendered.markdown);
+}
+
+test('the daily structure is enforced: instrument set, item cap and carry cap (A-15)', () => {
+  assert.equal(
+    dailyStructureRejected(makeArtifact({ marketSummary: [dailyRow('S&P 500')] })),
+    true,
+    'a one-instrument summary is refused',
+  );
+  assert.equal(
+    dailyStructureRejected(
+      makeArtifact({ marketSummary: [dailyRow('S&P 500'), dailyRow('S&P 500')] }),
+    ),
+    true,
+    'a duplicate instrument is refused',
+  );
+
+  const sixItems = Array.from({ length: 6 }, (_, index) =>
+    urlItem('https://example.com/a', { id: `dev-${index + 1}`, headline: `Headline ${index + 1}` }),
+  );
+  assert.equal(dailyStructureRejected(makeArtifact({ items: sixItems })), true, 'six items are refused');
+
+  assert.equal(
+    dailyStructureRejected(
+      makeArtifact({ carry: { count: 6, items: ['a', 'b', 'c', 'd', 'e', 'f'] } }),
+    ),
+    true,
+    'a carry queue of six is refused',
+  );
+});
+
+test('a valid daily carries the twenty tape instruments in 9.8 order (A-15)', () => {
+  const artifact = makeArtifact({
+    marketSummary: TAPE_INSTRUMENTS.map((instrument) => dailyRow(instrument)),
+    items: [],
+    carry: { count: 0, items: [] },
+  });
+  const rendered = renderArtifact(artifact);
+
+  assert.deepEqual(rendered.measures, [...TAPE_INSTRUMENTS], 'the twenty instruments keep the 9.8 order');
+  assert.equal(dailyGateAccepts(rendered.markdown), true, 'the valid daily passes the static gate');
+});
+
+test('an archive path cannot inject a second Markdown link (A-19)', () => {
+  const archive = renderArchive({
+    entries: [
+      {
+        date: '2026-12-09',
+        cadence: 'daily',
+        title: 'Daily',
+        htmlPath: 'archive/2026-12-09-daily.html',
+        markdownPath: '/a)[x](javascript:alert(1)',
+      },
+    ],
+  });
+  assert.doesNotMatch(archive.markdown, /\[x\]\(javascript:/i, 'no second link is created');
+  assert.doesNotMatch(archive.markdown, /\]\(\s*javascript:/i, 'no javascript: link target is emitted');
 });

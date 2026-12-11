@@ -50,18 +50,44 @@ function derivesChannelNamed(reasoning) {
   return typeof reasoning === 'string' && CHANNEL_CUES.test(reasoning);
 }
 
+/** The numeric figures in a phrase, normalized for comparison. */
+function figuresIn(text) {
+  return new Set(
+    (String(text ?? '').match(/-?\d+(?:[.,]\d+)?/g) ?? []).map((figure) =>
+      figure.replace(',', '.'),
+    ),
+  );
+}
+
 /**
- * Whether a falsifier is consistent with the proposition: it names the same
- * subject or figure, so it can actually refute the proposition rather than
- * talking about something else.
+ * Whether a falsifier is consistent with the proposition: it shares the
+ * proposition's subject and states a genuinely different expected figure or
+ * condition, so it can actually refute the proposition. "below 3.0" against a
+ * falsifier of "3.1" is consistent (a different expected figure); "Fed" against
+ * "The Fed will cut" is not (no different condition).
  */
 function derivesFalsifierConsistent(proposition, falsifier) {
   if (typeof falsifier !== 'string' || falsifier.trim().length === 0) return false;
   const propositionTokens = keyTokens(proposition);
-  for (const token of keyTokens(falsifier)) {
-    if (propositionTokens.has(token)) return true;
-  }
-  return false;
+  const falsifierTokens = keyTokens(falsifier);
+  const shared = [...falsifierTokens].filter((token) => propositionTokens.has(token));
+
+  const propositionFigures = figuresIn(proposition);
+  const falsifierFigures = figuresIn(falsifier);
+  const differentFigure =
+    propositionFigures.size > 0 &&
+    falsifierFigures.size > 0 &&
+    [...falsifierFigures].some((figure) => !propositionFigures.has(figure));
+  if (differentFigure) return true;
+
+  const extra = [...falsifierTokens].filter(
+    (token) => !propositionTokens.has(token) && !/^\d/.test(token),
+  );
+  const opposite =
+    /\b(?:not|no|never|instead|rather|below|above|under|over|lower|higher|absent|fails?|contradicts?|wrong)\b/i.test(
+      falsifier,
+    );
+  return shared.length > 0 && (extra.length > 0 || opposite);
 }
 
 /**
@@ -153,18 +179,23 @@ export function subscriptionReview({ subscriptions = [] } = {}) {
  * neither kind is scored.
  */
 export function expectationComparison({ expectations = [] } = {}) {
-  const entries = expectations.map((expectation) =>
-    Object.freeze({
+  const entries = expectations.map((expectation) => {
+    const outcome = expectation.outcome ?? null;
+    // An absent outcome is not a comparison at all: null === null is not a
+    // match (FR-14/A.5).
+    const compared = outcome !== null;
+    return Object.freeze({
       holder: expectation.holder,
       basis: expectation.basis ?? '',
       asOf: expectation.asOf ?? '',
       recordedAt: expectation.recordedAt ?? null,
       expected: expectation.expected ?? null,
-      outcome: expectation.outcome ?? null,
-      matched: expectation.outcome === expectation.expected,
+      outcome,
+      compared,
+      matched: compared && outcome === expectation.expected,
       scored: false,
-    }),
-  );
+    });
+  });
   return Object.freeze({
     recorded: entries.length,
     entries: Object.freeze(entries),

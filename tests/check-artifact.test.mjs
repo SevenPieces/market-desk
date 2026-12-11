@@ -50,6 +50,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { tapeMarkdownRows } from './helpers/tape-fixture.mjs';
+
 const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
 
 const DATE = '2026-12-09';
@@ -71,9 +73,19 @@ Cleared the bar: 6.
 
 | Instrument | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
 |---|---|---|---|---|---|
-| S&P 500 | open | 5123.45 | Example Market Data | ${DATE} 15:00 | ${DATE} 15:00 |
-| Nikkei 225 | closed | 39100.50 | Example Market Data | ${DATE} 14:00 | ${DATE} 15:00 |
-| copper | unavailable | — | — | — | — |
+${tapeMarkdownRows({
+  date: DATE,
+  overrides: {
+    'S&P 500': { status: 'open', value: 5123.45, publishedDisplay: `${DATE} 15:00`, asOfDisplay: `${DATE} 15:00` },
+    'Nikkei 225': {
+      status: 'closed',
+      value: 39100.50,
+      publishedDisplay: `${DATE} 14:00`,
+      asOfDisplay: `${DATE} 15:00`,
+    },
+    copper: { status: 'unavailable', value: '—', source: '—', publishedDisplay: '—', asOfDisplay: '—' },
+  },
+}).join('\n')}
 
 ## Selected items
 
@@ -372,4 +384,57 @@ test('an escaped pipe cannot hide a bare figure from the attribution check (A-3)
 
   const attributed = `${dailySample()}\n${header}\n| CPI | 2.4 | percent \\| core | Example Statistics Office | 2026-12-09 07:00 | 2026-12-09 07:00 |\n`;
   assertAccepted(runCheck(attributed), 'a valid escaped-pipe row with attribution');
+});
+
+
+test('the header Date is read only from the header block and must be a real date (A-11)', () => {
+  const withoutHeaderDate = dailySample()
+    .split('\n')
+    .filter((line) => !line.startsWith('- Date:'))
+    .join('\n');
+  const smuggled = `${withoutHeaderDate}\n## Claim invitation\n\n- Date: ${DATE}\n`;
+  assertRejected(runCheck(smuggled), 'a header Date supplied only from a section body');
+
+  const impossible = dailySample().replace(`- Date: ${DATE}`, '- Date: 2026-13-99');
+  assertRejected(runCheck(impossible), 'an impossible header date');
+});
+
+test('ordinary recommendation phrasings are refused while a market description passes (A-12)', () => {
+  assertRejected(
+    runCheck(`${dailySample()}\nInvestors should buy the dip.\n`),
+    'recommendation with "should buy"',
+  );
+  assertRejected(
+    runCheck(`${dailySample()}\nIt is a good time to buy stocks.\n`),
+    'recommendation with "a good time to buy"',
+  );
+  assertAccepted(
+    runCheck(`${dailySample()}\nStocks sell off into the close.\n`),
+    'a descriptive market move',
+  );
+});
+
+test('an unlabelled forecast and an expectation with no values are refused (A-13)', () => {
+  assertRejected(
+    runCheck(`${dailySample()}\nThe desk forecasts a 25bp cut.\n`),
+    'an unlabelled forecast',
+  );
+  assertRejected(
+    runCheck(
+      `${dailySample()}\n- Informed expectation — holder: —; basis: —; as of: —; recorded: —; scored: no.\n`,
+    ),
+    'an expectation whose fields are all blank',
+  );
+
+  const examplesDir = fileURLToPath(new URL('../examples/', import.meta.url));
+  const files = [
+    'sample-bilingual.md',
+    'sample-daily.md',
+    'sample-monthly.md',
+    'sample-quarterly.md',
+    'sample-weekly.md',
+    'sample-yearly.md',
+  ].map((name) => path.join(examplesDir, name));
+  const result = spawnSync(process.execPath, [CLI_PATH, '--check', ...files], { encoding: 'utf8' });
+  assert.equal(result.status, 0, `the examples must still pass: ${result.stdout}${result.stderr}`);
 });

@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 
 import { REQUIRED_SECTIONS } from './lib/contract.mjs';
+import { TAPE_INSTRUMENTS } from './lib/parameters.mjs';
 import { isTimestamp, toMillis } from './lib/time.mjs';
 
 const DAILY_SECTIONS = REQUIRED_SECTIONS.daily;
@@ -40,6 +41,10 @@ const ACTION_PHRASES =
 // "stocks sell off" and the compound "sell-off" are not advice.
 const IMPERATIVE_ACTION =
   /(?:^|[.!?]\s+|[-*]\s+)(?:buy|sell)(?![\w-])/im;
+// Ordinary recommendation phrasings that are advice even when they are not a
+// bare imperative at a sentence start (FR-6, NG-1).
+const ADVICE_PHRASES =
+  /\b(?:should|must|ought to)\s+(?:buy|sell)\b|\b(?:good|great|right|perfect)\s+(?:time|moment)\s+to\s+(?:buy|sell)\b|\btime\s+to\s+(?:buy|sell)\b/i;
 const SETTLED_FACT_PHRASES =
   /\b(?:has been confirmed|is confirmed|confirmed that|settled fact|settled that)\b/i;
 
@@ -118,11 +123,31 @@ function sectionContent(lines) {
   return sections;
 }
 
+/** The leading header block: the lines before the first `##` section heading. */
+function headerBlock(lines) {
+  const firstSection = lines.findIndex((line) => /^##\s/.test(line));
+  return firstSection < 0 ? lines : lines.slice(0, firstSection);
+}
+
+/** A real calendar date in `YYYY-MM-DD` form. */
+function isRealDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (match === null) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
 /** The header fields, or the list of header problems. */
 function checkHeader(lines) {
+  const header = headerBlock(lines);
   const read = (label) => {
     const prefix = `- ${label}:`;
-    const line = lines.find((candidate) => candidate.trim().startsWith(prefix));
+    const line = header.find((candidate) => candidate.trim().startsWith(prefix));
     return line === undefined ? null : line.trim().slice(prefix.length).trim();
   };
   const problems = [];
@@ -132,7 +157,7 @@ function checkHeader(lines) {
   const correctionDue = read('Correction due');
   if (cadence === null) problems.push('header-cadence');
   else if (!KNOWN_CADENCES.includes(cadence.toLowerCase())) problems.push('header-cadence');
-  if (date === null || !/^\d{4}-\d{2}-\d{2}$/.test(date)) problems.push('header-date');
+  if (date === null || !isRealDate(date)) problems.push('header-date');
   if (timeZone !== 'Asia/Shanghai') problems.push('header-time-zone');
   if (correctionDue === null || !(correctionDue === 'none' || /^\d{4}-\d{2}-\d{2}$/.test(correctionDue))) {
     problems.push('header-correction-due');
@@ -245,10 +270,23 @@ function checkFigures(lines) {
 function checkActionLanguage(lines) {
   const problems = [];
   for (const [index, line] of lines.entries()) {
-    const match = line.match(ACTION_PHRASES) ?? line.match(IMPERATIVE_ACTION);
+    const match =
+      line.match(ACTION_PHRASES) ?? line.match(IMPERATIVE_ACTION) ?? line.match(ADVICE_PHRASES);
     if (match) problems.push(`recommendation-language (line ${index + 1}: "${match[0].trim()}")`);
   }
   return problems;
+}
+
+// A narrowly scoped forecast trigger: a desk/system/reader subject with a
+// forecast verb, or "is/are forecast to". General news prose that merely uses
+// the word forecast is not treated as an unlabelled expectation.
+const FORECAST_TRIGGER =
+  /\b(?:the desk|the system|the reader)\b[^.]{0,60}\b(?:forecasts?|projects?|predicts?|anticipates?)\b|\b(?:is|are)\s+forecast\s+to\b/i;
+const PLACEHOLDER_VALUE = /^[—–-]+$/;
+
+/** Whether a line looks like an expectation statement worth checking. */
+function isExpectationCandidate(line) {
+  return /expect/i.test(line) || FORECAST_TRIGGER.test(line);
 }
 
 /** Every expectation line is labelled and names holder, basis, as-of and recorded. */
@@ -256,7 +294,7 @@ function checkExpectations(lines, cadence) {
   const problems = [];
   for (const [index, line] of lines.entries()) {
     if (/^#{1,6}\s/.test(line)) continue;
-    if (!/expect/i.test(line)) continue;
+    if (!isExpectationCandidate(line)) continue;
     const labelled =
       EXPECTATION_LABELS.test(line) &&
       /holder:/i.test(line) &&
@@ -266,6 +304,17 @@ function checkExpectations(lines, cadence) {
     if (!labelled) {
       problems.push(`unlabelled-expectation (line ${index + 1})`);
       continue;
+    }
+    const fieldValue = (name) => {
+      const match = line.match(new RegExp(`${name}:\\s*([^;]*)`, 'i'));
+      return match === null ? '' : match[1].trim();
+    };
+    const placeholders = ['holder', 'basis', 'as of', 'recorded'].filter((name) => {
+      const value = fieldValue(name);
+      return value.length === 0 || PLACEHOLDER_VALUE.test(value);
+    });
+    if (placeholders.length > 0) {
+      problems.push(`unlabelled-expectation (line ${index + 1})`);
     }
     // An expectation recorded after the event it concerns is not a forecast
     // recorded before the event (FR-8); checked whenever both times parse.
@@ -354,6 +403,37 @@ function checkQuietDay(text) {
   return problems;
 }
 
+/** The daily structural limits: the fixed tape, the item cap and the carry cap. */
+function checkDailyStructure(lines, cadence, sections) {
+  const problems = [];
+  if (cadence !== 'daily') return problems;
+
+  for (const block of tableBlocks(lines)) {
+    if (block.length < 2) continue;
+    const header = cellsOf(block[0]);
+    const instrumentAt = headerIndex(header, 'instrument');
+    const statusAt = headerIndex(header, 'status');
+    if (instrumentAt < 0 || statusAt < 0) continue;
+    const names = block.slice(2).map((line) => cellsOf(line)[instrumentAt] ?? '');
+    if (
+      names.length !== TAPE_INSTRUMENTS.length ||
+      names.some((name, index) => name !== TAPE_INSTRUMENTS[index])
+    ) {
+      problems.push('daily-tape-instruments');
+    }
+  }
+
+  const selected = sections.get('Selected items') ?? '';
+  const itemCount = (selected.match(/^###\s+\d+\./gm) ?? []).length;
+  if (itemCount > 5) problems.push(`too-many-selected-items (${itemCount})`);
+
+  const carry = /Carry queue:\s*(\d+)\s+item/i.exec(lines.join('\n'));
+  if (carry !== null && Number(carry[1]) > 5) {
+    problems.push(`carry-queue-over-cap (${carry[1]})`);
+  }
+  return problems;
+}
+
 function checkArtifact(text) {
   const lines = text.split('\n');
   const { problems: headerProblems, correctionDue, cadence } = checkHeader(lines);
@@ -363,6 +443,7 @@ function checkArtifact(text) {
     ...headerProblems,
     ...sectionProblems,
     ...checkHeadingSet(lines, requiredSections, correctionDue),
+    ...checkDailyStructure(lines, cadence, sections),
     ...checkCorrections(correctionDue, sections),
     ...checkFigures(lines),
     ...checkActionLanguage(lines),

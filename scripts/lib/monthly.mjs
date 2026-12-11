@@ -15,7 +15,12 @@
 import { DOMAINS } from './parameters.mjs';
 import { createRecord } from './records.mjs';
 import { buildTrendView } from './trend.mjs';
-import { practiceExposure, proxyTable, transmissionMap } from './proxy.mjs';
+import {
+  practiceExposure,
+  proxyTable,
+  transmissionMap,
+  validateProxySet,
+} from './proxy.mjs';
 import { isTimestamp, toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -221,11 +226,17 @@ function learningProgress({ learning }) {
 
 function claimsDueNextMonth({ claims, monthKey }) {
   const nextKey = nextMonthKey(monthKey);
+  // Only claims that are still unresolved can fall due; a settled, voided,
+  // superseded or disputed claim that resolves next month is already resolved
+  // (FR-13).
+  const resolvedStates = new Set(['settled', 'voided', 'superseded', 'disputed']);
   const entries = (Array.isArray(claims) ? claims : [])
     .filter(
       (claim) =>
         claim !== null &&
         typeof claim === 'object' &&
+        !resolvedStates.has(claim.state) &&
+        claim.resolved !== true &&
         safeMonthKey(claim.resolutionTime) === nextKey,
     )
     .map((claim) =>
@@ -289,6 +300,14 @@ export function buildMonthlyArtifact({
   const moves = proxy !== null && typeof proxy === 'object' && Array.isArray(proxy.moves)
     ? proxy.moves
     : [];
+  // A supplied proxy set is the FR-26 five-to-seven public indices spanning
+  // global and China; the tables are built only for a valid set.
+  if (proxy !== null && typeof proxy === 'object' && Array.isArray(proxy.indices)) {
+    const validation = validateProxySet({ indices });
+    if (!validation.valid) {
+      throw new TypeError(`invalid proxy set: ${validation.problems.join('; ')}`);
+    }
+  }
   const revision = modelRevisionSection({ modelRevision, monthKey });
 
   const sections = Object.freeze({

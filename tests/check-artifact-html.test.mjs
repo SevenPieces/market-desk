@@ -34,6 +34,7 @@ import { buildWeeklyArtifact } from '../scripts/lib/weekly.mjs';
 import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
 import { buildQuarterlyArtifact } from '../scripts/lib/quarterly.mjs';
 import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
+import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact-html.mjs', import.meta.url));
 const EXAMPLES = fileURLToPath(new URL('../examples/', import.meta.url));
@@ -74,23 +75,17 @@ function assertFail(result, label) {
   assert.match(result.stdout, /FAIL/);
 }
 
-function renderedHtmlByCadence() {
-  const daily = {
+/** The daily artifact fixture shared by the gate tests. */
+function dailyArtifact() {
+  return {
     cadence: 'daily',
     date: DATE,
     timeZone: 'Asia/Shanghai',
     generatedAt: `${DATE}T09:00:00+08:00`,
-    marketSummary: [
-      tapeRow({
-        instrument: 'S&P 500',
-        status: 'open',
-        value: 5123.45,
-        source: 'Example Market Data',
-        publicationTime: `${DATE}T15:00:00+08:00`,
-        asOf: `${DATE}T15:00:00+08:00`,
-      }),
-      tapeRow({ instrument: 'copper', status: 'unavailable' }),
-    ],
+    marketSummary: tapeSummaryRows({
+      'S&P 500': { status: 'open', value: 5123.45 },
+      copper: { status: 'unavailable' },
+    }),
     clearedBarCount: 1,
     items: [],
     carry: { count: 0, items: [] },
@@ -100,6 +95,10 @@ function renderedHtmlByCadence() {
     claimInvitation: 'About one or two claims a week, chosen by the reader.',
     corrections: null,
   };
+}
+
+function renderedHtmlByCadence() {
+  const daily = dailyArtifact();
 
   const weekly = buildWeeklyArtifact({
     date: DATE,
@@ -256,5 +255,42 @@ test('an unquoted status class on a void or self-closing tag passes the gate, wh
   assertFail(
     runGate([writeHtml(t, 'void-status-danger.html', unknown)]),
     'an unquoted unknown status class on a void tag',
+  );
+});
+
+
+test('the gate rejects external assets through other tags and entity-encoded attributes (A-9)', (t) => {
+  const base = renderedHtmlByCadence().daily;
+  const fixtures = [
+    ['video-src', '<video src="https://example.com/movie.mp4"></video>'],
+    ['audio-src', '<audio src="https://example.com/sound.mp3"></audio>'],
+    ['source-srcset', '<source srcset="https://example.com/image.png 1x">'],
+    ['object-data', '<object data="https://example.com/object"></object>'],
+    ['embed-src', '<embed src="https://example.com/plugin">'],
+    ['img-srcset', '<img srcset="https://example.com/image.png 1x">'],
+    ['poster-attr', '<video poster="https://example.com/poster.png"></video>'],
+    ['background-attr', '<div background="https://example.com/background.png"></div>'],
+    ['entity-img-src', '<img src="&#104;ttps://example.com/image.png">'],
+    ['entity-class', '<span class="&#115;tatus-danger">x</span>'],
+  ];
+  for (const [label, markup] of fixtures) {
+    const html = base.replace('</main>', `${markup}</main>`);
+    assertFail(runGate([writeHtml(t, `external-${label}.html`, html)]), `external asset via ${label}`);
+  }
+});
+
+test('a due Corrections heading sits inside a section panel (A-10)', () => {
+  const rendered = renderArtifact({
+    ...dailyArtifact(),
+    corrections: ['An earlier figure was wrong; corrected figure is 5123.45.'],
+  });
+  const html = rendered.html;
+  const heading = html.indexOf('<h2>Corrections</h2>');
+  assert.ok(heading >= 0, 'the rendered daily carries a Corrections heading');
+  const lastSectionOpen = html.lastIndexOf('<section', heading);
+  const lastSectionClose = html.lastIndexOf('</section>', heading);
+  assert.ok(
+    lastSectionOpen > lastSectionClose,
+    'the Corrections heading is inside a <section> element, not appended after the last panel',
   );
 });

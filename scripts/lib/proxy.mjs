@@ -70,7 +70,9 @@ function assess(indices) {
     problems.push(`size-out-of-range (${list.length}; expected five to seven)`);
   }
   const names = list.map((index) => index?.name);
-  const validNames = names.filter((name) => typeof name === 'string' && name.trim().length > 0);
+  const validNames = names
+    .filter((name) => typeof name === 'string' && name.trim().length > 0)
+    .map((name) => name.trim());
   if (new Set(validNames).size !== validNames.length) problems.push('duplicate-index');
   for (const index of list) {
     if (index === null || typeof index !== 'object') {
@@ -207,7 +209,11 @@ export function transmissionMap({ indices } = {}) {
     });
   });
   const count = mechanisms.reduce((total, entry) => total + entry.transmissions.length, 0);
-  return Object.freeze({ complete: true, count, mechanisms: Object.freeze(mechanisms) });
+  return Object.freeze({
+    complete: list.length > 0,
+    count,
+    mechanisms: Object.freeze(mechanisms),
+  });
 }
 
 /**

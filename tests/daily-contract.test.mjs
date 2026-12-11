@@ -55,6 +55,7 @@ import fs from 'node:fs';
 
 import { SPINE, TAPE_INSTRUMENTS } from '../scripts/lib/parameters.mjs';
 import { renderArtifact } from '../scripts/lib/render.mjs';
+import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
 
 const DAILY_SECTIONS = [
   'Market summary',
@@ -457,16 +458,7 @@ test('renderArtifact renders a settled claim with its stated confidence in Markd
     date: '2026-12-09',
     timeZone: 'Asia/Shanghai',
     generatedAt: '2026-12-09T12:00:00Z',
-    marketSummary: [
-      {
-        instrument: 'S&P 500',
-        status: 'open',
-        value: 5123.45,
-        source: 'Example Market Data',
-        publicationTime: '2026-12-09T15:00:00+08:00',
-        asOf: '2026-12-09T15:00:00+08:00',
-      },
-    ],
+    marketSummary: tapeSummaryRows({ 'S&P 500': { status: 'open', value: 5123.45 } }),
     clearedBarCount: 1,
     items: [],
     retries: [],

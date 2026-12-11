@@ -379,3 +379,28 @@ test('the rendered yearly artifact passes the shared static gate', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('an expectation with no recorded outcome is not counted as matched (A-7)', () => {
+  const artifact = buildYearlyArtifact({
+    date: '2026-12-11',
+    year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    recordedAt: '2026-12-11T09:00:00+08:00',
+    calibration: {
+      systemExpectations: [
+        {
+          id: 'expectation-1',
+          proposition: 'CPI prints at or above 3 per cent.',
+          basis: 'recorded observations',
+          asOf: '2026-11-01T00:00:00+08:00',
+          recorded: '2026-10-30T00:00:00+08:00',
+          expected: null,
+          outcome: null,
+        },
+      ],
+    },
+  });
+  const review = artifact.sections['Annual calibration review'];
+  assert.equal(review.systemExpectations.entries[0].matched, false, 'no outcome is not a match');
+  assert.equal(review.systemExpectations.matchedCount, 0);
+});

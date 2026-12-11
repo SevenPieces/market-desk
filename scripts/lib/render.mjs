@@ -8,6 +8,7 @@
  * network, no external asset and no I/O at render time.
  */
 import { DECLARED_TIME_ZONE, REQUIRED_SECTIONS } from './contract.mjs';
+import { TAPE_INSTRUMENTS } from './parameters.mjs';
 
 // Adapted from the family renderer's HTML-escape chain; see reuse.md (same escape order keeps rendered HTML safe).
 function escapeHtml(value) {
@@ -110,10 +111,20 @@ function blockText(value) {
     .replace(/([\[\]()!])/g, '\\$1');
 }
 
+/** Percent-encode the Markdown-hostile characters in a link target. */
+function markdownHref(href) {
+  return href
+    .replace(/[()\[\]]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E');
+}
+
 /** A Markdown link when the target is safe, otherwise the plain label text. */
 function markdownLink(label, url) {
   const href = safeHref(url);
-  return href === null ? inlineText(label) : `[${inlineText(label)}](${href})`;
+  return href === null
+    ? inlineText(label)
+    : `[${inlineText(label)}](${markdownHref(href)})`;
 }
 
 function linkMarkdown(label, url) {
@@ -268,9 +279,9 @@ function correctionsMarkdown(corrections) {
 
 function correctionsHtml(corrections) {
   if (!Array.isArray(corrections) || corrections.length === 0) return '';
-  return `<h2>Corrections</h2>${corrections
+  return `<section>\n<h2>Corrections</h2>${corrections
     .map((entry) => `<p>${escapeHtml(entry)}</p>`)
-    .join('')}`;
+    .join('')}\n</section>`;
 }
 
 function baseRateCell(rate) {
@@ -1730,7 +1741,27 @@ export function renderArtifact(artifact = {}) {
   }
   const date = artifact.date;
   const timeZone = artifact.timeZone ?? DECLARED_TIME_ZONE;
-  const measures = artifact.marketSummary.map((row) => row.instrument);
+  // The daily tape is fixed: the twenty 9.8 instruments in order, up to five
+  // selected items, and a carry queue capped at five (FR-4, FR-11, FR-38).
+  const tapeRows = Array.isArray(artifact.marketSummary) ? artifact.marketSummary : [];
+  const instrumentNames = tapeRows.map((row) => row?.instrument);
+  if (
+    instrumentNames.length !== TAPE_INSTRUMENTS.length ||
+    instrumentNames.some((name, index) => name !== TAPE_INSTRUMENTS[index])
+  ) {
+    throw new TypeError(
+      'daily market summary must list the twenty tape instruments in 9.8 order, without duplicates',
+    );
+  }
+  const selectedItems = Array.isArray(artifact.items) ? artifact.items : [];
+  if (selectedItems.length > 5) {
+    throw new TypeError(`daily selected items are capped at five, saw ${selectedItems.length}`);
+  }
+  const carryCount = artifact.carry?.count ?? 0;
+  if (carryCount > 5 || (Array.isArray(artifact.carry?.items) && artifact.carry.items.length > 5)) {
+    throw new TypeError(`daily carry queue is capped at five, saw ${carryCount}`);
+  }
+  const measures = instrumentNames;
 
   const markdownLines = [
     `# Market Desk — Daily — ${inlineText(date)}`,
@@ -1760,7 +1791,6 @@ export function renderArtifact(artifact = {}) {
     ),
     '',
   ];
-  const carryCount = artifact.carry?.count ?? 0;
   const carryItems = Array.isArray(artifact.carry?.items) ? artifact.carry.items : [];
   markdownLines.push(
     'This artifact is not trimmed to meet a reading-time target; a heavy day may run longer.',

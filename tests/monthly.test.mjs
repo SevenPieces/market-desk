@@ -528,3 +528,62 @@ test('the monthly regime check and comparisons attribute every numeric figure (A
     assert.ok(table.header.some((cell) => /as[\s-]?of/i.test(cell)), 'trend view: numeric rows carry an As of column');
   }
 });
+
+
+test('claims due next month lists only unresolved claims (A-6)', () => {
+  const nextMonth = '2027-01-10T09:00:00+08:00';
+  const section = artifact({
+    claims: [
+      {
+        id: 'claim-active',
+        state: 'active',
+        proposition: 'CPI prints at or above 3 per cent.',
+        resolutionTime: nextMonth,
+        settlingSource: 'US Bureau of Labor Statistics',
+      },
+      {
+        id: 'claim-settled',
+        state: 'settled',
+        proposition: 'Payrolls below 150,000.',
+        resolutionTime: nextMonth,
+        settlingSource: 'US Bureau of Labor Statistics',
+      },
+      {
+        id: 'claim-voided',
+        state: 'voided',
+        proposition: 'A GDP print below zero.',
+        resolutionTime: nextMonth,
+        settlingSource: 'US Bureau of Economic Analysis',
+      },
+      {
+        id: 'claim-superseded',
+        state: 'superseded',
+        proposition: 'A Brent close above 90 dollars.',
+        resolutionTime: nextMonth,
+        settlingSource: 'Example Market Data',
+      },
+    ],
+  }).sections['Claims due next month'];
+
+  assert.equal(section.count, 1, 'only the active claim is due next month');
+  assert.deepEqual(section.entries.map((entry) => entry.claimId), ['claim-active']);
+});
+
+test('buildMonthlyArtifact refuses an invalid proxy set (A-14)', () => {
+  assert.throws(
+    () => artifact({ proxy: { indices: [] } }),
+    (error) => error instanceof TypeError && /proxy/i.test(String(error.message)),
+    'an empty proxy set is refused',
+  );
+
+  const twelve = Array.from({ length: 12 }, (_, position) => ({
+    name: position % 2 === 0 ? `Global index ${position}` : `China index ${position}`,
+    market: position % 2 === 0 ? 'global' : 'china',
+    kind: 'public_index',
+  }));
+  assert.throws(
+    () => artifact({ proxy: { indices: twelve } }),
+    (error) => error instanceof TypeError && /proxy/i.test(String(error.message)),
+    'a twelve-index proxy set is refused',
+  );
+});

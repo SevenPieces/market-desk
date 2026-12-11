@@ -211,9 +211,16 @@ export function biasNote({ claims = [] } = {}) {
  */
 export function claimCountNote({ claims = [] } = {}) {
   if (!Array.isArray(claims)) throw new TypeError('claimCountNote requires an array');
+  // Only claims count: a reasoning entry or any other FR-27 kind is not an
+  // accepted claim (FR-21, FR-14's claim-record note).
+  const claimRecords = claims.filter(
+    (claim) => claim !== null && typeof claim === 'object' && claim.kind === 'claim',
+  );
   return Object.freeze({
+    // Every record in the period was recorded; only claims are accepted
+    // (a reasoning entry or another FR-27 kind is not an accepted claim, FR-21).
     recorded: claims.length,
-    accepted: claims.filter((claim) => claim !== null && claim.state !== 'draft').length,
+    accepted: claimRecords.filter((claim) => claim.state !== 'draft').length,
     selfSelected: true,
   });
 }

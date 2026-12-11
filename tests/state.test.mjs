@@ -629,17 +629,26 @@ test('a cap-reaching finishRun persists the uncovered period as a durable gap re
   const done = STATE.finishRun({ desk, run: run.run, period });
   assert.deepEqual(done.uncovered, period.uncovered, 'finishRun still returns the uncovered period');
 
+  // finishRun's API return keeps the caller's period, while the persisted gap
+  // record states the uncovered instants in the declared +08:00 zone (A-21).
+  const declaredZone = (value) =>
+    new Date(Date.parse(value) + 8 * 60 * 60 * 1000).toISOString().replace(/Z$/, '+08:00');
+  const declaredGap = {
+    start: declaredZone(period.uncovered.start),
+    end: declaredZone(period.uncovered.end),
+  };
+
   const gaps = STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record');
   assert.equal(gaps.length, 1, 'the uncovered period is persisted as one gap record');
   assert.equal(gaps[0].cadence, 'daily');
   assert.equal(gaps[0].state, 'open');
-  assert.deepEqual(gaps[0].uncovered, period.uncovered);
+  assert.deepEqual(gaps[0].uncovered, declaredGap);
 
   // The stated gap survives a fresh open of the same records directory.
   const reopened = STATE.openDesk({ recordsDir: desk.recordsDir });
   const persisted = STATE.readRecords({ desk: reopened }).filter((record) => record.kind === 'gap_record');
   assert.equal(persisted.length, 1, 'the gap survives a later read');
-  assert.deepEqual(persisted[0].uncovered, period.uncovered);
+  assert.deepEqual(persisted[0].uncovered, declaredGap);
 
   // A run with nothing uncovered records no gap.
   const uncapped = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW2 });
@@ -842,4 +851,28 @@ test('a long invalid completion-marker value is echoed only as a bounded prefix'
     echoedPrefix <= 40,
     `at most 40 characters of the bad value are echoed (got ${echoedPrefix})`,
   );
+});
+
+
+test('persisted completion markers and uncovered gap instants use the declared +08:00 zone (A-21)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'declared-zone-gap') });
+  const marker = '2026-12-01T12:00:00+08:00';
+  const now = '2026-12-05T12:00:00+08:00';
+
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker });
+  const run = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now });
+  assert.equal(run.acquired, true);
+  const period = runPeriod({ cadence: 'daily', now, marker });
+  assert.equal(period.capped, true);
+  STATE.finishRun({ desk, run: run.run, period });
+
+  const rawMarkers = JSON.parse(fs.readFileSync(desk.paths.markers, 'utf8'));
+  assert.match(String(rawMarkers.daily), /\+08:00$/, 'the completion marker is declared-zone');
+
+  const gap = STATE.readRecords({ desk }).find((record) => record.kind === 'gap_record');
+  assert.ok(gap, 'the uncovered period is persisted as a gap record');
+  assert.match(String(gap.createdAt), /\+08:00$/, 'the gap createdAt is declared-zone');
+  assert.match(String(gap.uncovered.start), /\+08:00$/, 'the uncovered start is declared-zone');
+  assert.match(String(gap.uncovered.end), /\+08:00$/, 'the uncovered end is declared-zone');
 });

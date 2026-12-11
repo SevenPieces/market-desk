@@ -435,18 +435,21 @@ export function readUncoveredPeriods({ desk } = {}) {
 export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {}) {
   const file = desk.paths.markers;
   const stored = assertStateObject(file, readJson(file, {}), 'completion markers');
-  const next = { ...stored, [cadence]: marker };
+  // The declared zone is Asia/Shanghai: persisted markers keep the correct
+  // instant in +08:00 rather than the UTC `Z` form (A.8, parameters.md).
+  const persistedMarker = isTimestamp(marker) ? declaredZoneTimestamp(marker) : marker;
+  const next = { ...stored, [cadence]: persistedMarker };
 
   if (uncovered !== undefined) {
     const periods = isPlainObject(stored.uncovered) ? { ...stored.uncovered } : {};
     if (uncovered === null) delete periods[cadence];
-    else periods[cadence] = uncovered;
+    else periods[cadence] = declaredZonePeriod(uncovered);
     if (Object.keys(periods).length > 0) next.uncovered = periods;
     else delete next.uncovered;
   }
 
   writeJsonAtomic(file, next);
-  return { cadence, marker };
+  return { cadence, marker: persistedMarker };
 }
 
 /**
@@ -456,9 +459,10 @@ export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {})
  * The marker still advances only on completion.
  */
 export function finishRun({ desk, run, period } = {}) {
-  const marker = period.end;
+  const marker = isTimestamp(period.end) ? declaredZoneTimestamp(period.end) : period.end;
+  const uncovered = period.uncovered ? declaredZonePeriod(period.uncovered) : null;
   try {
-    if (period.uncovered) {
+    if (uncovered) {
       writeRecord({
         desk,
         record: {
@@ -466,7 +470,7 @@ export function finishRun({ desk, run, period } = {}) {
           state: 'open',
           cadence: run.cadence,
           marker,
-          uncovered: period.uncovered,
+          uncovered,
           createdAt: marker,
         },
       });
@@ -475,13 +479,15 @@ export function finishRun({ desk, run, period } = {}) {
       desk,
       cadence: run.cadence,
       marker,
-      uncovered: period.uncovered ?? null,
+      uncovered,
     });
     clearFailedRunState(desk, run.cadence);
   } finally {
     releaseLock({ desk, run });
   }
-  return { completed: true, marker, uncovered: period.uncovered ?? null };
+  // The persisted forms are in the declared zone; the API return keeps the
+  // caller's covered period unchanged.
+  return { completed: true, marker: period.end, uncovered: period.uncovered ?? null };
 }
 
 /**
@@ -526,6 +532,26 @@ export function failRun({ desk, run, reason, stoppedAt } = {}) {
 export function abortRun({ desk, run } = {}) {
   releaseLock({ desk, run });
   return { aborted: true, run: run.id };
+}
+
+/** Render one instant in the declared zone (+08:00) rather than UTC `Z`. */
+function declaredZoneTimestamp(value) {
+  const text = String(value ?? '');
+  // An instant already written in the declared zone keeps its exact
+  // representation (no millisecond field is invented).
+  if (text.endsWith('+08:00')) return text;
+  const millis = toMillis(value, 'timestamp');
+  const shifted = new Date(millis + 8 * 60 * 60 * 1000).toISOString();
+  return `${shifted.slice(0, -1)}+08:00`;
+}
+
+function declaredZonePeriod(uncovered) {
+  if (!isPlainObject(uncovered)) return uncovered;
+  return {
+    ...uncovered,
+    start: isTimestamp(uncovered.start) ? declaredZoneTimestamp(uncovered.start) : uncovered.start,
+    end: isTimestamp(uncovered.end) ? declaredZoneTimestamp(uncovered.end) : uncovered.end,
+  };
 }
 
 function recordsLogPath(desk) {

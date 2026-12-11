@@ -320,3 +320,15 @@ test('an unscored reasoning entry is never counted in calibration', () => {
     0,
   );
 });
+
+
+test('the claim count note excludes unscored reasoning entries (A-8)', () => {
+  const note = CALIBRATION.claimCountNote({
+    claims: [
+      { id: 'entry-1', kind: 'reasoning_entry', state: 'recorded', scored: false },
+      { id: 'claim-1', kind: 'claim', state: 'active', scored: true },
+    ],
+  });
+  assert.equal(note.recorded, 2, 'both records were recorded');
+  assert.equal(note.accepted, 1, 'only the claim counts as an accepted claim');
+});

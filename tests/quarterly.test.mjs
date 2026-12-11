@@ -397,3 +397,59 @@ test('the expectation comparison states when none was recorded', () => {
   assert.deepEqual(comparison.entries, []);
   assert.match(comparison.statement, /none (was )?recorded/i);
 });
+
+
+test('an expectation with no recorded outcome is not matched (A-7)', () => {
+  const comparison = QUARTERLY.expectationComparison({
+    expectations: [
+      {
+        holder: 'informed',
+        basis: 'published consensus',
+        asOf: IN_QUARTER,
+        recordedAt: IN_QUARTER,
+        expected: null,
+        outcome: null,
+      },
+    ],
+  });
+  assert.equal(comparison.entries[0].matched, false, 'null === null is not a match');
+});
+
+test('the judgement audit treats a numeric contradiction as a consistent falsifier (A-22)', () => {
+  const makeClaim = (overrides) =>
+    PRACTICE.settleClaim({
+      claim: PRACTICE.assessClaim({
+        id: overrides.id,
+        proposition: overrides.proposition,
+        settlingSource: { name: 'US Bureau of Labor Statistics', consultable: true },
+        resolutionTime: IN_QUARTER,
+        confidence: 0.7,
+        reasoning: overrides.reasoning,
+        falsifier: overrides.falsifier,
+        now: IN_QUARTER,
+      }).claim,
+      now: IN_QUARTER_LATE,
+      reading: { status: 'published', outcome: true, value: '2.4 per cent' },
+    }).claim;
+
+  const numeric = makeClaim({
+    id: 'claim-numeric',
+    proposition: 'US CPI prints below 3.0 per cent in February',
+    reasoning: 'Inflation is the channel: shelter costs push CPI below 3 per cent.',
+    falsifier: '3.1',
+  });
+  const numericAudit = QUARTERLY.judgementAudit({ claims: [numeric] })[0];
+  assert.equal(numericAudit.channelNamed, true);
+  assert.equal(numericAudit.falsifierConsistent, true, 'a different figure refutes the proposition');
+  assert.equal(numericAudit.adequate, true);
+
+  const subjectOnly = makeClaim({
+    id: 'claim-subject',
+    proposition: 'The Fed will cut in March',
+    reasoning: 'Policy rates are the channel: a cut lowers the front end.',
+    falsifier: 'The Fed',
+  });
+  const subjectAudit = QUARTERLY.judgementAudit({ claims: [subjectOnly] })[0];
+  assert.equal(subjectAudit.falsifierConsistent, false, 'naming only the subject does not refute the proposition');
+  assert.equal(subjectAudit.adequate, false);
+});

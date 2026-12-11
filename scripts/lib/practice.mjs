@@ -526,6 +526,19 @@ export function settleClaim({ claim, now, reading } = {}) {
   }
 
   if (read.status === 'published') {
+    // A publication must state a boolean outcome; a missing or non-boolean
+    // outcome is ambiguous evidence, not a scored miss (NFR-2, FR-22).
+    if (typeof read.outcome !== 'boolean') {
+      const next = cloneClaim(claim, {
+        state: 'open outcome',
+        openOutcomeReason: 'source_outcome_missing_or_invalid',
+        openedAt: now,
+        scored: false,
+        calibrationEligible: false,
+        resolved: false,
+      });
+      return result(next, 'open_outcome', 'source_outcome_missing_or_invalid');
+    }
     const problem = revisionProblem(read);
     if (problem !== null) return result(claim, 'refused', problem);
     const version = isRevisionFigure(read.revisedFrom) ? 2 : 1;
@@ -601,7 +614,7 @@ export function resolveOpenOutcome({ claim, reading, confirmed = false, now } = 
  */
 export function disputeClaim({ claim, evidence, now } = {}) {
   const record = Object.freeze({
-    id: `dispute-${claim.id}`,
+    id: `dispute-${claim.id}-${randomUUID()}`,
     kind: 'dispute',
     state: 'recorded',
     claimId: claim.id,

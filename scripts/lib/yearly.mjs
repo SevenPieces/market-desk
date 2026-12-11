@@ -116,7 +116,11 @@ function calibrationReview({ calibration, yearKey }) {
         recorded: entry.recorded ?? null,
         expected: entry.expected ?? null,
         outcome: entry.outcome ?? null,
-        matched: entry.outcome === entry.expected,
+        compared: entry.outcome !== null && entry.outcome !== undefined,
+        matched:
+          entry.outcome !== null &&
+          entry.outcome !== undefined &&
+          entry.outcome === entry.expected,
         scored: false,
       }),
     );
@@ -132,7 +136,8 @@ function calibrationReview({ calibration, yearKey }) {
         asOf: entry.asOf ?? null,
         recorded: entry.recorded ?? null,
         outcome: entry.outcome ?? null,
-        matched: entry.outcome === true,
+        compared: typeof entry.outcome === 'boolean',
+        matched: typeof entry.outcome === 'boolean' && entry.outcome === true,
         scored: true,
       }),
     );
