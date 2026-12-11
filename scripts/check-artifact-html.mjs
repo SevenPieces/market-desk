@@ -81,6 +81,23 @@ function attributeValues(text, name) {
   return values;
 }
 
+/** Whether a navigation target is safe: http/https or a relative value only. */
+function isSafeNavigation(value) {
+  const url = decodeEntities(value).trim();
+  if (url === '') return true;
+  if (/^https?:\/\//i.test(url)) return true;
+  if (/^\/(?!\/)/.test(url) || /^(?:\.\/|\.\.\/|#)/.test(url)) return true;
+  if (/^[a-zA-Z0-9._~][a-zA-Z0-9._~\/-]*$/.test(url) && !url.includes(':')) return true;
+  return false;
+}
+
+/** A `<base href>` must stay relative: an external base redirects every link. */
+function isSafeBase(value) {
+  const url = decodeEntities(value).trim();
+  if (url === '') return true;
+  return !/(?:https?:)?\/\//i.test(url) && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url);
+}
+
 /**
  * Whether an asset attribute value is unsafe: a network reference (http(s)://,
  * //host or any scheme://) or an active/content scheme a browser would load or
@@ -132,6 +149,30 @@ function checkHtml(text) {
   for (const tag of text.matchAll(/<(?:image|use|feimage)\b[^>]*>/gi)) {
     if (['href', 'xlink:href'].some((name) => attributeValues(tag[0], name).some(isNetworkAsset))) {
       problems.push('external-asset');
+      break;
+    }
+  }
+
+  // Navigation attributes follow the same scheme rules as content links: a
+  // javascript:/data:/vbscript:/file: or protocol-relative target is unsafe,
+  // and an external <base> would redirect every relative link (C-12).
+  for (const tag of text.matchAll(/<a\b[^>]*>/gi)) {
+    if (['href', 'xlink:href'].some((name) => attributeValues(tag[0], name).some((value) => !isSafeNavigation(value)))) {
+      problems.push('unsafe-navigation');
+      break;
+    }
+  }
+  for (const tag of text.matchAll(/<base\b[^>]*>/gi)) {
+    if (attributeValues(tag[0], 'href').some((value) => !isSafeBase(value))) {
+      problems.push('unsafe-base');
+      break;
+    }
+  }
+  for (const tag of text.matchAll(/<form\b[^>]*>/gi)) {
+    // A form action submits data: an external/network action is a leak, so only
+    // a relative action is allowed (C-12).
+    if (attributeValues(tag[0], 'action').some((value) => !isSafeBase(value))) {
+      problems.push('unsafe-navigation');
       break;
     }
   }

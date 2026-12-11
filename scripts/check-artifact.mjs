@@ -44,7 +44,11 @@ const IMPERATIVE_ACTION =
 // Ordinary recommendation phrasings that are advice even when they are not a
 // bare imperative at a sentence start (FR-6, NG-1).
 const ADVICE_PHRASES =
-  /\b(?:should|must|ought to)\s+(?:consider\s+)?(?:buy|sell|buying|selling|add(?:ing)?\s+to)\b|\b(?:good|great|right|perfect)\s+(?:time|moment)\s+to\s+(?:buy|sell|add)\b|\btime\s+to\s+(?:buy|sell|add)\b|\b(?:prudent|sensible|wise)\s+(?:move|choice)\s+is\s+to\s+(?:buy|sell|add)\b|\bmakes?\s+sense\s+to\s+(?:buy|sell|add)\b|\badd\s+to\s+(?:your\s+)?positions?\b/i;
+  /\b(?:should|must|ought to)\s+(?:consider\s+)?(?:buy|sell|buying|selling|add(?:ing)?\s+to)\b|\b(?:good|great|right|perfect)\s+(?:time|moment)\s+to\s+(?:buy|sell|add)\b|\btime\s+to\s+(?:buy|sell|add)\b|\b(?:prudent|sensible|wise)\s+(?:move|choice)\s+(?:(?:is|would\s+be)\s+)?to\s+(?:buy|sell|add)\b|\bmakes?\s+sense\s+to\s+(?:buy|sell|add)\b|\bconsider\s+(?:buying|selling|adding)\b|\b(?:would|could)\s+be\s+(?:wise|prudent|sensible)\s+to\s+(?:buy|sell|add)\b/i;
+// "add to positions" is advice only as an imperative (line start / after a
+// sentence end / after a bullet); a descriptive "funds add to positions" is not.
+const IMPERATIVE_POSITION =
+  /(?:^|[.!?]\s+|[-*]\s+)(?:add|buy|sell)\s+to\s+(?:your\s+)?positions?\b/im;
 const SETTLED_FACT_PHRASES =
   /\b(?:has been confirmed|is confirmed|confirmed that|settled fact|settled that)\b/i;
 
@@ -226,8 +230,13 @@ function checkCorrections(correctionDue, sections) {
  */
 function isFigureTable(header) {
   const first = (header[0] ?? '').trim().toLowerCase();
+  // Figure tables are anchored on the measure column. A derived-statistics
+  // table (Note/Band/Count + Value) needs no source attribution (C-8).
+  if (['instrument', 'series', 'dimension', 'measure', 'figure', 'metric', 'index', 'reading'].includes(first)) {
+    return true;
+  }
   return (
-    ['instrument', 'series', 'dimension', 'measure', 'figure'].includes(first) ||
+    !['note', 'notes', 'band', 'count'].includes(first) &&
     header.some((cell) => /^value$/i.test(cell.trim()))
   );
 }
@@ -275,7 +284,10 @@ function checkActionLanguage(lines) {
   const problems = [];
   for (const [index, line] of lines.entries()) {
     const match =
-      line.match(ACTION_PHRASES) ?? line.match(IMPERATIVE_ACTION) ?? line.match(ADVICE_PHRASES);
+      line.match(ACTION_PHRASES) ??
+      line.match(IMPERATIVE_ACTION) ??
+      line.match(ADVICE_PHRASES) ??
+      line.match(IMPERATIVE_POSITION);
     if (match) problems.push(`recommendation-language (line ${index + 1}: "${match[0].trim()}")`);
   }
   return problems;
@@ -285,7 +297,27 @@ function checkActionLanguage(lines) {
 // forecast verb, or "is/are forecast to". General news prose that merely uses
 // the word forecast is not treated as an unlabelled expectation.
 const FORECAST_TRIGGER =
-  /\b(?:the desk|the system|the reader|investors?|analysts?)\b[^.]{0,60}\b(?:expects?|expected|forecasts?|forecast|projects?|predicts?|anticipates?)\b|\b(?:is|are)\s+(?:expected|forecast)\s+to\b/i;
+  /\b(?:the desk|the system|the reader|investors?|analysts?|economists?|markets?|consensus)\b[^.]{0,60}\b(?:expects?|expected|forecasts?|forecast|projects?|predicts?|anticipates?)\b|\b(?:is|are)\s+(?:expected|forecast)\s+(?:to|by)\b/i;
+/** Whether the Markdown contains a numeric character reference out of range. */
+function hasInvalidCharacterReference(text) {
+  for (const match of String(text).matchAll(/&#(x[0-9a-f]+|\d+);?/gi)) {
+    const codePoint =
+      match[1][0].toLowerCase() === 'x'
+        ? Number.parseInt(match[1].slice(1), 16)
+        : Number(match[1]);
+    if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return true;
+    if (codePoint >= 0xd800 && codePoint <= 0xdfff) return true;
+  }
+  return false;
+}
+
+/** A code point rendered safely: an out-of-range reference becomes U+FFFD. */
+function safeCodePoint(codePoint) {
+  if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return '\uFFFD';
+  if (codePoint >= 0xd800 && codePoint <= 0xdfff) return '\uFFFD';
+  return String.fromCodePoint(codePoint);
+}
+
 const PLACEHOLDER_VALUE =
   /^(?:[—–-]+|none|n\/a|unknown|tbd|not recorded|not available|no view|nil)$/i;
 
@@ -313,7 +345,7 @@ function checkExpectations(lines, cadence) {
   for (const [index, line] of lines.entries()) {
     if (/^#{1,6}\s/.test(line)) continue;
     if (!isExpectationCandidate(line)) continue;
-    if (/not compared/i.test(line)) continue;
+    if (/^\s*-\s+Not compared — /i.test(line)) continue;
     const labelled =
       EXPECTATION_LABELS.test(line) &&
       /holder:/i.test(line) &&
@@ -333,8 +365,8 @@ function checkExpectations(lines, cadence) {
       if (match === null) return '';
       // Decode the character references that can spell a dash/placeholder.
       return match[1]
-        .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-        .replace(/&#(\d+);?/g, (_, decimal) => String.fromCodePoint(Number(decimal)))
+        .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => safeCodePoint(Number.parseInt(hex, 16)))
+        .replace(/&#(\d+);?/g, (_, decimal) => safeCodePoint(Number(decimal)))
         .replace(/&mdash;/gi, '—')
         .replace(/&ndash;/gi, '–')
         .replace(/&nbsp;/gi, ' ')
@@ -469,7 +501,36 @@ function checkDailyStructure(lines, cadence, sections) {
     const statusAt = headerIndex(header, 'status');
     if (instrumentAt < 0 || statusAt < 0) continue;
     tapeTableSeen = true;
-    const names = block.slice(2).map((line) => cellsOf(line)[instrumentAt] ?? '');
+    const valueAt = headerIndex(header, 'value');
+    const sourceAt = headerIndex(header, 'source');
+    const publishedAt = headerIndex(header, 'published');
+    const asOfAt = headerIndex(header, 'as of');
+    const names = [];
+    for (const line of block.slice(2)) {
+      const cells = cellsOf(line);
+      const name = cells[instrumentAt] ?? '';
+      names.push(name);
+      const status = (cells[statusAt] ?? '').trim().toLowerCase();
+      if (!['open', 'closed', 'unavailable'].includes(status)) {
+        problems.push(`daily-tape-status (${name || 'row'})`);
+        continue;
+      }
+      if (status === 'unavailable') continue;
+      const value = valueAt >= 0 ? (cells[valueAt] ?? '').trim() : '';
+      if (!isNumericCell(value)) {
+        problems.push(`daily-tape-value (${name || 'row'})`);
+      }
+      for (const [index, label] of [
+        [sourceAt, 'source'],
+        [publishedAt, 'published'],
+        [asOfAt, 'as of'],
+      ]) {
+        if (index < 0 || isBlankAttribution(cells[index] ?? '')) {
+          problems.push(`daily-tape-attribution (${label})`);
+          break;
+        }
+      }
+    }
     if (
       names.length !== TAPE_INSTRUMENTS.length ||
       names.some((name, index) => name !== TAPE_INSTRUMENTS[index])
@@ -516,6 +577,7 @@ function checkArtifact(text) {
   const requiredSections = SECTIONS_BY_CADENCE.get(cadence) ?? DAILY_SECTIONS;
   const { problems: sectionProblems, sections } = checkSections(lines, requiredSections);
   return [
+    ...(hasInvalidCharacterReference(text) ? ['invalid-character-reference'] : []),
     ...headerProblems,
     ...sectionProblems,
     ...checkHeadingSet(lines, requiredSections, correctionDue),

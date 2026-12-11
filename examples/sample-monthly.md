@@ -43,19 +43,7 @@ Each view states the regime label, the base rate and the observation that would 
 
 ### Global markets
 
-| Series | Direction | Regime label | Shifted | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| S&P 500 | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| Nasdaq 100 | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| STOXX 600 | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| Nikkei 225 | down | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| US 10-year yield | flat | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| US dollar index | down | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| Brent | down | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| gold | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| copper | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| German 10-year yield | flat | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| USD/JPY | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+- Trend figures unavailable: no source and as-of time were recorded for these series.
 
 - Uncertainty: one monthly direction per series is one observation, and the label is a policy stance rather than a forecast of prices.
 - What would change it: a completed month whose direction contradicts this one, or a recorded decision that shifts the USD or EUR label.
@@ -63,14 +51,7 @@ Each view states the regime label, the base rate and the observation that would 
 
 ### China markets
 
-| Series | Direction | Regime label | Shifted | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| CSI 300 | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| Shanghai Composite | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| Shenzhen Component | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| Hang Seng | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| China 10-year yield | flat | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
-| USD/CNH | up | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+- Trend figures unavailable: no source and as-of time were recorded for these series.
 
 - Uncertainty: the China indices share one credit and property channel, so their directions are not independent observations.
 - What would change it: a recorded CNY decision that changes the easing label, or a reversal in the property and local-government credit impulse.

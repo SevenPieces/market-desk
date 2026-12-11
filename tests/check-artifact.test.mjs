@@ -618,3 +618,83 @@ test('an impossible Correction due date is refused (B-13)', () => {
   );
   assertRejected(runCheck(sample), 'an impossible Correction due date');
 });
+
+
+test('"not compared" does not exempt an unlabelled expectation, only the renderer line is skipped (C-3)', () => {
+  assertRejected(
+    runCheck(`${dailySample()}\nThe system expects a 25bp cut; this is not compared to consensus.\n`),
+    'an expectation statement mentioning "not compared"',
+  );
+  assertRejected(
+    runCheck(`${dailySample()}\nSystem expectation: 25bp cut, not compared.\n`),
+    'a label-only expectation mentioning "not compared"',
+  );
+  assertRejected(
+    runCheck(
+      `${dailySample()}\n- Informed expectation — holder: —; basis: —; as of: —; recorded: —; not compared.\n`,
+    ),
+    'a placeholder expectation with "not compared" appended',
+  );
+  assertAccepted(
+    runCheck(
+      `${dailySample()}\n- Not compared — Reader expectation: no recorded outcome or complete attribution, so no match is stated.\n`,
+    ),
+    'the exact renderer not-compared line is skipped',
+  );
+});
+
+test('natural expectation statements outside the subject allowlist are refused (C-4)', () => {
+  for (const statement of [
+    'Economists expect a 25bp cut in March.',
+    'The market expects a cut in March.',
+    'Consensus expects a cut in March.',
+    'A cut is expected by the system.',
+  ]) {
+    assertRejected(runCheck(`${dailySample()}\n${statement}\n`), `unlabelled expectation: ${statement}`);
+  }
+});
+
+test('an out-of-range numeric entity in an expectation field fails closed (C-5)', () => {
+  const line = `- Informed expectation — holder: &#1114112;; basis: published consensus; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.`;
+  const result = runCheck(`${dailySample()}\n${line}\n`);
+  assert.equal(result.status, 1, 'the invalid reference is a gate failure');
+  assert.match(result.stdout, /FAIL/, 'the gate prints a FAIL line instead of crashing');
+});
+
+test('descriptive "add to positions" passes while natural suggestions are refused (C-6)', () => {
+  assertAccepted(
+    runCheck(`${dailySample()}\nHedge funds add to positions in tech.\n`),
+    'descriptive position flows',
+  );
+  for (const statement of [
+    'Consider buying the dip.',
+    'It would be wise to sell.',
+    'The prudent move would be to buy.',
+  ]) {
+    assertRejected(runCheck(`${dailySample()}\n${statement}\n`), `advice phrasing: ${statement}`);
+  }
+});
+
+test('figure-table detection covers Metric headers and does not over-reject derived tables (C-8)', () => {
+  const metric = `${dailySample()}\n| Metric | Latest |\n|---|---|\n| CPI | 2.4 |\n`;
+  assertRejected(runCheck(metric), 'a numeric Metric/Latest figure table without attribution');
+
+  const derived = `${dailySample()}\n| Note | Value |\n|---|---|\n| derived statistic | 2.4 |\n`;
+  assertAccepted(runCheck(derived), 'a derived-statistics table is not over-rejected');
+});
+
+test('an all-dash open tape row is refused and a valid tape row passes (C-9)', () => {
+  const sample = dailySample();
+  const allDash = sample
+    .split('\n')
+    .map((line) => {
+      const cells = line.split('|');
+      if (cells.length === 8 && cells[2].trim() === 'open') {
+        return `| ${cells[1].trim()} | open | — | — | — | — |`;
+      }
+      return line;
+    })
+    .join('\n');
+  assertRejected(runCheck(allDash), 'an open tape row with no value or attribution');
+  assertAccepted(runCheck(sample), 'the valid tape row still passes');
+});

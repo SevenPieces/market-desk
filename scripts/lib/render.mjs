@@ -160,7 +160,14 @@ function markdownTable(headers, rows) {
   // breaks so the table cannot break or forge structure (B-7).
   lines.push(
     `| ${headers
-      .map((header) => String(header ?? '').replace(/\r\n|\r|\n/g, ' ').replace(/\|/g, '\\|'))
+      .map((header) =>
+        String(header ?? '')
+          .replace(/\r\n|\r|\n/g, ' ')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/([\[\]!])/g, '\\$1')
+          .replace(/\|/g, '\\|'),
+      )
       .join(' | ')} |`,
   );
   lines.push(`| ${headers.map(() => '---').join(' | ')} |`);
@@ -318,7 +325,9 @@ function baseRateCell(rate) {
 
 function expectationLine(entry) {
   const label = /system/i.test(String(entry.holder)) ? 'System expectation' : 'Informed expectation';
-  return `- ${label} — holder: ${showValue(entry.holder)}; basis: ${showValue(entry.basis)}; as of: ${showValue(entry.asOf)}; recorded: ${showValue(entry.recordedAt)}; scored: no.`;
+  const expected = entry.expected ?? entry.expectation ?? null;
+  const expectedPart = expected === null ? '' : `; expected: ${inlineText(showValue(expected))}`;
+  return `- ${label} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${inlineText(showValue(entry.asOf))}; recorded: ${inlineText(showValue(entry.recordedAt))}${expectedPart}; scored: no.`;
 }
 
 function monthlyRegimeLines(section) {
@@ -347,11 +356,9 @@ function monthlyTrendLines(section) {
     if (view.market) {
       if (view.attribution === null || view.attribution === undefined) {
         lines.push('- Trend figures unavailable: no source and as-of time were recorded for these series.');
-        lines.push('');
-        continue;
-      }
-      lines.push(
-        markdownTable(
+      } else {
+        lines.push(
+          markdownTable(
           ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
           view.series.map((entry) => [
             entry.series,
@@ -363,8 +370,9 @@ function monthlyTrendLines(section) {
             showTime(view.attribution?.publicationTime),
             showTime(view.attribution?.asOf),
           ]),
-        ),
-      );
+          ),
+        );
+      }
     } else {
       const [entry] = view.series;
       lines.push(
@@ -566,9 +574,8 @@ function renderMonthlyArtifact(artifact) {
       if (view.market) {
         if (view.attribution === null || view.attribution === undefined) {
           parts.push('<p>Trend figures unavailable: no source and as-of time were recorded for these series.</p>');
-          return parts.join('\n');
-        }
-        parts.push(
+        } else {
+          parts.push(
           htmlTable(
             ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
             view.series.map((entry) => [
@@ -582,7 +589,8 @@ function renderMonthlyArtifact(artifact) {
               showTime(view.attribution?.asOf),
             ]),
           ),
-        );
+          );
+        }
       } else {
         const [entry] = view.series;
         parts.push(
@@ -1580,7 +1588,11 @@ function hasRealAttribution(value) {
 }
 
 function quarterlyExpectationLines(section) {
-  const lines = [`Entries compared: ${section.entries.length}.`];
+  const comparedCount = section.comparedCount ?? section.entries.filter((entry) => entry.compared).length;
+  const notComparedCount = section.entries.length - comparedCount;
+  const lines = [
+    `Entries compared: ${comparedCount}${notComparedCount > 0 ? ` (${notComparedCount} not compared: no outcome recorded)` : ''}.`,
+  ];
   if (section.entries.length === 0) return [...lines, '', '- None was recorded for the quarter.'];
   lines.push('');
   for (const entry of section.entries) {
@@ -1693,7 +1705,9 @@ function quarterlyClaimRecordHtml(section) {
 }
 
 function quarterlyExpectationHtml(section) {
-  const intro = `<p>Entries compared: ${escapeHtml(String(section.entries.length))}.</p>`;
+  const comparedCount = section.comparedCount ?? section.entries.filter((entry) => entry.compared).length;
+  const notComparedCount = section.entries.length - comparedCount;
+  const intro = `<p>Entries compared: ${escapeHtml(String(comparedCount))}${notComparedCount > 0 ? ` (${escapeHtml(String(notComparedCount))} not compared: no outcome recorded)` : ''}.</p>`;
   if (section.entries.length === 0) {
     return `${intro}<p>None was recorded for the quarter.</p>`;
   }

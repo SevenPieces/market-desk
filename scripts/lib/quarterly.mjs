@@ -100,7 +100,11 @@ function derivesFalsifierConsistent(proposition, falsifier) {
     propositionSide !== null && falsifierSide !== null && propositionSide === falsifierSide;
   const oppositeSide =
     propositionSide !== null && falsifierSide !== null && propositionSide !== falsifierSide;
-  if (differentFigure && !sameSide) return true;
+  // A different figure refutes only on the proposition's subject: a falsifier
+  // about another subject with any different number is not consistent (C-7). A
+  // bare figure (no subject words) is the proposition's own subject.
+  const hasSubjectWords = [...falsifierTokens].some((token) => !/^\d/.test(token));
+  if (differentFigure && !sameSide && (shared.length > 0 || !hasSubjectWords)) return true;
   if (sameSide) return false;
 
   const extra = [...falsifierTokens].filter(
@@ -228,13 +232,17 @@ export function expectationComparison({ expectations = [] } = {}) {
       scored: false,
     });
   });
+  const comparedCount = entries.filter((entry) => entry.compared).length;
+  const notComparedCount = entries.length - comparedCount;
   return Object.freeze({
     recorded: entries.length,
+    comparedCount,
+    notComparedCount,
     entries: Object.freeze(entries),
     statement:
       entries.length === 0
         ? 'None was recorded for the quarter, so there is no expectation to compare.'
-        : `The comparison assesses the model rather than the forecaster across ${entries.length} recorded expectations (A.5).`,
+        : `The comparison assesses the model rather than the forecaster across ${comparedCount} compared expectations (A.5); ${notComparedCount} ${notComparedCount === 1 ? 'entry was' : 'entries were'} not compared because no outcome was recorded.`,
   });
 }
 

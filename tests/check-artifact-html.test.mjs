@@ -434,3 +434,78 @@ test('the monthly Markdown and HTML regime headers agree (B-16)', () => {
 
   assert.deepEqual(htmlHeader, markdownHeader, 'the .md and .html regime table headers agree');
 });
+
+
+test('the gate rejects active-scheme links and external navigation (C-12)', (t) => {
+  const base = renderedHtmlByCadence().daily;
+  const fixtures = [
+    ['anchor-javascript', '<a href="javascript:alert(1)">x</a>'],
+    ['anchor-data', '<a href="data:text/html,x">x</a>'],
+    ['base-href', '<base href="https://evil.example/">'],
+    ['form-action', '<form action="https://evil.example/"><input></form>'],
+    ['svg-anchor', '<svg><a xlink:href="javascript:alert(1)"><text>x</text></a></svg>'],
+  ];
+
+  assertPass(runGate([writeHtml(t, 'allowed-anchor-control.html', base)]), 'the allowed document still passes');
+  for (const [label, markup] of fixtures) {
+    const html = markup.startsWith('<base') ? base.replace('</head>', `${markup}</head>`) : base.replace('</main>', `${markup}</main>`);
+    assertFail(runGate([writeHtml(t, `navigation-${label}.html`, html)]), label);
+  }
+
+  const allowedAnchor = base.replace(
+    '</main>',
+    '<a href="https://example.com/source">source</a></main>',
+  );
+  assertPass(runGate([writeHtml(t, 'allowed-source-anchor.html', allowedAnchor)]), 'a plain https anchor passes');
+});
+
+test('the updated sample monthly/yearly pairs pass both gates and carry no stale forms', () => {
+  const markdownPairs = [
+    path.join(EXAMPLES, 'sample-monthly.md'),
+    path.join(EXAMPLES, 'sample-yearly.md'),
+  ];
+  const markdownResult = spawnSync(
+    process.execPath,
+    [MARKDOWN_CLI_PATH, '--check', ...markdownPairs],
+    { encoding: 'utf8' },
+  );
+  assert.equal(
+    markdownResult.status,
+    0,
+    `the updated sample Markdown pairs must pass: ${markdownResult.stdout}${markdownResult.stderr}`,
+  );
+
+  const htmlPairs = [
+    path.join(EXAMPLES, 'sample-monthly.html'),
+    path.join(EXAMPLES, 'sample-yearly.html'),
+  ];
+  const htmlResult = runGate(htmlPairs);
+  assert.equal(
+    htmlResult.status,
+    0,
+    `the updated sample HTML pairs must pass: ${htmlResult.stdout}${htmlResult.stderr}`,
+  );
+
+  const monthlyMarkdown = fs.readFileSync(path.join(EXAMPLES, 'sample-monthly.md'), 'utf8');
+  const monthlyHtml = fs.readFileSync(path.join(EXAMPLES, 'sample-monthly.html'), 'utf8');
+  for (const [label, text] of [
+    ['monthly Markdown', monthlyMarkdown],
+    ['monthly HTML', monthlyHtml],
+  ]) {
+    assert.doesNotMatch(
+      text,
+      /recorded monthly series and policy-rate decisions/,
+      `${label} no longer carries the invented trend provenance`,
+    );
+  }
+
+  for (const [label, text] of [
+    ['yearly Markdown', fs.readFileSync(path.join(EXAMPLES, 'sample-yearly.md'), 'utf8')],
+    ['yearly HTML', fs.readFileSync(path.join(EXAMPLES, 'sample-yearly.html'), 'utf8')],
+  ]) {
+    for (const line of text.split('\n')) {
+      if (!/not compared/i.test(line)) continue;
+      assert.doesNotMatch(line, /matched:\s*(?:yes|no)/i, `${label}: a not-compared line states no match result`);
+    }
+  }
+});

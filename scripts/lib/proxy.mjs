@@ -63,6 +63,15 @@ const TRANSMISSION_CHANNELS = deepFreeze({
     'the input-cost and inventory channel that reaches its constituents',
 });
 
+/** A bounded, structure-safe rendering of a rejected name for an error message. */
+function displayName(value) {
+  const text = String(value ?? '')
+    .replace(/[\r\n\t]/g, ' ')
+    .replace(/[<>\[\]!|]/g, '?')
+    .trim();
+  return text.length <= 40 ? text : `${text.slice(0, 40)}…`;
+}
+
 function assess(indices) {
   const list = Array.isArray(indices) ? indices : [];
   const problems = [];
@@ -85,7 +94,9 @@ function assess(indices) {
     }
     // A table header is data-derived from this name; a pipe, a line break or a
     // control character would break the Markdown table or forge structure.
-    if (/[|\r\n\t]/.test(index.name)) problems.push(`invalid-index-name (${index.name})`);
+    if (/[|<>\[\]!\r\n\t\u0000-\u001f]/.test(index.name)) {
+      problems.push(`invalid-index-name (${displayName(index.name)})`);
+    }
     if (!PROXY_MARKETS.includes(index.market)) {
       problems.push(`unknown-market (${index.name})`);
     }

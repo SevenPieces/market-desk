@@ -667,3 +667,114 @@ test('buildMonthlyArtifact refuses an absent, empty or malformed proxy object (B
     'a malformed proxy set is refused',
   );
 });
+
+
+test('an unattributed trend view still states uncertainty, what would change it and expectations (C-1)', () => {
+  const rendered = renderArtifact(
+    artifact({
+      trend: {
+        month: MONTH_KEY,
+        domains: DOMAINS,
+        items: [],
+        history: [
+          { series: 'S&P 500', month: '2026-11', value: 5090.0 },
+          { series: 'S&P 500', month: MONTH_KEY, value: 5123.45 },
+        ],
+        decisions: [],
+        expectations: [
+          {
+            domain: 'Global markets',
+            holder: 'informed',
+            basis: 'published consensus',
+            asOf: '2026-12-01T09:00:00+08:00',
+            recordedAt: '2026-11-28T09:00:00+08:00',
+            expectation: '3.1 per cent',
+          },
+        ],
+      },
+    }),
+  );
+
+  assert.match(rendered.markdown, /Trend figures unavailable/, 'the figures are marked unavailable');
+  assert.match(rendered.markdown, /Uncertainty:/, 'the uncertainty line is still rendered');
+  assert.match(rendered.markdown, /What would change it:/, 'the what-would-change line is still rendered');
+  assert.match(rendered.markdown, /Informed expectation/i, 'the recorded expectation line is still rendered');
+  assert.match(rendered.markdown, /3\.1 per cent/, 'the recorded expectation content is carried');
+});
+
+test('a proxy name with raw HTML or a Markdown link cannot reach the monthly table header (C-2)', () => {
+  const hostileNames = [
+    'S&P 500 <img src=x onerror=alert(1)>',
+    'S&P 500 [x](javascript:alert(1))',
+  ];
+  for (const name of hostileNames) {
+    const indices = [
+      { name, market: 'global', kind: 'public_index' },
+      { name: 'FTSE 100', market: 'global', kind: 'public_index' },
+      { name: 'Nasdaq 100', market: 'global', kind: 'public_index' },
+      { name: 'CSI 300', market: 'china', kind: 'public_index' },
+      { name: 'Hang Seng', market: 'china', kind: 'public_index' },
+    ];
+
+    let content = null;
+    let error = null;
+    try {
+      content = artifact({ proxy: { indices, moves: [] } });
+    } catch (caught) {
+      error = caught;
+    }
+    if (error !== null) {
+      assert.ok(error instanceof TypeError, 'an unsafe proxy name is rejected with a TypeError');
+      assert.doesNotMatch(String(error.message), /<img\b|\[x\]\(javascript:/i, 'the error does not echo raw markup');
+      continue;
+    }
+
+    const rendered = renderArtifact(content);
+    assert.doesNotMatch(rendered.markdown, /<img\b/i, 'no raw HTML tag reaches the Markdown header');
+    assert.doesNotMatch(rendered.markdown, /\[x\]\(javascript:/i, 'no Markdown link reaches the header');
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-proxy-injection-'));
+    try {
+      const file = path.join(dir, '2026-12-09-monthly.md');
+      fs.writeFileSync(file, rendered.markdown, 'utf8');
+      const result = spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+      assert.equal(result.status, 0, `the artifact passes the gate: ${result.stdout}${result.stderr}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('an invalid proxy index name is rejected with a bounded, escaped message (invalid-index-name)', () => {
+  const badNames = ['Line\nBreak', '<script>alert(1)</script>', 'Tab\tName'];
+  for (const name of badNames) {
+    const indices = [
+      { name, market: 'global', kind: 'public_index' },
+      { name: 'FTSE 100', market: 'global', kind: 'public_index' },
+      { name: 'Nasdaq 100', market: 'global', kind: 'public_index' },
+      { name: 'CSI 300', market: 'china', kind: 'public_index' },
+      { name: 'Hang Seng', market: 'china', kind: 'public_index' },
+    ];
+
+    let content = null;
+    let error = null;
+    try {
+      content = artifact({ proxy: { indices, moves: [] } });
+    } catch (caught) {
+      error = caught;
+    }
+
+    if (error !== null) {
+      assert.ok(error instanceof TypeError, 'the invalid name is rejected');
+      const message = String(error.message);
+      assert.ok(!message.includes('\n'), 'the error message stays on one line');
+      assert.ok(message.length <= 300, `the error message is bounded (got ${message.length} chars)`);
+      assert.doesNotMatch(message, /<script>/i, 'the error does not echo raw HTML');
+      continue;
+    }
+
+    const rendered = renderArtifact(content);
+    assert.doesNotMatch(rendered.markdown, /^##\s+(?:Break|Name|Tab)/m, 'a name newline forges no heading');
+    assert.doesNotMatch(rendered.markdown, /<script\b/i, 'a name tag reaches no raw HTML');
+  }
+});

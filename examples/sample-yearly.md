@@ -30,8 +30,8 @@ The annual review compares 2 system beliefs and 2 reader claims with their outco
 
 - System expectation — holder: the system; basis: Recorded monthly CPI observations and the scheduled release calendar.; as of: 2026-01-05T09:00:00+08:00; recorded: 2026-01-02T09:00:00+08:00; expected: above 3 per cent; outcome: above 3 per cent; matched: yes; scored: no.
 - System expectation — holder: the system; basis: Recorded policy-rate decisions.; as of: 2026-01-05T09:00:00+08:00; recorded: 2026-01-02T09:00:00+08:00; expected: hold; outcome: cut; matched: no; scored: no.
-- Reader expectation — holder: the reader; basis: Earnings growth and a stable policy rate.; as of: 2026-01-10T09:00:00+08:00; recorded: 2026-01-10T09:00:00+08:00; expected: The S&P 500 ends 2026 above 5000.; confidence: 0.7; outcome: paid; matched: yes; scored: yes.
-- Reader expectation — holder: the reader; basis: Rising non-OPEC supply.; as of: 2026-02-10T09:00:00+08:00; recorded: 2026-02-10T09:00:00+08:00; expected: Brent ends 2026 below 70 dollars a barrel.; confidence: 0.6; outcome: not paid; matched: no; scored: yes.
+- Not compared — Reader expectation: no recorded outcome or complete attribution, so no match is stated.
+- Not compared — Reader expectation: no recorded outcome or complete attribution, so no match is stated.
 
 ## Spine unchanged
 

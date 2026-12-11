@@ -1571,3 +1571,30 @@ test('a non-boolean outcome does not settle through reSettleClaim, resolveOpenOu
   });
   assert.equal(settledAgain.status, 'settled');
 });
+
+
+test('a refused open outcome carries no stale outcome, settledAt or settlement (C-11)', () => {
+  const settled = PRACTICE.settleClaim({
+    claim: acceptedClaim({ id: 'claim-c11' }),
+    now: RUN_START,
+    reading: published(),
+  }).claim;
+  assert.equal(settled.state, 'settled');
+  assert.equal(settled.outcome, true);
+
+  const refused = PRACTICE.resolveOpenOutcome({
+    claim: settled,
+    confirmed: true,
+    now: addDays(RUN_START, 1),
+    reading: { status: 'published', outcome: 'yes', value: '3.1 per cent' },
+  });
+  assert.equal(refused.resolved, false);
+  assert.equal(refused.claim.state, 'open outcome');
+  for (const field of ['outcome', 'settledAt', 'settlement']) {
+    assert.ok(
+      refused.claim[field] === undefined || refused.claim[field] === null,
+      `${field} is cleared on the refusal record`,
+    );
+  }
+  assert.equal(refused.claim.scored, false);
+});

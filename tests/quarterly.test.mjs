@@ -539,3 +539,32 @@ test('a same-side weaker figure is not a consistent falsifier, while an opposite
     'a conditional opposite statement refutes the proposition',
   );
 });
+
+
+test('a falsifier about a different subject is not consistent even with a different figure (C-7)', () => {
+  const audit = (proposition, falsifier) =>
+    QUARTERLY.judgementAudit({
+      claims: [
+        {
+          id: 'claim-c7',
+          kind: 'claim',
+          state: 'settled',
+          proposition,
+          falsifier,
+          reasoning: 'Inflation is the channel: shelter costs transmit into the print.',
+          outcome: true,
+        },
+      ],
+    })[0];
+
+  assert.equal(
+    audit('US CPI prints below 3.0 per cent', 'The ECB cuts by 0.5').falsifierConsistent,
+    false,
+    'an unrelated subject with a different figure cannot refute the proposition',
+  );
+  assert.equal(
+    audit('US CPI prints below 3.0 per cent', 'US CPI prints at or above 3.1 per cent').falsifierConsistent,
+    true,
+    'a shared-subject different figure is a consistent falsifier',
+  );
+});

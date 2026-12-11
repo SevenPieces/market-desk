@@ -104,6 +104,9 @@ function countPhrase(count, noun) {
  */
 function calibrationReview({ calibration, yearKey }) {
   const input = isObject(calibration) ? calibration : {};
+  // Only a settled record has a comparable outcome; an open outcome, voided or,
+  // disputed claim is not compared, matched or scored (C-11).
+  const settledState = (entry) => entry.state === undefined || entry.state === 'settled';
   const systemEntries = (Array.isArray(input.systemExpectations) ? input.systemExpectations : [])
     .filter((entry) => isObject(entry))
     .map((entry) =>
@@ -116,8 +119,10 @@ function calibrationReview({ calibration, yearKey }) {
         recorded: entry.recorded ?? null,
         expected: entry.expected ?? null,
         outcome: entry.outcome ?? null,
-        compared: entry.outcome !== null && entry.outcome !== undefined,
+        compared:
+          settledState(entry) && entry.outcome !== null && entry.outcome !== undefined,
         matched:
+          settledState(entry) &&
           entry.outcome !== null &&
           entry.outcome !== undefined &&
           entry.outcome === entry.expected,
@@ -136,26 +141,32 @@ function calibrationReview({ calibration, yearKey }) {
         asOf: entry.asOf ?? null,
         recorded: entry.recorded ?? null,
         outcome: entry.outcome ?? null,
-        compared: typeof entry.outcome === 'boolean',
-        matched: typeof entry.outcome === 'boolean' && entry.outcome === true,
-        scored: true,
+        compared: settledState(entry) && typeof entry.outcome === 'boolean',
+        matched: settledState(entry) && typeof entry.outcome === 'boolean' && entry.outcome === true,
+        scored: settledState(entry) && typeof entry.outcome === 'boolean',
       }),
     );
   const systemMatched = systemEntries.filter((entry) => entry.matched).length;
   const readerMatched = readerEntries.filter((entry) => entry.matched).length;
+  const systemCompared = systemEntries.filter((entry) => entry.compared).length;
+  const readerCompared = readerEntries.filter((entry) => entry.compared).length;
+  const notCompared =
+    systemEntries.length - systemCompared + (readerEntries.length - readerCompared);
   return Object.freeze({
     year: yearKey,
     systemExpectations: Object.freeze({
       count: systemEntries.length,
+      comparedCount: systemCompared,
       matchedCount: systemMatched,
       entries: Object.freeze(systemEntries),
     }),
     readerClaims: Object.freeze({
       count: readerEntries.length,
+      comparedCount: readerCompared,
       matchedCount: readerMatched,
       entries: Object.freeze(readerEntries),
     }),
-    statement: `The annual review compares ${countPhrase(systemEntries.length, 'system belief')} and ${countPhrase(readerEntries.length, 'reader claim')} with their outcomes; ${countPhrase(systemMatched, 'system belief')} and ${countPhrase(readerMatched, 'reader claim')} matched.`,
+    statement: `The annual review compares ${countPhrase(systemCompared, 'system belief')} and ${countPhrase(readerCompared, 'reader claim')} with their recorded outcomes; ${countPhrase(systemMatched, 'system belief')} and ${countPhrase(readerMatched, 'reader claim')} matched; ${countPhrase(notCompared, 'entry')} ${notCompared === 1 ? 'was' : 'were'} not compared because no settled outcome was recorded.`,
   });
 }
 

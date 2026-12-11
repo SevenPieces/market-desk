@@ -158,10 +158,15 @@ const OUTCOME_PROBLEM = 'source_outcome_missing_or_invalid';
 
 /** A reading that cannot settle: the claim becomes an open outcome, not a miss. */
 function openOutcomeRefusal(claim, now, reason) {
+  // A refused settlement is unresolved: no stale outcome, settlement or
+  // settled time may survive from a previous settlement (C-11).
   return cloneClaim(claim, {
     state: 'open outcome',
     openOutcomeReason: reason,
     openedAt: claim.openedAt ?? now,
+    outcome: null,
+    settlement: null,
+    settledAt: null,
     scored: false,
     calibrationEligible: false,
     resolved: false,

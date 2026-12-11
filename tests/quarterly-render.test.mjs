@@ -686,3 +686,39 @@ test('a not-compared expectation says so and does not carry placeholder fields (
   );
   assert.equal(runGate(rendered.markdown).status, 0, 'the artifact still passes the shared gate');
 });
+
+
+test('the quarterly compared count excludes not-compared entries (C-10)', () => {
+  const content = buildQuarterlyArtifact({
+    quarter: { start: '2026-10-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    expectations: [
+      {
+        holder: 'informed',
+        basis: 'published consensus forecast',
+        asOf: '2026-11-01T09:00:00+08:00',
+        recordedAt: '2026-10-28T14:30:00+08:00',
+        expected: '3.0 per cent',
+        outcome: '3.1 per cent',
+      },
+      {
+        holder: 'informed',
+        basis: 'published consensus forecast',
+        asOf: '2026-11-05T09:00:00+08:00',
+        recordedAt: '2026-11-04T18:15:00+08:00',
+        expected: null,
+        outcome: null,
+      },
+    ],
+  });
+  const rendered = renderArtifact({
+    ...content,
+    date: '2026-12-31',
+    timeZone: 'Asia/Shanghai',
+    generatedAt: '2026-12-31T09:00:00+08:00',
+    corrections: [],
+  });
+
+  assert.match(rendered.markdown, /Entries compared: 1\b/, 'only the compared entry is counted');
+  assert.doesNotMatch(rendered.markdown, /Entries compared: 2\b/);
+  assert.match(rendered.markdown, /Not compared/i, 'the not-compared entry is stated');
+});

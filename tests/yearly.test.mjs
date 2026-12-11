@@ -404,3 +404,73 @@ test('an expectation with no recorded outcome is not counted as matched (A-7)', 
   assert.equal(review.systemExpectations.entries[0].matched, false, 'no outcome is not a match');
   assert.equal(review.systemExpectations.matchedCount, 0);
 });
+
+
+test('the yearly review does not compare, match or score unresolved, voided or disputed claims (C-11)', () => {
+  const readerClaims = ['open outcome', 'voided', 'disputed'].map((state) => ({
+    id: `claim-${state}`,
+    state,
+    proposition: 'CPI prints at or above 3 per cent.',
+    confidence: 0.7,
+    basis: 'recorded observations',
+    asOf: '2026-06-01T00:00:00+08:00',
+    recorded: '2026-05-30T00:00:00+08:00',
+    outcome: true,
+  }));
+
+  const artifact = buildYearlyArtifact({
+    date: '2026-12-11',
+    year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    recordedAt: '2026-12-11T09:00:00+08:00',
+    calibration: { readerClaims },
+  });
+  const review = artifact.sections['Annual calibration review'];
+
+  for (const entry of review.readerClaims.entries) {
+    assert.equal(entry.compared, false, `${entry.id} is not compared`);
+    assert.equal(entry.matched, false, `${entry.id} is not matched`);
+    assert.equal(entry.scored, false, `${entry.id} is not scored`);
+  }
+  assert.equal(review.readerClaims.matchedCount, 0);
+});
+
+test('the yearly compared count excludes claims with no outcome (C-10)', () => {
+  const artifact = buildYearlyArtifact({
+    date: '2026-12-11',
+    year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    recordedAt: '2026-12-11T09:00:00+08:00',
+    calibration: {
+      readerClaims: [
+        {
+          id: 'claim-compared',
+          proposition: 'CPI above 3 per cent.',
+          confidence: 0.7,
+          basis: 'recorded observations',
+          asOf: '2026-06-01T00:00:00+08:00',
+          recorded: '2026-05-30T00:00:00+08:00',
+          outcome: true,
+        },
+        {
+          id: 'claim-not-compared',
+          proposition: 'Payrolls below 150,000.',
+          confidence: 0.6,
+          basis: 'recorded observations',
+          asOf: '2026-07-01T00:00:00+08:00',
+          recorded: '2026-06-30T00:00:00+08:00',
+          outcome: null,
+        },
+      ],
+    },
+  });
+  const rendered = renderArtifact(artifact);
+  const statement = rendered.markdown
+    .split('\n')
+    .find((line) => /annual review compares/i.test(line));
+  assert.ok(statement, 'the annual review statement renders');
+  assert.doesNotMatch(
+    statement,
+    /compares[^.]*2 reader claims with their outcomes/i,
+    'the statement does not count the not-compared claim as compared',
+  );
+  assert.match(rendered.markdown, /Not compared/i, 'the not-compared claim is stated as such');
+});
