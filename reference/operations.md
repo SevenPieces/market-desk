@@ -49,14 +49,24 @@ Catch-up is capped.
 The caps are 72 hours for the daily, four weeks for the weekly, three months for the monthly, two quarters for the quarterly and two years for the yearly.
 Beyond the cap the uncovered period is stated.
 A run that reaches the cap completes, advances its completion marker to the covered end, and records the uncovered period as a stated gap.
+The uncovered period is persisted with the completion markers and in the record log, so the stated gap survives the run.
 The cap keeps the most recent part of the window and truncates its start.
+A retry after a failed run starts from the point where that run stopped when it is later than the completion marker.
 
 ## Serialization
 
 Record-modifying runs do not interleave.
 A record-modifying run holds the run lock for its whole lifetime.
+The lock records the owning run's token, and only that run can release it.
 A concurrent run is refused or deferred.
 The refused run writes no record and leaves the completion marker unmoved.
+A lock left by a run whose owner process is no longer running is recovered as a failed run with a resume point, so a crashed run does not block the desk; a lock held by a live process is still refused.
+
+## State integrity
+
+Completion markers and the last-run state are read strictly: a corrupt or unreadable state file is reported as a state-corruption error naming the file, never silently reset to an empty state.
+An invalid completion-marker value is reported the same way, naming the file and the offending value.
+The cadence layer's own invalid-timestamp error stays a descriptive typed error.
 
 ## Durability: records and artifacts
 

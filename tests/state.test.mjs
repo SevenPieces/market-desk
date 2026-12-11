@@ -21,7 +21,9 @@
  *       state per cadence.
  *   acquireLock({ desk, owner, now }) -> {
  *       acquired: true, owner, lockPath } | { acquired: false, reason }
- *   releaseLock({ desk }) -> { released: true } | { released: false, reason }
+ *   releaseLock({ desk, owner }) -> { released: true } | { released: false, reason }
+ *     - a lock is released only for the owner that holds it: a caller with a
+ *       different owner (or none) leaves the lock in place and is refused.
  *   beginRun({ desk, cadence, owner, now }) -> {
  *       acquired: true, run, lock } | { acquired: false, reason }
  *     - a second record-modifying run while one is active is refused (or
@@ -29,12 +31,20 @@
  *       cadence is a failed run, the returned run carries
  *       retryingFailedRun: true and resumeFrom set to that failure point;
  *       otherwise retryingFailedRun is false and resumeFrom is null.
+ *     - a lock whose recorded owner pid is no longer alive is a crashed run:
+ *       beginRun recovers it as a failed run for that cadence (with a resume
+ *       point), leaves the completion marker unmoved, and acquires the lock
+ *       for the new run. A lock held by a live pid is still refused.
  *   finishRun({ desk, run, period }) -> {
  *       completed: true, marker, uncovered }
- *     - advances the completion marker to `period.end` and releases the lock.
+ *     - advances the completion marker to `period.end`, releases the lock, and
+ *       persists a cap-reaching run's `uncovered` period as a durable
+ *       `gap_record` (state 'open', carrying `cadence` and `uncovered`) that a
+ *       later `readRecords` returns. A run with no uncovered period records no
+ *       gap.
  *   abortRun({ desk, run }) -> { aborted: true }
  *     - an interrupted run leaves the completion marker unmoved and earlier
- *       records intact; it only releases the lock.
+ *       records intact; it only releases the lock, and only when the run owns it.
  *   failRun({ desk, run, reason, stoppedAt }) -> {
  *       failed: true, run, cadence, reason, resumeFrom, markerUnmoved: true,
  *       retryAt: 'next_cadence' }
@@ -47,13 +57,25 @@
  *       daily, weekly, monthly, quarterly, yearly }   (null when no run is marked)
  *     - a marked entry is { status: 'failed', runId, cadence, reason,
  *       startedAt, resumeFrom }.
+ *     - a corrupt or unreadable run-state file is a visible error naming
+ *       `run-state.json`, never a silent empty state.
  *   readCompletionMarkers({ desk }) -> {
  *       daily, weekly, monthly, quarterly, yearly }   (null when unset)
+ *     - a corrupt or invalid completion-markers file is a visible error naming
+ *       `completion-markers.json` and the offending value, never a silent
+ *       all-null reset and never a raw uncaught TypeError from the cadence
+ *       layer.
  *   writeCompletionMarker({ desk, cadence, marker }) -> { cadence, marker }
+ *     - refuses to overwrite a corrupt markers file; corruption is surfaced,
+ *       not silently reset to empty.
  *   writeRecord({ desk, record }) -> { id, path }
- *     - appends one record; `record` is `{ kind, content }`; the id is stable
- *       and unique. Records are append-only.
+ *     - appends one record; the WHOLE record is persisted (every field it
+ *       carries — state, createdAt, the six FR-21 claim fields, nested objects
+ *       and arrays), with a generated id when absent and the given id otherwise.
+ *       No field is silently dropped. Records are append-only.
  *   readRecords({ desk }) -> object[]   (all persisted records)
+ *     - a corrupt record-log line is an error whose message names
+ *       `records/records.jsonl`, so the failure is diagnosable from the output.
  *   RETENTION : { indefinite: true, automaticDeletion: false,
  *                 requiresExplicitReaderAction: true }
  *
@@ -64,8 +86,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 import * as STATE from '../scripts/lib/state.mjs';
+import * as PRACTICE from '../scripts/lib/practice.mjs';
 import { runPeriod } from '../scripts/lib/cadence.mjs';
 
 const NOW = '2026-12-09T12:00:00+08:00';
@@ -75,6 +99,13 @@ function tempRoot(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-state-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return root;
+}
+
+/** A pid that is certainly dead: a child that has already exited. */
+function deadPid() {
+  const child = spawnSync(process.execPath, ['-e', '']);
+  assert.ok(child.pid > 0, 'a throwaway child process was started and exited');
+  return child.pid;
 }
 
 function stripComments(source) {
@@ -160,10 +191,32 @@ test('acquireLock / releaseLock expose the same serialization guard', (t) => {
   assert.equal(refused.acquired, false);
   assert.match(String(refused.reason), /lock|already|active/i);
 
-  assert.equal(STATE.releaseLock({ desk }).released, true);
+  assert.equal(STATE.releaseLock({ desk, owner: 'reader' }).released, true);
   const again = STATE.acquireLock({ desk, owner: 'reader', now: NOW2 });
   assert.equal(again.acquired, true);
-  STATE.releaseLock({ desk });
+  STATE.releaseLock({ desk, owner: 'reader' });
+});
+
+test('releaseLock releases only the lock its owner holds', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'lock-owner') });
+
+  const held = STATE.acquireLock({ desk, owner: 'reader', now: NOW });
+  assert.equal(held.acquired, true);
+
+  const foreign = STATE.releaseLock({ desk, owner: 'other' });
+  assert.equal(foreign.released, false, "a different owner's release is refused");
+  assert.ok(fs.existsSync(desk.paths.lock), "a different owner's release leaves the lock in place");
+
+  const anonymous = STATE.releaseLock({ desk });
+  assert.equal(anonymous.released, false, 'a release with no owner is refused');
+  assert.ok(fs.existsSync(desk.paths.lock), 'an ownerless release leaves the lock in place');
+
+  const own = STATE.releaseLock({ desk, owner: 'reader' });
+  assert.equal(own.released, true);
+  assert.equal(fs.existsSync(desk.paths.lock), false);
+
+  assert.deepEqual(STATE.releaseLock({ desk, owner: 'reader' }).released, false);
 });
 
 test('an interrupted run leaves the completion marker unmoved and records intact', (t) => {
@@ -279,7 +332,12 @@ test('a run that fails part-way is marked failed and retried from the failure po
   assert.equal(retry.acquired, true);
   assert.equal(retry.run.retryingFailedRun, true);
   assert.equal(retry.run.resumeFrom, stoppedAt);
-  const nextPeriod = runPeriod({ cadence: 'daily', now: nextNow, marker: retry.run.resumeFrom });
+  const nextPeriod = runPeriod({
+    cadence: 'daily',
+    now: nextNow,
+    marker,
+    resumeFrom: retry.run.resumeFrom,
+  });
   assert.equal(
     Date.parse(nextPeriod.start),
     Date.parse(stoppedAt),
@@ -318,4 +376,257 @@ test('retention is indefinite and there is no automatic deletion path', (t) => {
 
   const source = fs.readFileSync(new URL('../scripts/lib/state.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(stripComments(source), /\bsetInterval\b|\bsetTimeout\b|\bsetImmediate\b|\bcron\b/);
+});
+
+test('a claim record round-trips writeRecord -> readRecords with state, createdAt and the six FR-21 fields', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'claim-round-trip') });
+
+  const base = {
+    settlingSource: { name: 'BLS', consultable: true },
+    resolutionTime: '2026-12-20T00:00:00+08:00',
+    confidence: 0.7,
+    reasoning: 'Shelter inflation transmits through asset prices and keeps CPI above 3%.',
+    falsifier: 'A print below 3% shows the channel absent.',
+    now: NOW,
+  };
+  const active = PRACTICE.assessClaim({
+    ...base,
+    id: 'claim-active',
+    proposition: 'CPI above 3% in December',
+  }).claim;
+  const settled = PRACTICE.settleClaim({
+    claim: PRACTICE.assessClaim({
+      ...base,
+      id: 'claim-settled',
+      proposition: 'Payrolls below 150,000 in December',
+    }).claim,
+    now: '2026-12-21T00:00:00+08:00',
+    reading: { status: 'published', outcome: true, value: '3.1' },
+  }).claim;
+  assert.equal(active.state, 'active');
+  assert.equal(settled.state, 'settled');
+
+  STATE.writeRecord({ desk, record: active });
+  STATE.writeRecord({ desk, record: settled });
+
+  const stored = STATE.readRecords({ desk });
+  const byId = new Map(stored.map((record) => [record.id, record]));
+  for (const original of [active, settled]) {
+    const persisted = byId.get(original.id);
+    assert.ok(persisted, `${original.id} is persisted`);
+    assert.deepEqual(persisted, { ...original }, `${original.id} round-trips every field`);
+    for (const field of PRACTICE.CLAIM_FIELDS) {
+      assert.deepEqual(persisted[field], original[field], `${original.id}.${field} is kept`);
+    }
+    assert.equal(persisted.state, original.state, `${original.id}.state is kept`);
+    assert.equal(persisted.createdAt, NOW, `${original.id}.createdAt is kept`);
+  }
+
+  // The fields are on disk, not reconstructed by the reader.
+  const raw = fs.readFileSync(path.join(desk.paths.records, 'records.jsonl'), 'utf8');
+  assert.match(raw, /"state":"active"/);
+  assert.match(raw, /"createdAt":"2026-12-09T12:00:00\+08:00"/);
+});
+
+test('writeRecord persists every record field, not a hand-picked subset', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'record-fields') });
+
+  const record = {
+    id: 'obs-1',
+    kind: 'observation',
+    state: 'read',
+    createdAt: NOW,
+    content: { subject: 'CPI', value: '3.1%' },
+    tags: ['macro'],
+    nested: { links: [1, 2] },
+    count: 3,
+  };
+  STATE.writeRecord({ desk, record });
+  const [stored] = STATE.readRecords({ desk });
+  assert.deepEqual(stored, { ...record });
+
+  // A record with no supplied id gets a generated id that is itself persisted.
+  const anonymous = STATE.writeRecord({
+    desk,
+    record: { kind: 'event', state: 'recorded', content: { name: 'budget' } },
+  });
+  const found = STATE.readRecords({ desk }).find((entry) => entry.id === anonymous.id);
+  assert.ok(found, 'the generated id is persisted on the record');
+  assert.equal(found.kind, 'event');
+  assert.deepEqual(found.content, { name: 'budget' });
+});
+
+test('a lock left by a crashed process is recovered as a failed run and the retry acquires', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'crash-recovery') });
+  const marker = '2026-12-08T00:00:00+08:00';
+
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker });
+  STATE.writeRecord({ desk, record: { kind: 'observation', state: 'read', content: { subject: 'CPI' } } });
+
+  // The crashed run begins and takes the lock at NOW, then writes a partial stage.
+  const crashed = STATE.beginRun({ desk, cadence: 'daily', owner: 'crashed', now: NOW });
+  assert.equal(crashed.acquired, true);
+  const lock = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+  assert.equal(lock.pid, process.pid);
+  STATE.writeRecord({ desk, record: { kind: 'observation', state: 'unread', content: { subject: 'Payrolls' } } });
+
+  // SIGKILL emulation: the lock survives but its recorded owner pid is dead.
+  fs.writeFileSync(desk.paths.lock, `${JSON.stringify({ ...lock, pid: deadPid() })}\n`, 'utf8');
+
+  const nextNow = '2026-12-10T12:00:00+08:00';
+  const retry = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: nextNow });
+  assert.equal(retry.acquired, true, 'the stale lock is recovered and the retry acquires');
+  assert.equal(retry.run.retryingFailedRun, true, 'the crashed run is marked failed');
+  assert.ok(retry.run.resumeFrom, 'the crashed run has a resume point');
+  const resumeMs = Date.parse(retry.run.resumeFrom);
+  assert.ok(!Number.isNaN(resumeMs), 'the resume point is a parseable instant');
+  assert.ok(
+    resumeMs >= Date.parse(NOW) && resumeMs <= Date.parse(nextNow),
+    'the resume point lies between the crashed run start and the retry',
+  );
+
+  assert.equal(STATE.readCompletionMarkers({ desk }).daily, marker, 'the completion marker is unmoved');
+  const failed = STATE.readRunState({ desk });
+  assert.equal(failed.daily.status, 'failed');
+  assert.equal(failed.daily.cadence, 'daily');
+  assert.equal(failed.daily.resumeFrom, retry.run.resumeFrom);
+  assert.ok(
+    typeof failed.daily.reason === 'string' && failed.daily.reason.length > 0,
+    'the crashed run records a reason',
+  );
+  assert.equal(failed.weekly, null, 'other cadences are untouched');
+  assert.equal(STATE.readRecords({ desk }).length, 2, 'records written before the crash stand');
+
+  const recoveredLock = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+  assert.equal(recoveredLock.owner, 'reader', 'the recovered lock belongs to the new run');
+  assert.equal(recoveredLock.pid, process.pid);
+
+  // The retry does not re-cover stages before the crash point.
+  const period = runPeriod({ cadence: 'daily', now: nextNow, marker, resumeFrom: retry.run.resumeFrom });
+  assert.equal(Date.parse(period.start), resumeMs, 'the retry starts at resumeFrom');
+  STATE.abortRun({ desk, run: retry.run });
+});
+
+test('a lock held by a live process is still refused and marks no failed run', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'live-lock') });
+
+  const held = STATE.acquireLock({ desk, owner: 'live-run', now: NOW });
+  assert.equal(held.acquired, true);
+
+  const refused = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: NOW2 });
+  assert.equal(refused.acquired, false, 'a live owner still holds the lock');
+  assert.equal(refused.run, undefined);
+  assert.match(String(refused.reason), /lock|held|active/i);
+  assert.deepEqual(STATE.readRunState({ desk }), {
+    daily: null,
+    weekly: null,
+    monthly: null,
+    quarterly: null,
+    yearly: null,
+  });
+  assert.ok(fs.existsSync(desk.paths.lock), 'the live lock is left in place');
+});
+
+test("a foreign run's abort does not release the lock", (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'foreign-abort') });
+
+  const held = STATE.acquireLock({ desk, owner: 'reader', now: NOW });
+  assert.equal(held.acquired, true);
+  STATE.abortRun({ desk, run: { id: 'run-foreign', cadence: 'daily', owner: 'other', startedAt: NOW } });
+  assert.ok(fs.existsSync(desk.paths.lock), "a foreign run's abort leaves the holder's lock");
+  assert.equal(STATE.releaseLock({ desk, owner: 'reader' }).released, true);
+});
+
+test('corrupt persisted state is a visible error naming the file, not a silent empty read', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'corrupt-state') });
+
+  fs.writeFileSync(desk.paths.markers, '{not json', 'utf8');
+  assert.throws(
+    () => STATE.readCompletionMarkers({ desk }),
+    /completion-markers\.json/i,
+    'a corrupt markers file is surfaced with its path, never read as all-null',
+  );
+  assert.throws(
+    () => STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: NOW }),
+    /completion-markers\.json/i,
+    'a write does not silently reset a corrupt markers file',
+  );
+
+  fs.writeFileSync(desk.paths.runState, '{not json', 'utf8');
+  assert.throws(
+    () => STATE.readRunState({ desk }),
+    /run-state\.json/i,
+    'a corrupt run-state file is surfaced with its path, never read as an empty state',
+  );
+});
+
+test('an invalid persisted marker value is surfaced with the file, not a silent null', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'invalid-marker') });
+  fs.writeFileSync(desk.paths.markers, `${JSON.stringify({ daily: 'not-a-timestamp' })}\n`, 'utf8');
+
+  let surfaced = null;
+  try {
+    STATE.readCompletionMarkers({ desk });
+  } catch (error) {
+    surfaced = error;
+  }
+  assert.ok(surfaced, 'an invalid marker value is surfaced, not read as null');
+  assert.match(String(surfaced.message), /completion-markers\.json/i, 'the error names the file');
+  assert.match(String(surfaced.message), /daily|not-a-timestamp/i, 'the error names the offending marker');
+});
+
+test('a corrupt record log read error names records/records.jsonl', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'corrupt-log') });
+  fs.writeFileSync(path.join(desk.paths.records, 'records.jsonl'), '{not json\n', 'utf8');
+
+  assert.throws(
+    () => STATE.readRecords({ desk }),
+    /records[\\/]records\.jsonl/i,
+    'the read error names the record-log path',
+  );
+});
+
+test('a cap-reaching finishRun persists the uncovered period as a durable gap record', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'uncovered') });
+  const marker = '2026-12-01T12:00:00+08:00';
+  const now = '2026-12-05T12:00:00+08:00';
+
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker });
+  const run = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now });
+  assert.equal(run.acquired, true);
+  const period = runPeriod({ cadence: 'daily', now, marker });
+  assert.equal(period.capped, true, 'the run reaches the daily catch-up cap');
+
+  const done = STATE.finishRun({ desk, run: run.run, period });
+  assert.deepEqual(done.uncovered, period.uncovered, 'finishRun still returns the uncovered period');
+
+  const gaps = STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record');
+  assert.equal(gaps.length, 1, 'the uncovered period is persisted as one gap record');
+  assert.equal(gaps[0].cadence, 'daily');
+  assert.equal(gaps[0].state, 'open');
+  assert.deepEqual(gaps[0].uncovered, period.uncovered);
+
+  // The stated gap survives a fresh open of the same records directory.
+  const reopened = STATE.openDesk({ recordsDir: desk.recordsDir });
+  const persisted = STATE.readRecords({ desk: reopened }).filter((record) => record.kind === 'gap_record');
+  assert.equal(persisted.length, 1, 'the gap survives a later read');
+  assert.deepEqual(persisted[0].uncovered, period.uncovered);
+
+  // A run with nothing uncovered records no gap.
+  const uncapped = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW2 });
+  STATE.finishRun({ desk, run: uncapped.run, period: { end: NOW2, uncovered: null } });
+  assert.equal(
+    STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
+    1,
+    'an uncapped run records no gap',
+  );
 });

@@ -23,16 +23,22 @@
  *     - Month/quarter/year caps use calendar arithmetic in the declared zone
  *       (`Asia/Shanghai`, fixed +08:00), clamping the day to the target
  *       month's last day (2026-05-31 minus 3 months is 2026-02-28).
- *   runPeriod({ cadence, now, marker }) -> {
+ *   runPeriod({ cadence, now, marker, resumeFrom }) -> {
  *       cadence, start, end, nominalStart, capped, uncovered, firstRun }
  *     - `marker` present: the period is `[marker, now]`, capped by capWindow
  *       (the pre-existing behaviour).
+ *     - `resumeFrom` (optional, ISO string): when it is later than `marker` the
+ *       period starts at `resumeFrom` instead, capped the same way, so a retry
+ *       of a failed run does not re-cover the stages already collected. An
+ *       earlier or null `resumeFrom` changes nothing.
  *     - `marker` null (a first run): the period starts at the start of the
  *       calendar unit containing `now` in Asia/Shanghai and runs to `now`,
  *       capped by capWindow. The unit start is 00:00 for the calendar day,
  *       Monday 00:00 for the ISO week, the 1st 00:00 for the calendar month,
  *       Jan/Apr/Jul/Oct 1st 00:00 for the calendar quarter and Jan 1st 00:00
- *       for the calendar year. It is never the zero-length [now, now] window.
+ *       for the calendar year. The window is zero-length only when `now` is
+ *       exactly the unit-start instant (no time has elapsed in the unit); one
+ *       millisecond later it is positive.
  *     - `firstRun` is true exactly when `marker` is null.
  *   isDue(cadence, marker, now) -> boolean
  *     - a cadence is due when the calendar unit containing `now` has no
@@ -142,6 +148,72 @@ test('a first yearly run starts at the current calendar year start', () => {
   assert.equal(period.nominalStart, period.start);
   assert.equal(period.capped, false);
   assert.equal(period.uncovered, null);
+});
+
+test('a first run exactly at the unit start is zero-length; one millisecond later it is positive', () => {
+  const starts = [
+    ['daily', '2026-12-11T00:00:00+08:00'],
+    ['weekly', '2026-12-14T00:00:00+08:00'],
+    ['monthly', '2026-12-01T00:00:00+08:00'],
+    ['quarterly', '2026-10-01T00:00:00+08:00'],
+    ['yearly', '2026-01-01T00:00:00+08:00'],
+  ];
+  for (const [cadence, unitStart] of starts) {
+    const zero = runPeriod({ cadence, now: unitStart, marker: null });
+    assert.equal(zero.start, iso(unitStart), `${cadence}: starts at the unit start`);
+    assert.equal(zero.end, iso(unitStart), `${cadence}: no time has elapsed in the unit`);
+    assert.equal(zero.firstRun, true);
+
+    const oneMsLater = new Date(Date.parse(unitStart) + 1).toISOString();
+    const positive = runPeriod({ cadence, now: oneMsLater, marker: null });
+    assert.equal(positive.start, iso(unitStart), `${cadence}: one millisecond later still starts at the unit`);
+    assert.ok(
+      Date.parse(positive.end) > Date.parse(positive.start),
+      `${cadence}: one millisecond past the unit start is a positive window`,
+    );
+  }
+});
+
+test('a retry starts its period at resumeFrom when it is later than the marker', () => {
+  const marker = '2026-12-08T00:00:00+08:00';
+  const resumeFrom = '2026-12-09T06:00:00+08:00';
+  const period = runPeriod({ cadence: 'daily', now: NOW, marker, resumeFrom });
+  assert.equal(period.firstRun, false);
+  assert.equal(period.start, iso(resumeFrom));
+  assert.equal(period.nominalStart, iso(resumeFrom));
+  assert.equal(period.end, NOW_ISO);
+  assert.equal(period.capped, false);
+  assert.equal(period.uncovered, null);
+});
+
+test('a resumeFrom earlier than the marker does not rewind the period', () => {
+  const marker = '2026-12-09T00:00:00+08:00';
+  const period = runPeriod({
+    cadence: 'daily',
+    now: NOW,
+    marker,
+    resumeFrom: '2026-12-08T12:00:00+08:00',
+  });
+  assert.equal(period.start, iso(marker));
+  assert.equal(period.nominalStart, iso(marker));
+  assert.equal(period.end, NOW_ISO);
+});
+
+test('a period resumed from a failure point is capped like any other run', () => {
+  const marker = '2026-11-01T00:00:00+08:00';
+  const resumeFrom = '2026-11-15T00:00:00+08:00';
+  const period = runPeriod({
+    cadence: 'daily',
+    now: NOW,
+    marker,
+    resumeFrom,
+  });
+  const cappedStart = '2026-12-06T12:00:00+08:00';
+  assert.equal(period.start, iso(cappedStart));
+  assert.equal(period.nominalStart, iso(resumeFrom));
+  assert.equal(period.end, NOW_ISO);
+  assert.equal(period.capped, true);
+  assert.deepEqual(period.uncovered, { start: iso(resumeFrom), end: iso(cappedStart) });
 });
 
 test('a later run period starts at the previous completion marker', () => {

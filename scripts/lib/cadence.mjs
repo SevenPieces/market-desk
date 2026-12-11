@@ -137,18 +137,21 @@ export function capWindow(cadence, start, end) {
 
 /**
  * The period a run covers: from the previous completion marker (capped) to
- * `now`, or from the start of the current calendar unit on a first run. The
- * result shape is unchanged; a first run is capped like any other run, and
+ * `now`, or from the start of the current calendar unit on a first run. A
+ * retry of an interrupted run passes its recorded failure point as
+ * `resumeFrom`; the period then starts there when it is later than the
+ * completion marker, capped like any other run. The result shape is unchanged;
  * `firstRun` is true exactly when there is no completion marker.
  */
-export function runPeriod({ cadence, now, marker }) {
+export function runPeriod({ cadence, now, marker, resumeFrom = null }) {
   const nowMs = toMillis(now, 'now');
   const end = iso(nowMs);
-  if (marker === null || marker === undefined) {
-    const start = iso(unitStart(cadence, nowMs));
-    return { cadence, ...capWindow(cadence, start, end), firstRun: true };
+  const firstRun = marker === null || marker === undefined;
+  let startMs = firstRun ? unitStart(cadence, nowMs) : toMillis(marker, 'marker');
+  if (resumeFrom !== null && resumeFrom !== undefined) {
+    startMs = Math.max(startMs, toMillis(resumeFrom, 'resumeFrom'));
   }
-  return { cadence, ...capWindow(cadence, marker, now), firstRun: false };
+  return { cadence, ...capWindow(cadence, iso(startMs), end), firstRun };
 }
 
 function isCadence(cadence) {

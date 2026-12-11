@@ -31,13 +31,17 @@ A written explanation, claim or earlier observation shall not be edited, patched
 
 ## Completion marker
 
-Each cadence has one completion marker. A run's period runs from the previous completion marker — or from the start of the current calendar period on a first run — to the run's end, capped by the cadence's catch-up cap. The completion marker advances to the covered end only when a run completes: an interrupted or aborted run leaves the completion marker unmoved and earlier records intact. A cadence with nothing to do renders nothing and does not advance its marker. A cap-reaching run completes, advances the marker to the covered end and records the uncovered period as a stated gap.
+Each cadence has one completion marker. A run's period runs from the previous completion marker — or from the start of the current calendar period on a first run, or from the point where an interrupted run of that cadence stopped when that point is later than the marker — to the run's end, capped by the cadence's catch-up cap. The completion marker advances to the covered end only when a run completes: an interrupted or aborted run leaves the completion marker unmoved and earlier records intact. A cadence with nothing to do renders nothing and does not advance its marker. A cap-reaching run completes, advances the marker to the covered end and records the uncovered period as a stated gap in the record log and alongside the completion markers, so the gap survives the run.
 
 ## Lock and serialization
 
 A record-modifying run holds one lock file for the whole run. A second record-modifying run while one is active is refused or deferred, never interleaved: the lock is held for the whole run, and the refused run writes no record. A concurrent run that cannot take the lock returns a refusal reason instead of proceeding, so no two runs interleave their writes.
 
-The lock is released when the run completes or aborts. Aborting releases the lock and leaves the completion marker unmoved and earlier records intact.
+The lock records the owning run's per-run token. The lock is released when the run completes or aborts, and only the run that owns the lock can release it: a run passing another run's token, or no proof of ownership, leaves the lock in place. A lock whose recorded owner process is no longer running belongs to a crashed run: it is recovered as a failed run with its resume point instead of blocking the desk, and a lock held by a live process is still refused. Aborting releases the lock and leaves the completion marker unmoved and earlier records intact.
+
+## State integrity
+
+A corrupt or unreadable completion-markers or last-run-state file is reported as a state-corruption error naming the file; it is never silently reset to an empty state, and an invalid marker value is reported the same way rather than failing later with an untyped error. A corrupt record-log line is reported with the path of `records/records.jsonl`, so the failure is diagnosable from the output alone.
 
 ## Expectation records
 
