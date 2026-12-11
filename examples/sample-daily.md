@@ -116,9 +116,9 @@ Each item asks for a written explanation. The system explanation is withheld unt
 
 Fact — the market summary figures above carry the sources and as-of times shown, all in Asia/Shanghai.
 
-- Informed expectation — holder: informed observers; basis: the published consensus for the December policy meeting; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.
-- System expectation — holder: the system; basis: the recorded policy path and the published calendar; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.
-- Reader expectation — holder: the reader; basis: the reader's note recorded in the previous session; as of: 2026-12-09 08:00 (Asia/Shanghai); recorded: 2026-12-09 08:00 (Asia/Shanghai); scored: no.
+- Informed expectation — holder: informed observers; basis: the published consensus for the December policy meeting; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: the policy rate is unchanged in December; scored: no.
+- System expectation — holder: the system; basis: the recorded policy path and the published calendar; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: no policy-rate change before the next meeting; scored: no.
+- Reader expectation — holder: the reader; basis: the reader's note recorded in the previous session; as of: 2026-12-09 08:00 (Asia/Shanghai); recorded: 2026-12-09 08:00 (Asia/Shanghai); expected: the reader's stated policy path holds; scored: no.
 
 ## Due retries and rehearsal prompts
 

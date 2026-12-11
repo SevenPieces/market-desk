@@ -51,9 +51,9 @@ const ADVICE_PHRASES = new RegExp(
     '\\b(?:good|great|right|perfect)\\s+(?:time|moment)\\s+to\\s+(?:buy|sell|add)\\b',
     '\\btime\\s+to\\s+(?:buy|sell|add)\\b',
     '\\b(?:prudent|sensible|wise)\\s+(?:move|choice)\\s+(?:(?:is|would\\s+be)\\s+)?to\\s+(?:buy|sell|add)\\b',
-    '\\bmakes?\\s+sense\\s+to\\s+(?:buy|sell)\\b',
-    `\\bconsider\\s+(?:buying|selling|adding\\s+${FINANCIAL_OBJECT})`,
-    '\\b(?:may|might|could)\\s+be\\s+worth\\s+(?:buying|selling)\\b',
+    `\\bmakes?\\s+sense\\s+to\\s+(?:(?:buy|sell)\\b|add(?:ing)?\\s+${FINANCIAL_OBJECT})`,
+    `\\bconsider\\s+(?:(?:buying|selling|adding)\\s+${FINANCIAL_OBJECT})`,
+    `\\b(?:may|might|could)\\s+be\\s+worth\\s+(?:(?:buying|selling)\\b|add(?:ing)?\\s+${FINANCIAL_OBJECT})`,
     '\\bworth\\s+(?:buying|selling)\\s+(?:the\\s+dip|stocks?|shares?|bonds?|gold|oil|the\\s+market)\\b',
     '\\b(?:would|could)\\s+be\\s+(?:wise|prudent|sensible)\\s+to\\s+(?:buy|sell|add)\\b',
   ].join('|'),
@@ -242,7 +242,7 @@ function checkCorrections(correctionDue, sections) {
  * A derived-statistics table (calibration counts, hit rates) is not a figure
  * table and needs no attribution.
  */
-function isFigureTable(header) {
+function isFigureTable(header, rows = []) {
   const columns = header.map((cell) => String(cell ?? '').trim().toLowerCase());
   const first = columns[0] ?? '';
   // The monthly proxy "what moved / driver / transmission" table is a narrative
@@ -253,10 +253,15 @@ function isFigureTable(header) {
   if (['instrument', 'series', 'dimension', 'measure', 'figure', 'metric', 'index', 'reading'].includes(first)) {
     return true;
   }
-  // A derived-statistics table (Brier score, band counts, notes) needs no
-  // source attribution (C-8/D-2).
-  if (['note', 'notes', 'band', 'count', 'statistic', 'statistics', 'score', 'result', 'rate'].includes(first)) {
-    return false;
+  // A derived-statistics table (band counts, notes, a Brier score) needs no
+  // source attribution. A market-figure table named Rate/Result/Score is not a
+  // derived table and still needs attribution (E-3).
+  if (['note', 'notes', 'band', 'count'].includes(first)) return false;
+  if (['statistic', 'statistics'].includes(first)) {
+    const derivedLabel =
+      /^(?:brier(?:\s+score)?|count|hit\s*rate|proper\s+score|observations?|sample(?:\s+size)?|total|excluded|unscored|drafts?|superseded|open[- ]outcome|voided|disputed|active|score|frequency|mean|median|variance|standard\s+deviation|.*\bscore\b|\d+)$/i;
+    const labels = rows.map((line) => (cellsOf(line)[0] ?? '').trim()).filter(Boolean);
+    return !labels.every((label) => derivedLabel.test(label));
   }
   return header.some((cell) => /^value$/i.test(cell.trim()));
 }
@@ -267,8 +272,8 @@ function checkFigures(lines) {
   for (const block of tableBlocks(lines)) {
     if (block.length < 2) continue;
     const header = cellsOf(block[0]);
-    if (!isFigureTable(header)) continue;
     const rows = block.slice(2);
+    if (!isFigureTable(header, rows)) continue;
     if (!rows.some((line) => cellsOf(line).some((cell) => isNumericCell(cell)))) continue;
     const statusAt = headerIndex(header, 'status');
     const sourceAt = headerIndex(header, 'source');
@@ -393,8 +398,9 @@ function checkExpectations(lines, cadence) {
         .replace(/&amp;/gi, '&')
         .trim();
     };
-    const placeholderFields = ['holder', 'basis', 'as of', 'recorded'];
-    if (/\bexpected:/i.test(line)) placeholderFields.push('expected');
+    // An A.5 expectation line must state its expected content, not only its
+    // metadata; a missing expected field fails like a placeholder (E-4).
+    const placeholderFields = ['holder', 'basis', 'as of', 'recorded', 'expected'];
     const placeholders = placeholderFields.filter((name) => {
       const value = fieldValue(name);
       return value.length === 0 || PLACEHOLDER_VALUE.test(value);

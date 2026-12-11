@@ -64,6 +64,7 @@ function comparatorIn(text) {
   const value = String(text ?? '');
   if (/\b(?:below|under|less\s+than|at\s+or\s+below)\b/i.test(value)) return 'below';
   if (/\b(?:above|over|more\s+than|at\s+or\s+above)\b/i.test(value)) return 'above';
+  if (/\b(?:at|exactly|equal(?:s|\s+to)?)\b/i.test(value)) return 'exact';
   return null;
 }
 
@@ -92,6 +93,10 @@ function derivesFalsifierConsistent(proposition, falsifier) {
 
   const propositionFigures = figuresIn(proposition);
   const falsifierFigures = figuresIn(falsifier);
+  const propositionNumbers = [...propositionFigures].map(Number);
+  const falsifierNumbers = [...falsifierFigures].map(Number);
+  const propositionFigure = Number.isFinite(propositionNumbers[0]) ? propositionNumbers[0] : null;
+  const falsifierFigure = Number.isFinite(falsifierNumbers[0]) ? falsifierNumbers[0] : null;
   const differentFigure =
     propositionFigures.size > 0 &&
     falsifierFigures.size > 0 &&
@@ -99,31 +104,62 @@ function derivesFalsifierConsistent(proposition, falsifier) {
   // A same-side figure cannot refute: "below 3.1" does not falsify "below 3.0",
   // and "above 2.9" does not falsify "above 3.0" (B-10). A different figure is
   // a refutation only when the falsifier states the opposite side or no side.
-  const propositionSide = comparatorIn(proposition);
-  const falsifierSide = comparatorIn(falsifier);
+  let propositionSide = comparatorIn(proposition);
+  let falsifierSide = comparatorIn(falsifier);
+  // An explicit figure with no directional word states an exact value; a bare
+  // figure falsifier ("3.1", "3.1 per cent") is exact too (E-2).
+  const allNumericOrUnit = [...falsifierTokens].every(
+    (token) => /^\d/.test(token) || unitTokens.has(token),
+  );
+  if (propositionSide === null && propositionFigure !== null) propositionSide = 'exact';
+  if (falsifierSide === null && falsifierFigure !== null && allNumericOrUnit) {
+    falsifierSide = 'exact';
+  }
   const sameSide =
-    propositionSide !== null && falsifierSide !== null && propositionSide === falsifierSide;
+    propositionSide !== null &&
+    falsifierSide !== null &&
+    propositionSide !== 'exact' &&
+    falsifierSide !== 'exact' &&
+    propositionSide === falsifierSide;
   const oppositeSide =
-    propositionSide !== null && falsifierSide !== null && propositionSide !== falsifierSide;
+    propositionSide !== null &&
+    falsifierSide !== null &&
+    propositionSide !== 'exact' &&
+    falsifierSide !== 'exact' &&
+    propositionSide !== falsifierSide;
   // A different figure refutes only on the proposition's subject: a falsifier
   // about another subject with any different number is not consistent (C-7). A
   // bare figure (no subject words) is the proposition's own subject.
   // Consistency means contradiction: if the falsifier were true it would
-  // contradict the proposition. A same-side figure (weaker or stronger) does
-  // not contradict; an opposite side does; a bare figure with or without units
-  // is compared by its value against the proposition's threshold. A falsifier
-  // about another subject is never consistent (B-10/C-7/D-8).
-  const allNumericOrUnit = [...falsifierTokens].every(
-    (token) => /^\d/.test(token) || unitTokens.has(token),
-  );
+  // contradict the proposition. Same-side figures (weaker or stronger) do not
+  // contradict; an opposite side does; an exact "at X" contradicts a strict
+  // directional claim when X fails it, and a directional falsifier contradicts
+  // an exact-value proposition when it excludes the stated value (E-2). A
+  // falsifier about another subject is never consistent (B-10/C-7/D-8).
+  const numeric = propositionFigure !== null && falsifierFigure !== null;
   if (differentFigure) {
     if (!allNumericOrUnit && shared.length === 0) return false;
-    const propositionFigure = Number([...propositionFigures][0]);
-    const falsifierFigure = Number([...falsifierFigures][0]);
+    if (falsifierSide === 'exact' && numeric) {
+      if (propositionSide === 'exact') return falsifierFigure !== propositionFigure;
+      if (propositionSide === 'below') return falsifierFigure >= propositionFigure;
+      if (propositionSide === 'above') return falsifierFigure <= propositionFigure;
+    }
+    if (falsifierSide !== null && propositionSide === 'exact' && numeric) {
+      return falsifierSide === 'above'
+        ? falsifierFigure > propositionFigure
+        : falsifierFigure < propositionFigure;
+    }
     if (falsifierSide !== null) return oppositeSide;
-    if (propositionSide === 'below') return falsifierFigure > propositionFigure;
-    if (propositionSide === 'above') return falsifierFigure < propositionFigure;
+    if (propositionSide === 'below' && numeric) return falsifierFigure > propositionFigure;
+    if (propositionSide === 'above' && numeric) return falsifierFigure < propositionFigure;
     return allNumericOrUnit || shared.length > 0;
+  }
+  // Same figure: an exact "at X" can still contradict a strict inequality.
+  if (falsifierSide === 'exact' && numeric && propositionSide === 'below') {
+    return falsifierFigure >= propositionFigure;
+  }
+  if (falsifierSide === 'exact' && numeric && propositionSide === 'above') {
+    return falsifierFigure <= propositionFigure;
   }
   if (sameSide) return false;
 

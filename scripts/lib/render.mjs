@@ -327,8 +327,12 @@ function expectationLine(entry) {
   const label = /system/i.test(String(entry.holder)) ? 'System expectation' : 'Informed expectation';
   const expected = entry.expected ?? entry.expectation ?? null;
   const expectedText = expected === null ? '' : showValue(expected);
+  // An expectation with no content states that gap rather than silently
+  // omitting the field the gate requires (E-4).
   const expectedPart =
-    expectedText === '' || expectedText === '—' ? '' : `; expected: ${inlineText(expectedText)}`;
+    expectedText === '' || expectedText === '—'
+      ? '; expected: no expectation was stated'
+      : `; expected: ${inlineText(expectedText)}`;
   return `- ${label} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${inlineText(showValue(entry.asOf))}; recorded: ${inlineText(showValue(entry.recordedAt))}${expectedPart}; scored: no.`;
 }
 

@@ -136,8 +136,8 @@ The daily artifact is not trimmed to meet a reading-time target.
 - Affected: Shareholders.
 - Explanation: withheld until attempted
 
-- Informed expectation — holder: informed observers; basis: published consensus; as of: ${DATE} 12:00 (Asia/Shanghai); recorded: ${DATE} 09:00 (Asia/Shanghai); scored: no.
-- System expectation — holder: the system; basis: recorded observations; as of: ${DATE} 12:00 (Asia/Shanghai); recorded: ${DATE} 09:00 (Asia/Shanghai); scored: no.
+- Informed expectation — holder: informed observers; basis: published consensus; as of: ${DATE} 12:00 (Asia/Shanghai); recorded: ${DATE} 09:00 (Asia/Shanghai); expected: the policy rate is unchanged; scored: no.
+- System expectation — holder: the system; basis: recorded observations; as of: ${DATE} 12:00 (Asia/Shanghai); recorded: ${DATE} 09:00 (Asia/Shanghai); expected: the policy rate is unchanged; scored: no.
 
 ## Due retries and rehearsal prompts
 
@@ -240,7 +240,7 @@ test('the validator rejects an unlabelled expectation', () => {
   );
   assertAccepted(
     runCheck(
-      `${dailySample()}\n- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.\n`,
+      `${dailySample()}\n- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: the policy rate is unchanged; scored: no.\n`,
     ),
     'a labelled expectation line passes',
   );
@@ -476,7 +476,7 @@ test('ordinary prose with "unexpected"/"expectations" passes, while a direct exp
   );
   assertAccepted(
     runCheck(
-      `${dailySample()}\n- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.\n`,
+      `${dailySample()}\n- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: the policy rate is unchanged; scored: no.\n`,
     ),
     'a labelled expectation line',
   );
@@ -484,7 +484,7 @@ test('ordinary prose with "unexpected"/"expectations" passes, while a direct exp
 
 test('placeholder holders are unlabelled expectations (NEW-36)', () => {
   const line = (holder) =>
-    `- Informed expectation — holder: ${holder}; basis: published consensus; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.`;
+    `- Informed expectation — holder: ${holder}; basis: published consensus; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: the policy rate is unchanged; scored: no.`;
 
   for (const holder of ['none', 'n/a', 'unknown', 'TBD', '—']) {
     assertRejected(
@@ -540,7 +540,7 @@ test('direct expectation statements are unlabelled expectations (B-2)', () => {
   );
   assertAccepted(
     runCheck(
-      `${dailySample()}\n- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.\n`,
+      `${dailySample()}\n- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: the policy rate is unchanged; scored: no.\n`,
     ),
     'a labelled expectation line passes',
   );
@@ -600,7 +600,7 @@ test('common recommendation phrasings are refused while a market description pas
 
 test('placeholder holders include not-recorded forms and entities (B-12)', () => {
   const line = (holder) =>
-    `- Informed expectation — holder: ${holder}; basis: published consensus; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.`;
+    `- Informed expectation — holder: ${holder}; basis: published consensus; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: the policy rate is unchanged; scored: no.`;
 
   for (const holder of ['not recorded', 'no view', 'nil', '&mdash;']) {
     assertRejected(runCheck(`${dailySample()}\n${line(holder)}\n`), `the placeholder holder "${holder}"`);
@@ -762,4 +762,48 @@ test('an expectation whose expected value is a placeholder is refused (D-6)', ()
     runCheck(`${dailySample()}\n${line('a 25bp cut in March')}\n`),
     'an expectation with a real expected value',
   );
+});
+
+
+test('financial "add" advice fails while non-financial "consider buying" passes (E-1)', () => {
+  for (const statement of [
+    'It makes sense to add to positions.',
+    'It may be worth adding to positions.',
+    'Consider buying the dip.',
+    'Consider adding to your portfolio.',
+  ]) {
+    assertRejected(runCheck(`${dailySample()}\n${statement}\n`), `advice phrasing: ${statement}`);
+  }
+
+  for (const statement of [
+    'The company may consider buying a licence.',
+    'Consider buying a licence for the platform.',
+    'Hedge funds add to positions in tech.',
+  ]) {
+    assertAccepted(runCheck(`${dailySample()}\n${statement}\n`), `descriptive/non-financial phrasing: ${statement}`);
+  }
+});
+
+test('quoted Rate/Result Value tables need attribution while derived statistics are exempt (E-3)', () => {
+  const rate = `${dailySample()}\n| Rate | Value |\n|---|---|\n| Fed funds target | 4.50 |\n`;
+  assertRejected(runCheck(rate), 'a quoted Rate/Value table without attribution');
+
+  const result = `${dailySample()}\n| Result | Value |\n|---|---|\n| CPI print | 3.1 |\n`;
+  assertRejected(runCheck(result), 'a quoted Result/Value table without attribution');
+
+  const derived = `${dailySample()}\n| Statistic | Value |\n|---|---|\n| Brier score | 0.12 |\n`;
+  assertAccepted(runCheck(derived), 'a genuine derived Brier statistic table');
+
+  const metric = `${dailySample()}\n| Metric | Value |\n|---|---|\n| CPI | 2.4 |\n`;
+  assertRejected(runCheck(metric), 'a quoted Metric/Value table without attribution');
+});
+
+test('an A.5 expectation line with no expected content is refused (E-4)', () => {
+  const metadataOnly =
+    '- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.';
+  assertRejected(runCheck(`${dailySample()}\n${metadataOnly}\n`), 'an A.5 line with no expected content');
+
+  const withExpected =
+    '- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: a 25bp cut in March; scored: no.';
+  assertAccepted(runCheck(`${dailySample()}\n${withExpected}\n`), 'an A.5 line with a real expected value');
 });

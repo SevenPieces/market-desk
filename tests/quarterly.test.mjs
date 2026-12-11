@@ -645,3 +645,34 @@ test('a falsifier is consistent only when it would contradict the proposition (D
     'a contradictory conditional statement is consistent',
   );
 });
+
+
+test('a bare "at" threshold and an exact-value proposition are handled as contradictions (E-2)', () => {
+  const audit = (proposition, falsifier) =>
+    QUARTERLY.judgementAudit({
+      claims: [
+        {
+          id: 'claim-e2',
+          kind: 'claim',
+          state: 'settled',
+          proposition,
+          falsifier,
+          reasoning: 'Inflation is the channel: shelter costs transmit into the print.',
+          outcome: true,
+        },
+      ],
+    })[0].falsifierConsistent;
+
+  assert.equal(audit('CPI below 3.0', 'CPI at 3.0'), true, 'a bare "at 3.0" is not below 3.0 and refutes it');
+  assert.equal(
+    audit('CPI will be 3.0', 'CPI above 3.1'),
+    true,
+    'a different outcome refutes an exact-value proposition',
+  );
+  assert.equal(audit('CPI below 3.0', 'CPI at or above 3.0'), true, 'the directional control stays consistent');
+  assert.equal(
+    audit('US CPI prints below 3.0 per cent', '3.1 per cent'),
+    true,
+    'the unit-figure control stays consistent',
+  );
+});
