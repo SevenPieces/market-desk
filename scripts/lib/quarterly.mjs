@@ -108,20 +108,23 @@ function derivesFalsifierConsistent(proposition, falsifier) {
   // A different figure refutes only on the proposition's subject: a falsifier
   // about another subject with any different number is not consistent (C-7). A
   // bare figure (no subject words) is the proposition's own subject.
-  const hasSubjectWords = [...falsifierTokens].some((token) => !/^\d/.test(token));
-  if (differentFigure && sameSide) {
-    // A same-side figure must pass the proposition's threshold to refute it:
-    // above 3.1 refutes "above 3.0", above 2.9 and below 3.1 do not (B-10/C-7).
+  // Consistency means contradiction: if the falsifier were true it would
+  // contradict the proposition. A same-side figure (weaker or stronger) does
+  // not contradict; an opposite side does; a bare figure with or without units
+  // is compared by its value against the proposition's threshold. A falsifier
+  // about another subject is never consistent (B-10/C-7/D-8).
+  const allNumericOrUnit = [...falsifierTokens].every(
+    (token) => /^\d/.test(token) || unitTokens.has(token),
+  );
+  if (differentFigure) {
+    if (!allNumericOrUnit && shared.length === 0) return false;
     const propositionFigure = Number([...propositionFigures][0]);
     const falsifierFigure = Number([...falsifierFigures][0]);
-    if (Number.isFinite(propositionFigure) && Number.isFinite(falsifierFigure)) {
-      return propositionSide === 'above'
-        ? falsifierFigure > propositionFigure
-        : falsifierFigure < propositionFigure;
-    }
-    return false;
+    if (falsifierSide !== null) return oppositeSide;
+    if (propositionSide === 'below') return falsifierFigure > propositionFigure;
+    if (propositionSide === 'above') return falsifierFigure < propositionFigure;
+    return allNumericOrUnit || shared.length > 0;
   }
-  if (differentFigure && !sameSide && (shared.length > 0 || !hasSubjectWords)) return true;
   if (sameSide) return false;
 
   const extra = [...falsifierTokens].filter(

@@ -698,3 +698,68 @@ test('an all-dash open tape row is refused and a valid tape row passes (C-9)', (
   assertRejected(runCheck(allDash), 'an open tape row with no value or attribution');
   assertAccepted(runCheck(sample), 'the valid tape row still passes');
 });
+
+
+test('a derived Statistic/Value table is not flagged while a quoted Figure/Value table still is (D-2)', () => {
+  const derived = `${dailySample()}\n| Statistic | Value |\n|---|---|\n| Brier | 0.12 |\n`;
+  assertAccepted(runCheck(derived), 'a derived Brier statistic table');
+
+  const quoted = `${dailySample()}\n| Figure | Value |\n|---|---|\n| CPI | 2.4 |\n`;
+  assertRejected(runCheck(quoted), 'a quoted figure table without attribution');
+});
+
+test('an unavailable tape row may not carry a value or attribution (D-3)', () => {
+  const sample = dailySample();
+  const withValue = sample.replace(
+    '| copper | unavailable | — | — | — | — |',
+    '| copper | unavailable | 4.2 | Example | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+  );
+  assert.notEqual(withValue, sample, 'the fixture replaced the unavailable row');
+  assertRejected(runCheck(withValue), 'an unavailable row with a value and attribution');
+  assertAccepted(runCheck(sample), 'a proper unavailable row still passes');
+});
+
+test('present-progressive expectation statements are unlabelled expectations (D-4)', () => {
+  for (const statement of [
+    'Economists are expecting a 25bp cut in March.',
+    'Analysts are predicting a cut.',
+    'The market is expecting a cut.',
+  ]) {
+    assertRejected(runCheck(`${dailySample()}\n${statement}\n`), `unlabelled expectation: ${statement}`);
+  }
+  assertAccepted(
+    runCheck(
+      `${dailySample()}\n- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: 25bp cut; scored: no.\n`,
+    ),
+    'a labelled expectation passes',
+  );
+});
+
+test('non-financial "add" phrases pass while a natural suggestion is refused (D-5)', () => {
+  assertAccepted(
+    runCheck(`${dailySample()}\nConsider adding a source to the earlier item.\n`),
+    'non-financial "consider adding"',
+  );
+  assertAccepted(
+    runCheck(`${dailySample()}\nIt makes sense to add a caveat.\n`),
+    'non-financial "makes sense to add"',
+  );
+  assertRejected(
+    runCheck(`${dailySample()}\nIt may be worth buying the dip.\n`),
+    'a natural buying suggestion',
+  );
+  assertAccepted(
+    runCheck(`${dailySample()}\nHedge funds add to positions in tech.\n`),
+    'descriptive fund flows',
+  );
+});
+
+test('an expectation whose expected value is a placeholder is refused (D-6)', () => {
+  const line = (expected) =>
+    `- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); expected: ${expected}; scored: no.`;
+  assertRejected(runCheck(`${dailySample()}\n${line('—')}\n`), 'an expectation with expected: —');
+  assertAccepted(
+    runCheck(`${dailySample()}\n${line('a 25bp cut in March')}\n`),
+    'an expectation with a real expected value',
+  );
+});

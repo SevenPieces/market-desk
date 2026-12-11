@@ -43,8 +43,22 @@ const IMPERATIVE_ACTION =
   /(?:^|[.!?]\s+|[-*]\s+)(?:buy|sell)(?![\w-])/im;
 // Ordinary recommendation phrasings that are advice even when they are not a
 // bare imperative at a sentence start (FR-6, NG-1).
-const ADVICE_PHRASES =
-  /\b(?:should|must|ought to)\s+(?:consider\s+)?(?:buy|sell|buying|selling|add(?:ing)?\s+to)\b|\b(?:good|great|right|perfect)\s+(?:time|moment)\s+to\s+(?:buy|sell|add)\b|\btime\s+to\s+(?:buy|sell|add)\b|\b(?:prudent|sensible|wise)\s+(?:move|choice)\s+(?:(?:is|would\s+be)\s+)?to\s+(?:buy|sell|add)\b|\bmakes?\s+sense\s+to\s+(?:buy|sell|add)\b|\bconsider\s+(?:buying|selling|adding)\b|\b(?:would|could)\s+be\s+(?:wise|prudent|sensible)\s+to\s+(?:buy|sell|add)\b/i;
+const FINANCIAL_OBJECT =
+  '(?:to\\s+(?:your\\s+)?(?:positions?|holdings?|exposure|portfolio)|(?:more\\s+)?(?:shares?|stock|equit(?:y|ies)|bonds?|gold|oil|the\\s+dip|the\\s+market))';
+const ADVICE_PHRASES = new RegExp(
+  [
+    '\\b(?:should|must|ought to)\\s+(?:consider\\s+)?(?:buy|sell|buying|selling|add(?:ing)?\\s+to)\\b',
+    '\\b(?:good|great|right|perfect)\\s+(?:time|moment)\\s+to\\s+(?:buy|sell|add)\\b',
+    '\\btime\\s+to\\s+(?:buy|sell|add)\\b',
+    '\\b(?:prudent|sensible|wise)\\s+(?:move|choice)\\s+(?:(?:is|would\\s+be)\\s+)?to\\s+(?:buy|sell|add)\\b',
+    '\\bmakes?\\s+sense\\s+to\\s+(?:buy|sell)\\b',
+    `\\bconsider\\s+(?:buying|selling|adding\\s+${FINANCIAL_OBJECT})`,
+    '\\b(?:may|might|could)\\s+be\\s+worth\\s+(?:buying|selling)\\b',
+    '\\bworth\\s+(?:buying|selling)\\s+(?:the\\s+dip|stocks?|shares?|bonds?|gold|oil|the\\s+market)\\b',
+    '\\b(?:would|could)\\s+be\\s+(?:wise|prudent|sensible)\\s+to\\s+(?:buy|sell|add)\\b',
+  ].join('|'),
+  'i',
+);
 // "add to positions" is advice only as an imperative (line start / after a
 // sentence end / after a bullet); a descriptive "funds add to positions" is not.
 const IMPERATIVE_POSITION =
@@ -229,16 +243,22 @@ function checkCorrections(correctionDue, sections) {
  * table and needs no attribution.
  */
 function isFigureTable(header) {
-  const first = (header[0] ?? '').trim().toLowerCase();
-  // Figure tables are anchored on the measure column. A derived-statistics
-  // table (Note/Band/Count + Value) needs no source attribution (C-8).
+  const columns = header.map((cell) => String(cell ?? '').trim().toLowerCase());
+  const first = columns[0] ?? '';
+  // The monthly proxy "what moved / driver / transmission" table is a narrative
+  // table, not a quoted-figure table, even when a "what moved" cell happens to
+  // be just a number (D-1).
+  if (first === 'index' && columns[1] === 'what moved') return false;
+  // Figure tables are anchored on the measure column.
   if (['instrument', 'series', 'dimension', 'measure', 'figure', 'metric', 'index', 'reading'].includes(first)) {
     return true;
   }
-  return (
-    !['note', 'notes', 'band', 'count'].includes(first) &&
-    header.some((cell) => /^value$/i.test(cell.trim()))
-  );
+  // A derived-statistics table (Brier score, band counts, notes) needs no
+  // source attribution (C-8/D-2).
+  if (['note', 'notes', 'band', 'count', 'statistic', 'statistics', 'score', 'result', 'rate'].includes(first)) {
+    return false;
+  }
+  return header.some((cell) => /^value$/i.test(cell.trim()));
 }
 
 /** Every numeric figure row carries its source, publication and as-of cells. */
@@ -297,7 +317,7 @@ function checkActionLanguage(lines) {
 // forecast verb, or "is/are forecast to". General news prose that merely uses
 // the word forecast is not treated as an unlabelled expectation.
 const FORECAST_TRIGGER =
-  /\b(?:the desk|the system|the reader|investors?|analysts?|economists?|markets?|consensus)\b[^.]{0,60}\b(?:expects?|expected|forecasts?|forecast|projects?|predicts?|anticipates?)\b|\b(?:is|are)\s+(?:expected|forecast)\s+(?:to|by)\b/i;
+  /\b(?:the desk|the system|the reader|investors?|analysts?|economists?|markets?|consensus)\b[^.]{0,60}\b(?:expects?|expected|expecting|forecasts?|forecast|forecasting|projects?|projecting|predicts?|predicting|anticipates?|anticipating)\b|\b(?:is|are)\s+(?:expected|forecast)\s+(?:to|by)\b/i;
 /** Whether the Markdown contains a numeric character reference out of range. */
 function hasInvalidCharacterReference(text) {
   for (const match of String(text).matchAll(/&#(x[0-9a-f]+|\d+);?/gi)) {
@@ -373,7 +393,9 @@ function checkExpectations(lines, cadence) {
         .replace(/&amp;/gi, '&')
         .trim();
     };
-    const placeholders = ['holder', 'basis', 'as of', 'recorded'].filter((name) => {
+    const placeholderFields = ['holder', 'basis', 'as of', 'recorded'];
+    if (/\bexpected:/i.test(line)) placeholderFields.push('expected');
+    const placeholders = placeholderFields.filter((name) => {
       const value = fieldValue(name);
       return value.length === 0 || PLACEHOLDER_VALUE.test(value);
     });
@@ -515,7 +537,18 @@ function checkDailyStructure(lines, cadence, sections) {
         problems.push(`daily-tape-status (${name || 'row'})`);
         continue;
       }
-      if (status === 'unavailable') continue;
+      if (status === 'unavailable') {
+        const value = valueAt >= 0 ? (cells[valueAt] ?? '').trim() : '';
+        if (value !== '' && !/^[—–-]+$/.test(value)) problems.push(`daily-tape-value (${name || 'row'})`);
+        for (const index of [sourceAt, publishedAt, asOfAt]) {
+          const cell = index >= 0 ? (cells[index] ?? '').trim() : '';
+          if (cell !== '' && !/^[—–-]+$/.test(cell)) {
+            problems.push('daily-tape-attribution (unavailable)');
+            break;
+          }
+        }
+        continue;
+      }
       const value = valueAt >= 0 ? (cells[valueAt] ?? '').trim() : '';
       if (!isNumericCell(value)) {
         problems.push(`daily-tape-value (${name || 'row'})`);

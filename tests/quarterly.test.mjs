@@ -593,7 +593,55 @@ test('a shared unit token is not a shared subject for falsifier consistency (C-7
   );
   assert.equal(
     audit('US CPI above 3.0 pct', 'US CPI prints above 3.1 pct').falsifierConsistent,
+    false,
+    'a same-side stronger figure does not contradict the proposition (D-8 ruling)',
+  );
+});
+
+
+test('a falsifier is consistent only when it would contradict the proposition (D-8)', () => {
+  const audit = (proposition, falsifier) =>
+    QUARTERLY.judgementAudit({
+      claims: [
+        {
+          id: 'claim-d8',
+          kind: 'claim',
+          state: 'settled',
+          proposition,
+          falsifier,
+          reasoning: 'Inflation is the channel: shelter costs transmit into the print.',
+          outcome: true,
+        },
+      ],
+    })[0].falsifierConsistent;
+
+  // Unit parity: a bare figure with units classifies like the same figure alone.
+  const withUnits = audit('US CPI prints below 3.0 per cent', '3.1 per cent');
+  const withoutUnits = audit('US CPI prints below 3.0 per cent', '3.1');
+  assert.equal(withUnits, withoutUnits, 'a bare figure with units classifies like the bare figure');
+  assert.equal(withUnits, true, 'a figure on the opposite side contradicts the proposition');
+
+  // Same-side figures do not contradict the proposition, stronger or weaker.
+  assert.equal(
+    audit('US CPI prints above 3.0 per cent', 'CPI above 3.5'),
+    false,
+    'a stronger same-side figure does not contradict the proposition',
+  );
+  assert.equal(
+    audit('US CPI prints below 3.0 per cent', 'CPI below 3.1'),
+    false,
+    'a weaker same-side figure does not contradict the proposition',
+  );
+
+  // The opposite side (and a contradictory condition) is consistent.
+  assert.equal(
+    audit('US CPI prints below 3.0 per cent', 'CPI above 3.0'),
     true,
-    'a genuine shared-subject different figure is still consistent',
+    'the opposite side contradicts the proposition',
+  );
+  assert.equal(
+    audit('US CPI prints below 3.0 per cent', 'A CPI print at or above 3.1'),
+    true,
+    'a contradictory conditional statement is consistent',
   );
 });

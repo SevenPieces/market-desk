@@ -778,3 +778,27 @@ test('an invalid proxy index name is rejected with a bounded, escaped message (i
     assert.doesNotMatch(rendered.markdown, /<script\b/i, 'a name tag reaches no raw HTML');
   }
 });
+
+
+test('a numeric proxy what-moved passes both gates (D-1)', () => {
+  const content = artifact({
+    proxy: {
+      indices: INDICES,
+      moves: [
+        { index: 'S&P 500', whatMoved: '2.1%', driver: 'Asset prices', transmission: 'x' },
+      ],
+    },
+  });
+  const rendered = renderArtifact(content);
+  assert.match(rendered.markdown, /\| S&P 500 \| 2\.1% \|/, 'the numeric what-moved cell renders');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-numeric-whatmoved-'));
+  try {
+    const file = path.join(dir, '2026-12-09-monthly.md');
+    fs.writeFileSync(file, rendered.markdown, 'utf8');
+    const result = spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+    assert.equal(result.status, 0, `the numeric what-moved artifact passes the gate: ${result.stdout}${result.stderr}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

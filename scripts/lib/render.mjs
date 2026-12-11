@@ -326,7 +326,9 @@ function baseRateCell(rate) {
 function expectationLine(entry) {
   const label = /system/i.test(String(entry.holder)) ? 'System expectation' : 'Informed expectation';
   const expected = entry.expected ?? entry.expectation ?? null;
-  const expectedPart = expected === null ? '' : `; expected: ${inlineText(showValue(expected))}`;
+  const expectedText = expected === null ? '' : showValue(expected);
+  const expectedPart =
+    expectedText === '' || expectedText === '—' ? '' : `; expected: ${inlineText(expectedText)}`;
   return `- ${label} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${inlineText(showValue(entry.asOf))}; recorded: ${inlineText(showValue(entry.recordedAt))}${expectedPart}; scored: no.`;
 }
 

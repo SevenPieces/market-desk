@@ -536,3 +536,44 @@ test('the yearly example annual-review statement uses the not-compared form (NEW
     );
   }
 });
+
+
+test('the monthly sample intro matches its views and its expectations carry expected values (D-7)', () => {
+  const markdownPairs = [path.join(EXAMPLES, 'sample-monthly.md')];
+  const markdownResult = spawnSync(
+    process.execPath,
+    [MARKDOWN_CLI_PATH, '--check', ...markdownPairs],
+    { encoding: 'utf8' },
+  );
+  assert.equal(markdownResult.status, 0, `the monthly sample Markdown passes: ${markdownResult.stdout}${markdownResult.stderr}`);
+  const htmlResult = runGate([path.join(EXAMPLES, 'sample-monthly.html')]);
+  assert.equal(htmlResult.status, 0, `the monthly sample HTML passes: ${htmlResult.stdout}${htmlResult.stderr}`);
+
+  const markdown = fs.readFileSync(path.join(EXAMPLES, 'sample-monthly.md'), 'utf8');
+  const lines = markdown.split('\n');
+
+  const intro = lines.find((line) => /Each view states/i.test(line));
+  assert.ok(intro, 'the monthly sample carries the trend-view intro');
+  const hasUnavailableView = lines.some((line) => /Trend figures unavailable/.test(line));
+  if (hasUnavailableView) {
+    assert.doesNotMatch(
+      intro,
+      /states the regime label, the base rate/i,
+      'the intro does not claim regime/base-rate tables where the views are unavailable',
+    );
+  }
+
+  const expectationLines = lines.filter(
+    (line) => /expectation\s+—/i.test(line) || /holder:/i.test(line),
+  );
+  assert.ok(expectationLines.length > 0, 'the monthly sample carries expectation lines');
+  for (const line of expectationLines) {
+    assert.match(line, /expected:\s*\S+/i, `the expectation line carries an expected value: ${line}`);
+    assert.doesNotMatch(line, /expected:\s*—/i, 'the expected value is not a placeholder');
+  }
+
+  // The pair stays consistent: the HTML states the same expected value as the Markdown.
+  const html = fs.readFileSync(path.join(EXAMPLES, 'sample-monthly.html'), 'utf8');
+  const mdExpected = expectationLines[0].match(/expected:\s*([^;]+)/i)[1].trim();
+  assert.ok(html.includes(mdExpected), 'the HTML pair carries the same expected value as the Markdown');
+});

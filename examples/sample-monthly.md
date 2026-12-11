@@ -21,7 +21,7 @@ Covered month: 2026-12; compared with 2026-11.
 
 ## Trend and expectation view
 
-Each view states the regime label, the base rate and the observation that would change it. No policy-rate decision was recorded for December, so each home currency area inherits its November label: USD, EUR and JPY neutral, CNY easing after the recorded November cut.
+Each view states its uncertainty and the observation that would change it. Where a series' source and as-of time are recorded, the view also states the regime label and the base rate; where they are not recorded, the trend figures are marked unavailable. No policy-rate decision was recorded for December, so each home currency area inherits its November label: USD, EUR and JPY neutral, CNY easing after the recorded November cut.
 
 ### Global macro and policy
 
@@ -30,7 +30,7 @@ Each view states the regime label, the base rate and the observation that would 
 - Base rate: cannot be computed (0 observations under the neutral label).
 - Uncertainty: the count of bar-clearing items depends on the bar applied, and three items is a thin month.
 - What would change it: a month with a materially different count, or a recorded USD decision that changes the label.
-- System expectation — holder: the system; basis: recorded observations and the scheduled release calendar; as of: 2026-12-01T09:00:00+08:00; recorded: 2026-11-30T20:00:00+08:00; scored: no.
+- System expectation — holder: the system; basis: recorded observations and the scheduled release calendar; as of: 2026-12-01T09:00:00+08:00; recorded: 2026-11-30T20:00:00+08:00; expected: the December policy rate is unchanged; scored: no.
 
 ### China macro and policy
 
@@ -47,7 +47,7 @@ Each view states the regime label, the base rate and the observation that would 
 
 - Uncertainty: one monthly direction per series is one observation, and the label is a policy stance rather than a forecast of prices.
 - What would change it: a completed month whose direction contradicts this one, or a recorded decision that shifts the USD or EUR label.
-- Informed expectation — holder: informed observers; basis: published consensus for the December release; as of: 2026-12-01T09:00:00+08:00; recorded: 2026-11-30T20:00:00+08:00; scored: no.
+- Informed expectation — holder: informed observers; basis: published consensus for the December release; as of: 2026-12-01T09:00:00+08:00; recorded: 2026-11-30T20:00:00+08:00; expected: the December release prints at or below consensus; scored: no.
 
 ### China markets
 
