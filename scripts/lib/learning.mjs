@@ -13,6 +13,7 @@
  * introduced.
  */
 import { RETRY_SPACING, SPINE } from './parameters.mjs';
+import { toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -29,12 +30,6 @@ export const URGENT_EVENT_KINDS = Object.freeze([
 ]);
 
 const INTRODUCED_STATES = Object.freeze(['admitted', 'demonstrated', 'deferred']);
-
-function toMillis(value, label) {
-  const ms = Date.parse(value);
-  if (Number.isNaN(ms)) throw new TypeError(`invalid ${label} timestamp: ${String(value)}`);
-  return ms;
-}
 
 function zonedDate(ms) {
   return new Date(ms + ZONE_OFFSET_MS);

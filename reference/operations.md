@@ -57,7 +57,7 @@ A retry after a failed run starts from the point where that run stopped when it 
 
 Record-modifying runs do not interleave.
 A record-modifying run holds the run lock for its whole lifetime.
-The lock records the owning run's token, and only that run can release it.
+The lock records the owning run's token and run id; a run-held lock is released only with that token or that run's identity, and a bare owner label cannot release it. Only a lock taken without a run identity can be released by its owner label.
 A concurrent run is refused or deferred.
 The refused run writes no record and leaves the completion marker unmoved.
 A lock left by a run whose owner process is no longer running is recovered as a failed run with a resume point, so a crashed run does not block the desk; a lock held by a live process is still refused.

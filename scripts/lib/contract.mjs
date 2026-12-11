@@ -8,6 +8,7 @@
  * and no ambient clock.
  */
 import { DECLARED_TIME_ZONE as ZONE } from './parameters.mjs';
+import { isTimestamp, toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 
@@ -90,7 +91,7 @@ export function toDeclaredZone(iso) {
   if (typeof iso !== 'string' || iso.length === 0) {
     throw new TypeError(`invalid timestamp: ${String(iso)}`);
   }
-  const millis = Date.parse(iso);
+  const millis = toMillis(iso);
   if (Number.isNaN(millis)) throw new TypeError(`invalid timestamp: ${String(iso)}`);
   const shifted = new Date(millis + ZONE_OFFSET_MS).toISOString();
   const withoutMillis = shifted.endsWith('.000Z')
@@ -140,8 +141,8 @@ function normalizeReport(report) {
 }
 
 function publicationOrder(a, b) {
-  const timeA = Date.parse(a.publicationTime);
-  const timeB = Date.parse(b.publicationTime);
+  const timeA = toMillis(a.publicationTime, 'publicationTime');
+  const timeB = toMillis(b.publicationTime, 'publicationTime');
   if (timeA !== timeB) return timeA - timeB;
   return String(a.outlet ?? '').localeCompare(String(b.outlet ?? ''));
 }
@@ -150,9 +151,9 @@ function latestAsOf(reports, figures) {
   const times = [
     ...reports.map((report) => report.asOf),
     ...figures.map((figure) => figure.asOf),
-  ].filter((value) => typeof value === 'string' && !Number.isNaN(Date.parse(value)));
+  ].filter(isTimestamp);
   if (times.length === 0) return null;
-  return times.reduce((latest, value) => (Date.parse(value) > Date.parse(latest) ? value : latest));
+  return times.reduce((latest, value) => (toMillis(value) > toMillis(latest) ? value : latest));
 }
 
 /**

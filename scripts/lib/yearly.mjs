@@ -13,6 +13,7 @@
  */
 import { SPINE, SPINE_CLOSED } from './parameters.mjs';
 import { createRecord } from './records.mjs';
+import { toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 
@@ -26,8 +27,7 @@ function isObject(value) {
 
 /** The declared-zone `YYYY` key of an instant (the monthly pattern). */
 function yearKeyOf(iso) {
-  const millis = Date.parse(iso);
-  if (Number.isNaN(millis)) throw new TypeError(`invalid timestamp: ${String(iso)}`);
+  const millis = toMillis(iso);
   return String(new Date(millis + ZONE_OFFSET_MS).getUTCFullYear());
 }
 

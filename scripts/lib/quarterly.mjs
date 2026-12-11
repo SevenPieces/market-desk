@@ -15,12 +15,7 @@ import {
   calibrationReport,
   claimCountNote,
 } from './calibration.mjs';
-
-function toMillis(value, label) {
-  const ms = Date.parse(value);
-  if (Number.isNaN(ms)) throw new TypeError(`invalid ${label} timestamp: ${String(value)}`);
-  return ms;
-}
+import { toMillis } from './time.mjs';
 
 /**
  * The judgement audit of FR-14: adequate when the recorded reasoning names a

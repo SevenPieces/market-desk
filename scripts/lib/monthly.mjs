@@ -16,6 +16,7 @@ import { DOMAINS } from './parameters.mjs';
 import { createRecord } from './records.mjs';
 import { buildTrendView } from './trend.mjs';
 import { practiceExposure, proxyTable, transmissionMap } from './proxy.mjs';
+import { isTimestamp, toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
@@ -35,16 +36,13 @@ function round(value, places = 6) {
 
 /** The declared-zone `YYYY-MM` key of an instant. */
 function monthKeyOf(iso) {
-  const millis = Date.parse(iso);
-  if (Number.isNaN(millis)) throw new TypeError(`invalid timestamp: ${String(iso)}`);
+  const millis = toMillis(iso);
   const shifted = new Date(millis + ZONE_OFFSET_MS);
   return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
 function safeMonthKey(iso) {
-  if (typeof iso !== 'string') return null;
-  const millis = Date.parse(iso);
-  if (Number.isNaN(millis)) return null;
+  if (!isTimestamp(iso)) return null;
   return monthKeyOf(iso);
 }
 

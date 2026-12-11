@@ -19,11 +19,14 @@
  *       opens; a second desk never creates a second archive. `runState` is the
  *       file, inside the records directory, that holds the persisted last-run
  *       state per cadence.
- *   acquireLock({ desk, owner, now }) -> {
- *       acquired: true, owner, lockPath } | { acquired: false, reason }
- *   releaseLock({ desk, owner }) -> { released: true } | { released: false, reason }
- *     - a lock is released only for the owner that holds it: a caller with a
- *       different owner (or none) leaves the lock in place and is refused.
+ *   acquireLock({ desk, owner, now, cadence, runId }) -> {
+ *       acquired: true, owner, lockPath, token } | { acquired: false, reason }
+ *   releaseLock({ desk, run, token, owner }) -> { released: true } | { released: false, reason }
+ *     - a lock taken for a run (a runId/token is recorded) is released only by
+ *       that run: its token (or the run object carrying it) releases it, while
+ *       an owner-only release is refused and the lock stays.
+ *     - a lock taken owner-only (no cadence/runId) is released by the same
+ *       owner label; a different owner, or an ownerless release, is refused.
  *   beginRun({ desk, cadence, owner, now }) -> {
  *       acquired: true, run, lock } | { acquired: false, reason }
  *     - a second record-modifying run while one is active is refused (or
@@ -35,6 +38,10 @@
  *       beginRun recovers it as a failed run for that cadence (with a resume
  *       point), leaves the completion marker unmoved, and acquires the lock
  *       for the new run. A lock held by a live pid is still refused.
+ *     - a stale lock whose run already completed (the cadence's completion
+ *       marker is at or after the lock's recorded run start) is only cleared:
+ *       no failed run is recorded, retryingFailedRun is false and the marker is
+ *       untouched.
  *   finishRun({ desk, run, period }) -> {
  *       completed: true, marker, uncovered }
  *     - advances the completion marker to `period.end`, releases the lock, and
@@ -61,13 +68,22 @@
  *       `run-state.json`, never a silent empty state.
  *   readCompletionMarkers({ desk }) -> {
  *       daily, weekly, monthly, quarterly, yearly }   (null when unset)
- *     - a corrupt or invalid completion-markers file is a visible error naming
- *       `completion-markers.json` and the offending value, never a silent
- *       all-null reset and never a raw uncaught TypeError from the cadence
- *       layer.
- *   writeCompletionMarker({ desk, cadence, marker }) -> { cadence, marker }
+ *     - a corrupt or invalid completion-markers file is a visible
+ *       StateCorruptionError naming `completion-markers.json` and the offending
+ *       cadence, never a silent all-null reset and never a raw uncaught
+ *       TypeError from the cadence layer. An invalid value is never echoed in
+ *       full: at most a bounded prefix (<= 40 characters) may appear.
+ *   readUncoveredPeriods({ desk }) -> {
+ *       daily, weekly, monthly, quarterly, yearly }   (null when no gap)
+ *     - the stated uncovered periods persisted with the completion markers; a
+ *       window is `{ start, end }` with both parseable timestamps and
+ *       start <= end. A corrupt entry (non-string start/end, unparseable
+ *       timestamp, or start > end) throws a StateCorruptionError naming
+ *       `completion-markers.json`, never returns the bad value.
+ *   writeCompletionMarker({ desk, cadence, marker, uncovered }) -> { cadence, marker }
  *     - refuses to overwrite a corrupt markers file; corruption is surfaced,
- *       not silently reset to empty.
+ *       not silently reset to empty. A supplied `uncovered` window is
+ *       persisted; `null` clears it.
  *   writeRecord({ desk, record }) -> { id, path }
  *     - appends one record; the WHOLE record is persisted (every field it
  *       carries — state, createdAt, the six FR-21 claim fields, nested objects
@@ -75,7 +91,11 @@
  *       No field is silently dropped. Records are append-only.
  *   readRecords({ desk }) -> object[]   (all persisted records)
  *     - a corrupt record-log line is an error whose message names
- *       `records/records.jsonl`, so the failure is diagnosable from the output.
+ *       `records/records.jsonl` and the 1-based line number, so the failure is
+ *       diagnosable from the output. The message never echoes the line's
+ *       content (a canary or any record text must not appear in it).
+ *     - a line that parses as JSON but is not an object (`null`, a string, an
+ *       array, a number) is rejected the same way; valid object lines read.
  *   RETENTION : { indefinite: true, automaticDeletion: false,
  *                 requiresExplicitReaderAction: true }
  *
@@ -628,5 +648,198 @@ test('a cap-reaching finishRun persists the uncovered period as a durable gap re
     STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
     1,
     'an uncapped run records no gap',
+  );
+});
+
+test('a stale lock from a run that already completed is cleared without a failed-run mark', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'completed-crash') });
+  const oldMarker = '2026-12-08T09:00:00+08:00';
+  const newMarker = '2026-12-09T12:05:00+08:00';
+
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: oldMarker });
+  const completed = STATE.beginRun({ desk, cadence: 'daily', owner: 'completed', now: NOW });
+  assert.equal(completed.acquired, true);
+
+  // Emulate finishRun's marker advance, then the crash before the lock release.
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: newMarker });
+  const lock = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+  fs.writeFileSync(desk.paths.lock, `${JSON.stringify({ ...lock, pid: deadPid() })}\n`, 'utf8');
+
+  const nextNow = '2026-12-10T12:00:00+08:00';
+  const retry = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: nextNow });
+  assert.equal(retry.acquired, true, 'the completed run lock is cleaned and the next run acquires');
+  assert.equal(retry.run.retryingFailedRun, false, 'a completed run is not retried as failed');
+  assert.equal(retry.run.resumeFrom, null);
+
+  assert.equal(STATE.readRunState({ desk }).daily, null, 'no failed run is recorded');
+  assert.equal(STATE.readCompletionMarkers({ desk }).daily, newMarker, 'the advanced marker is untouched');
+
+  const freshLock = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+  assert.equal(freshLock.owner, 'reader', 'the completed run lock was replaced by the new run');
+  STATE.abortRun({ desk, run: retry.run });
+});
+
+test('a run-held lock is released only by its token, never by the owner label alone', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'token-ownership') });
+
+  // Owner-only acquisition: the same owner label releases it.
+  const ownerOnly = STATE.acquireLock({ desk, owner: 'reader', now: NOW });
+  assert.equal(ownerOnly.acquired, true);
+  assert.equal(STATE.releaseLock({ desk, owner: 'reader' }).released, true);
+  assert.equal(fs.existsSync(desk.paths.lock), false);
+
+  // Run-held acquisition: the owner label is not proof.
+  const runLock = STATE.acquireLock({
+    desk,
+    owner: 'market-desk',
+    now: NOW,
+    cadence: 'daily',
+    runId: 'run-A',
+  });
+  assert.equal(runLock.acquired, true);
+  assert.ok(runLock.token, 'a run-held lock carries its token');
+
+  assert.equal(
+    STATE.releaseLock({ desk, owner: 'market-desk' }).released,
+    false,
+    'an owner-only release cannot release a run-held lock',
+  );
+  assert.ok(fs.existsSync(desk.paths.lock), 'the run-held lock stays');
+
+  assert.equal(
+    STATE.releaseLock({ desk, run: { id: 'run-B', owner: 'market-desk' } }).released,
+    false,
+    "another run's id cannot release it",
+  );
+  assert.ok(fs.existsSync(desk.paths.lock), 'a foreign run id leaves the lock');
+
+  assert.equal(STATE.releaseLock({ desk, token: runLock.token }).released, true, 'the owning token releases');
+  assert.equal(fs.existsSync(desk.paths.lock), false);
+
+  // A begun run carries its token and can release its own lock.
+  const begun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW });
+  assert.equal(begun.acquired, true);
+  assert.equal(STATE.releaseLock({ desk, run: begun.run }).released, true, 'the owning run releases its lock');
+});
+
+test('a corrupt persisted uncovered window is a StateCorruptionError; a valid window round-trips', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'uncovered-validation') });
+  const marker = '2026-12-09T12:00:00+08:00';
+
+  const badWindows = [
+    { start: 123, end: 'nonsense' },
+    { start: 'not-a-timestamp', end: '2026-12-09T00:00:00+08:00' },
+    { start: '2026-12-09T00:00:00+08:00', end: '2026-12-01T00:00:00+08:00' },
+  ];
+  for (const window of badWindows) {
+    fs.writeFileSync(
+      desk.paths.markers,
+      `${JSON.stringify({ daily: marker, uncovered: { daily: window } })}\n`,
+      'utf8',
+    );
+    assert.throws(
+      () => STATE.readUncoveredPeriods({ desk }),
+      (error) => {
+        assert.ok(error instanceof STATE.StateCorruptionError, 'a corrupt uncovered window is a StateCorruptionError');
+        assert.match(String(error.message), /completion-markers\.json/i, 'the error names the file');
+        return true;
+      },
+    );
+  }
+
+  // A valid stated window round-trips through the write and the read.
+  const valid = { start: '2026-11-01T00:00:00+08:00', end: '2026-11-11T12:00:00+08:00' };
+  fs.writeFileSync(desk.paths.markers, '{}\n', 'utf8');
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker, uncovered: valid });
+  assert.deepEqual(STATE.readUncoveredPeriods({ desk }).daily, valid);
+  assert.deepEqual(STATE.readUncoveredPeriods({ desk }).weekly, null, 'an unset window is null');
+  assert.equal(STATE.readCompletionMarkers({ desk }).daily, marker, 'the markers still read');
+});
+
+test('a non-object JSON line in the record log is rejected with the path and line number', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'non-object-lines') });
+  const log = path.join(desk.paths.records, 'records.jsonl');
+
+  STATE.writeRecord({ desk, record: { kind: 'observation', content: { value: 1 } } });
+  STATE.writeRecord({ desk, record: { kind: 'event', content: { value: 2 } } });
+  assert.equal(STATE.readRecords({ desk }).length, 2, 'valid object lines still read');
+
+  for (const badLine of ['null', '"hello"', '[1,2]', '42']) {
+    fs.writeFileSync(log, `{"id":"ok","kind":"observation"}\n${badLine}\n`, 'utf8');
+    assert.throws(
+      () => STATE.readRecords({ desk }),
+      (error) => {
+        assert.match(String(error.message), /records[\\/]records\.jsonl/i, 'names the record-log path');
+        assert.match(String(error.message), /line\s+2\b/i, 'names the 1-based line number');
+        return true;
+      },
+      `the non-object JSON line ${badLine} is rejected`,
+    );
+  }
+});
+
+test('a corrupt record log is reported without echoing record content (canary)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'canary-log') });
+  const log = path.join(desk.paths.records, 'records.jsonl');
+  const canary = 'CANARY-SECRET-123';
+
+  // A malformed JSON line containing the canary.
+  fs.writeFileSync(log, `{"id":"ok","kind":"observation"}\n{"proposition":"${canary}"\n`, 'utf8');
+  let error = null;
+  try {
+    STATE.readRecords({ desk });
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'the malformed line is surfaced');
+  assert.match(String(error.message), /records[\\/]records\.jsonl/i);
+  assert.match(String(error.message), /line\s+2\b/i);
+  assert.doesNotMatch(String(error.message), new RegExp(canary), 'the malformed line content is not echoed');
+
+  // A valid-JSON line that is not an object and whose content is the canary.
+  fs.writeFileSync(log, `"${canary}"\n`, 'utf8');
+  error = null;
+  try {
+    STATE.readRecords({ desk });
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'the non-object line is surfaced');
+  assert.match(String(error.message), /records[\\/]records\.jsonl/i);
+  assert.match(String(error.message), /line\s+1\b/i);
+  assert.doesNotMatch(String(error.message), new RegExp(canary), 'the non-object line content is not echoed');
+});
+
+test('a long invalid completion-marker value is echoed only as a bounded prefix', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'long-invalid-marker') });
+  const longValue = `INVALID-${'x'.repeat(60)}`;
+  fs.writeFileSync(desk.paths.markers, `${JSON.stringify({ daily: longValue })}\n`, 'utf8');
+
+  let error = null;
+  try {
+    STATE.readCompletionMarkers({ desk });
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'the long invalid marker is surfaced');
+  assert.ok(error instanceof STATE.StateCorruptionError, 'StateCorruptionError');
+  const message = String(error.message);
+  assert.match(message, /completion-markers\.json/i, 'the error names the file');
+  assert.match(message, /daily/i, 'the error names the cadence');
+  assert.ok(!message.includes(longValue), 'the full value is not echoed');
+
+  let echoedPrefix = 0;
+  for (let length = 1; length <= longValue.length; length += 1) {
+    if (message.includes(longValue.slice(0, length))) echoedPrefix = length;
+  }
+  assert.ok(
+    echoedPrefix <= 40,
+    `at most 40 characters of the bad value are echoed (got ${echoedPrefix})`,
   );
 });

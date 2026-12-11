@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isTimestamp, toMillis } from './time.mjs';
 
 /** The environment variable that overrides the records directory. */
 export const RECORDS_DIR_ENV = 'MARKET_DESK_RECORDS_DIR';
@@ -50,8 +51,10 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isTimestamp(value) {
-  return typeof value === 'string' && value.trim().length > 0 && !Number.isNaN(Date.parse(value));
+/** A bounded rendering of an offending value: never echo unbounded content. */
+function boundedValue(value, limit = 40) {
+  const text = JSON.stringify(value) ?? String(value);
+  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
 }
 
 /**
@@ -196,8 +199,10 @@ export function acquireLock({ desk, owner, now, cadence = null, runId = null } =
 /**
  * Release the run lock. Only the run that owns the lock can release it: the
  * caller proves ownership with the per-run token, or by passing the run the
- * lock was taken for. An anonymous release, or one made with another run's
- * token, leaves the lock in place.
+ * lock was taken for (its token, or its run id when the lock records one). An
+ * owner label alone is proof only for a lock taken without a run identity; a
+ * lock held by a run cannot be released by naming its owner. An anonymous
+ * release, or one made with another run's token, leaves the lock in place.
  */
 export function releaseLock({ desk, run, token, owner } = {}) {
   const lockPath = desk.paths.lock;
@@ -205,12 +210,21 @@ export function releaseLock({ desk, run, token, owner } = {}) {
 
   const held = readLockRecord(lockPath);
   const offeredToken = token ?? run?.token ?? null;
-  const owned = offeredToken !== null
-    ? held !== null && held.token === offeredToken
-    : held !== null && (
-      (owner !== undefined && held.owner === owner) ||
-      (run?.id !== undefined && held.runId === run.id)
-    );
+
+  let owned = false;
+  if (offeredToken !== null) {
+    owned = held !== null && held.token === offeredToken;
+  } else if (held !== null && run?.id !== null && run?.id !== undefined && held.runId === run.id) {
+    owned = true;
+  } else if (
+    held !== null &&
+    owner !== undefined &&
+    held.cadence == null &&
+    held.runId == null &&
+    held.owner === owner
+  ) {
+    owned = true;
+  }
 
   if (!owned) return { released: false, reason: `lock not owned by this run: ${lockPath}` };
 
@@ -235,10 +249,27 @@ function recoverStaleLock({ desk, cadence } = {}) {
   }
 
   const crashedCadence = CADENCE_KEYS.includes(held?.cadence) ? held.cadence : cadence;
+
+  // A run that advanced its completion marker before it was killed had already
+  // completed: only the lock release was lost, so clean the lock up without
+  // recording a failed run or a resume point.
+  const lockStartedAt = isTimestamp(held?.now) ? held.now : null;
+  if (lockStartedAt !== null) {
+    const marker = readCompletionMarkers({ desk })[crashedCadence];
+    if (marker !== null && toMillis(marker) >= toMillis(lockStartedAt, 'marker')) {
+      try {
+        fs.unlinkSync(lockPath);
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+      return { recovered: true, completed: true, cadence: crashedCadence };
+    }
+  }
+
   const file = desk.paths.runState;
   const stored = assertStateObject(file, readJson(file, {}), 'run state');
   const previous = isPlainObject(stored[crashedCadence]) ? stored[crashedCadence] : null;
-  const resumeFrom = previous?.resumeFrom ?? (isTimestamp(held?.now) ? held.now : null);
+  const resumeFrom = previous?.resumeFrom ?? lockStartedAt;
 
   writeJsonAtomic(file, {
     ...stored,
@@ -247,7 +278,7 @@ function recoverStaleLock({ desk, cadence } = {}) {
       runId: previous?.runId ?? held?.runId ?? null,
       cadence: crashedCadence,
       reason: `stale run lock recovered: owner pid ${String(held?.pid)} is not running`,
-      startedAt: previous?.startedAt ?? (isTimestamp(held?.now) ? held.now : null),
+      startedAt: previous?.startedAt ?? lockStartedAt,
       resumeFrom,
     },
   });
@@ -359,7 +390,7 @@ export function readCompletionMarkers({ desk } = {}) {
     if (value !== null && !isTimestamp(value)) {
       throw new StateCorruptionError(
         file,
-        `invalid completion marker for ${cadence}: ${JSON.stringify(value)}`,
+        `invalid completion marker for ${cadence}: ${boundedValue(value)}`,
       );
     }
     markers[cadence] = value;
@@ -370,7 +401,9 @@ export function readCompletionMarkers({ desk } = {}) {
 /**
  * Read the stated uncovered periods per cadence persisted with the completion
  * markers: the part of a capped run's window the cap removed, or null when no
- * gap was recorded.
+ * gap was recorded. A persisted window that is not an object with two
+ * parseable timestamps in order is a visible state-corruption error naming the
+ * markers file, never returned silently.
  */
 export function readUncoveredPeriods({ desk } = {}) {
   const file = desk.paths.markers;
@@ -378,7 +411,18 @@ export function readUncoveredPeriods({ desk } = {}) {
   const persisted = isPlainObject(stored.uncovered) ? stored.uncovered : {};
   const uncovered = {};
   for (const cadence of CADENCE_KEYS) {
-    uncovered[cadence] = persisted[cadence] ?? null;
+    const entry = persisted[cadence] ?? null;
+    if (entry !== null) {
+      if (
+        !isPlainObject(entry) ||
+        !isTimestamp(entry.start) ||
+        !isTimestamp(entry.end) ||
+        toMillis(entry.start) > toMillis(entry.end)
+      ) {
+        throw new StateCorruptionError(file, `invalid uncovered period for ${cadence}`);
+      }
+    }
+    uncovered[cadence] = entry;
   }
   return uncovered;
 }
@@ -504,9 +548,11 @@ export function writeRecord({ desk, record } = {}) {
 }
 
 /**
- * Read every persisted record. A record log that cannot be read, or a line
- * that is not valid JSON, is a visible error naming records/records.jsonl so
- * the corrupt file is diagnosable from the output alone.
+ * Read every persisted record. A record log that cannot be read, a line that
+ * is not valid JSON, or a line that is not a JSON object is a visible error
+ * naming records/records.jsonl and the line number so the corrupt file is
+ * diagnosable from the output alone. The error never repeats the line's text,
+ * which may carry record content, and never includes the parser's own message.
  */
 export function readRecords({ desk } = {}) {
   const file = recordsLogPath(desk);
@@ -523,14 +569,16 @@ export function readRecords({ desk } = {}) {
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (line.trim().length === 0) continue;
+    let parsed;
     try {
-      records.push(JSON.parse(line));
-    } catch (error) {
-      throw new SyntaxError(
-        `${file} line ${index + 1} is not valid JSON: ${error.message}`,
-        { cause: error },
-      );
+      parsed = JSON.parse(line);
+    } catch {
+      throw new SyntaxError(`${file} line ${index + 1} is not a JSON object record`);
     }
+    if (!isPlainObject(parsed)) {
+      throw new SyntaxError(`${file} line ${index + 1} is not a JSON object record`);
+    }
+    records.push(parsed);
   }
   return records;
 }

@@ -15,6 +15,7 @@
  * only (NG-2, P-3).
  */
 import { CLAIM_LIMITS as FIXED_CLAIM_LIMITS, TAPE_INSTRUMENTS } from './parameters.mjs';
+import { toMillis } from './time.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -90,12 +91,6 @@ function deepFreeze(value) {
   if (value === null || typeof value !== 'object') return value;
   for (const key of Object.keys(value)) deepFreeze(value[key]);
   return Object.freeze(value);
-}
-
-function toMillis(value, label) {
-  const ms = Date.parse(value);
-  if (Number.isNaN(ms)) throw new TypeError(`invalid ${label} timestamp: ${String(value)}`);
-  return ms;
 }
 
 function hasText(value) {

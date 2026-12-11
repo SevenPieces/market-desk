@@ -7,6 +7,7 @@
  * one the design fixes in 9.8; the human contracts state the same values.
  */
 import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
+import { toMillis } from './time.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -90,9 +91,7 @@ export function qualifies(change, normalRangeValue) {
 }
 
 function timeOf(value, label) {
-  const time = Date.parse(value);
-  if (Number.isNaN(time)) throw new TypeError(`invalid ${label} timestamp: ${String(value)}`);
-  return time;
+  return toMillis(value, label);
 }
 
 function scopeOf(item) {

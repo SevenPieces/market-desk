@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 
 import { REQUIRED_SECTIONS } from './lib/contract.mjs';
+import { isTimestamp } from './lib/time.mjs';
 
 const DAILY_SECTIONS = REQUIRED_SECTIONS.daily;
 const MONTHLY_SECTIONS = REQUIRED_SECTIONS.monthly;
@@ -211,7 +212,7 @@ function checkExpectations(lines, cadence) {
     if (cadence !== 'quarterly') continue;
     const recorded = line.match(/recorded:\s*([^;]*)/);
     const value = recorded ? recorded[1].trim() : '';
-    if (!ISO_8601_DATE_TIME.test(value) || Number.isNaN(Date.parse(value))) {
+    if (!ISO_8601_DATE_TIME.test(value) || !isTimestamp(value)) {
       problems.push(`expectation-recorded-not-iso (line ${index + 1})`);
     }
   }

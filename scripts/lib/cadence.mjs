@@ -14,6 +14,7 @@
  * day to the target month's last day instead of overflowing.
  */
 import { CATCH_UP_CAPS } from './parameters.mjs';
+import { toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -22,11 +23,6 @@ const DAY_MS = 24 * HOUR_MS;
 /** The five cadences, in the fixed daily-to-yearly order. */
 export const CADENCES = Object.freeze(['daily', 'weekly', 'monthly', 'quarterly', 'yearly']);
 
-function toMillis(value, label) {
-  const ms = Date.parse(value);
-  if (Number.isNaN(ms)) throw new TypeError(`invalid ${label} timestamp: ${String(value)}`);
-  return ms;
-}
 
 function iso(ms) {
   return new Date(ms).toISOString();
