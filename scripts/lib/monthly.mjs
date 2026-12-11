@@ -1,0 +1,274 @@
+/**
+ * Market Desk — the monthly artifact content (design FR-13, FR-9, FR-26, FR-27,
+ * 9.10).
+ *
+ * Pure functions over plain records. The module reads no clock, writes no file
+ * and holds no mutable state. The monthly artifact content is a frozen plain
+ * object `{ cadence: 'monthly', date, timeZone, month: { start, end }, sections,
+ * records }` whose `sections` keys are exactly the nine monthly required
+ * sections of `scripts/lib/contract.mjs` in order: the regime check; the FR-9
+ * trend and expectation view; the month-over-month tape comparison; learning
+ * progress; claims due next month; the FR-26 proxy table, transmission map and
+ * practice-exposure figure; and the reader's model revision, stored as a 9.10
+ * `model_revision` record.
+ */
+import { DOMAINS } from './parameters.mjs';
+import { createRecord } from './records.mjs';
+import { buildTrendView } from './trend.mjs';
+import { practiceExposure, proxyTable, transmissionMap } from './proxy.mjs';
+
+const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
+const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
+
+/** The four FR-13 regime dimensions, in order, with their input keys. */
+const REGIME_DIMENSIONS = Object.freeze([
+  Object.freeze({ dimension: 'Policy stance', key: 'policyStance' }),
+  Object.freeze({ dimension: 'Inflation', key: 'inflation' }),
+  Object.freeze({ dimension: 'Growth', key: 'growth' }),
+  Object.freeze({ dimension: 'Credit', key: 'credit' }),
+]);
+
+function round(value, places = 6) {
+  const factor = 10 ** places;
+  return Math.round(value * factor) / factor;
+}
+
+/** The declared-zone `YYYY-MM` key of an instant. */
+function monthKeyOf(iso) {
+  const millis = Date.parse(iso);
+  if (Number.isNaN(millis)) throw new TypeError(`invalid timestamp: ${String(iso)}`);
+  const shifted = new Date(millis + ZONE_OFFSET_MS);
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function safeMonthKey(iso) {
+  if (typeof iso !== 'string') return null;
+  const millis = Date.parse(iso);
+  if (Number.isNaN(millis)) return null;
+  return monthKeyOf(iso);
+}
+
+function parseMonth(month) {
+  const match = MONTH_PATTERN.exec(String(month));
+  if (!match) throw new TypeError(`invalid month: ${String(month)}`);
+  return { year: Number(match[1]), monthIndex: Number(match[2]) };
+}
+
+function formatMonth(year, monthIndex) {
+  return `${year}-${String(monthIndex).padStart(2, '0')}`;
+}
+
+function previousMonthKey(month) {
+  const { year, monthIndex } = parseMonth(month);
+  return monthIndex === 1 ? formatMonth(year - 1, 12) : formatMonth(year, monthIndex - 1);
+}
+
+function nextMonthKey(month) {
+  const { year, monthIndex } = parseMonth(month);
+  return monthIndex === 12 ? formatMonth(year + 1, 1) : formatMonth(year, monthIndex + 1);
+}
+
+function regimeCheck({ regime, monthKey }) {
+  const entries = REGIME_DIMENSIONS.map(({ dimension, key }) => {
+    const value = regime !== null && typeof regime === 'object' ? regime[key] ?? {} : {};
+    const current = value.current ?? null;
+    const previous = value.previous ?? null;
+    const change =
+      Number.isFinite(current) && Number.isFinite(previous) ? round(current - previous) : null;
+    return Object.freeze({
+      dimension,
+      current,
+      previous,
+      change,
+      source: value.source ?? null,
+      asOf: value.asOf ?? null,
+    });
+  });
+  return Object.freeze({
+    month: monthKey,
+    previousMonth: previousMonthKey(monthKey),
+    entries: Object.freeze(entries),
+  });
+}
+
+function trendSection({ trend, monthKey }) {
+  const input = trend !== null && typeof trend === 'object' ? trend : {};
+  return buildTrendView({
+    month: input.month ?? monthKey,
+    domains: input.domains ?? DOMAINS,
+    items: input.items ?? [],
+    history: input.history ?? [],
+    decisions: input.decisions ?? [],
+    expectations: input.expectations ?? [],
+  });
+}
+
+function monthOverMonth({ tape, monthKey }) {
+  const input = tape !== null && typeof tape === 'object' ? tape : {};
+  const current = Array.isArray(input.current) ? input.current : [];
+  const previous = Array.isArray(input.previous) ? input.previous : [];
+  const previousByInstrument = new Map(
+    previous
+      .filter((row) => row !== null && typeof row === 'object')
+      .map((row) => [row.instrument, row.value]),
+  );
+  const rows = current.map((row) => {
+    const previousValue = previousByInstrument.has(row.instrument)
+      ? previousByInstrument.get(row.instrument)
+      : null;
+    let change = null;
+    let direction = null;
+    if (Number.isFinite(row.value) && Number.isFinite(previousValue)) {
+      change = round(row.value - previousValue);
+      direction = change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
+    }
+    return Object.freeze({
+      instrument: row.instrument,
+      previousValue,
+      currentValue: row.value ?? null,
+      change,
+      direction,
+      driver: row.driver ?? null,
+    });
+  });
+  const drivers = [...new Set(rows.map((row) => row.driver).filter((driver) => driver !== null))];
+  return Object.freeze({
+    month: monthKey,
+    previousMonth: previousMonthKey(monthKey),
+    rows: Object.freeze(rows),
+    drivers: Object.freeze(drivers),
+  });
+}
+
+function learningProgress({ learning }) {
+  const input = learning !== null && typeof learning === 'object' ? learning : {};
+  const concepts = Array.isArray(input.concepts) ? input.concepts : [];
+  const retries = Array.isArray(input.retries) ? input.retries : [];
+  const deferred = Array.isArray(input.deferred) ? input.deferred : [];
+  const demonstrated = concepts
+    .filter((concept) => concept !== null && typeof concept === 'object' && concept.state === 'demonstrated')
+    .map((concept) => concept.order)
+    .sort((a, b) => a - b);
+  const openRetries = retries
+    .filter((retry) => retry !== null && typeof retry === 'object' && retry.state !== 'closed')
+    .map((retry) => retry.conceptOrder)
+    .sort((a, b) => a - b);
+  const reoffers = new Map(
+    deferred
+      .filter((entry) => entry !== null && typeof entry === 'object')
+      .map((entry) => [entry.order, entry.reason ?? '']),
+  );
+  for (const concept of concepts) {
+    if (
+      concept !== null &&
+      typeof concept === 'object' &&
+      concept.state === 'deferred' &&
+      !reoffers.has(concept.order)
+    ) {
+      reoffers.set(concept.order, '');
+    }
+  }
+  const deferredReoffers = [...reoffers.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([order, reason]) => Object.freeze({ order, reason }));
+  return Object.freeze({
+    demonstrated: Object.freeze(demonstrated),
+    openRetries: Object.freeze(openRetries),
+    deferredReoffers: Object.freeze(deferredReoffers),
+  });
+}
+
+function claimsDueNextMonth({ claims, monthKey }) {
+  const nextKey = nextMonthKey(monthKey);
+  const entries = (Array.isArray(claims) ? claims : [])
+    .filter(
+      (claim) =>
+        claim !== null &&
+        typeof claim === 'object' &&
+        safeMonthKey(claim.resolutionTime) === nextKey,
+    )
+    .map((claim) =>
+      Object.freeze({
+        claimId: claim.id,
+        proposition: claim.proposition ?? null,
+        resolutionTime: claim.resolutionTime,
+        settlingSource: claim.settlingSource ?? null,
+      }),
+    );
+  return Object.freeze({ count: entries.length, entries: Object.freeze(entries) });
+}
+
+function modelRevisionSection({ modelRevision, monthKey }) {
+  const input = modelRevision !== null && typeof modelRevision === 'object' ? modelRevision : {};
+  const record = createRecord({
+    kind: 'model_revision',
+    now: input.recordedAt,
+    content: {
+      month: monthKey,
+      writtenBy: 'reader',
+      text: input.text,
+      asOf: input.asOf,
+      recordedAt: input.recordedAt,
+    },
+  });
+  return Object.freeze({
+    text: input.text,
+    writtenBy: 'reader',
+    month: monthKey,
+    asOf: input.asOf,
+    recordedAt: input.recordedAt,
+    record,
+  });
+}
+
+/**
+ * The monthly artifact content of FR-13: exactly the nine required monthly
+ * sections in order, with the reader-written model revision also returned in
+ * `records` so the run stores it as a 9.10 record.
+ */
+export function buildMonthlyArtifact({
+  date,
+  timeZone = 'Asia/Shanghai',
+  month,
+  regime,
+  trend,
+  tape,
+  learning,
+  claims,
+  proxy,
+  practice,
+  modelRevision,
+  corrections,
+} = {}) {
+  const monthValue = month !== null && typeof month === 'object' ? Object.freeze({ ...month }) : month;
+  const monthKey = monthKeyOf(month?.start);
+  const indices = proxy !== null && typeof proxy === 'object' && Array.isArray(proxy.indices)
+    ? proxy.indices
+    : [];
+  const moves = proxy !== null && typeof proxy === 'object' && Array.isArray(proxy.moves)
+    ? proxy.moves
+    : [];
+  const revision = modelRevisionSection({ modelRevision, monthKey });
+
+  const sections = Object.freeze({
+    'Regime check': regimeCheck({ regime, monthKey }),
+    'Trend and expectation view': trendSection({ trend, monthKey }),
+    'Month-over-month comparison': monthOverMonth({ tape, monthKey }),
+    'Learning progress': learningProgress({ learning }),
+    'Claims due next month': claimsDueNextMonth({ claims, monthKey }),
+    'Proxy table': proxyTable({ indices, month: monthKey, moves }),
+    'Transmission map': transmissionMap({ indices }),
+    'Practice exposure': practiceExposure(practice ?? {}),
+    'Model revision': revision,
+  });
+
+  return Object.freeze({
+    cadence: 'monthly',
+    date,
+    timeZone,
+    month: monthValue,
+    sections,
+    records: Object.freeze([revision.record]),
+    corrections: Object.freeze([...(Array.isArray(corrections) ? corrections : [])]),
+  });
+}

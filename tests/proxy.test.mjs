@@ -1,0 +1,279 @@
+/**
+ * inc5 / T-22 (R-035, R-048) — durable behavioural contract for
+ * `scripts/lib/proxy.mjs`, the proxy exposure set, transmission map, monthly
+ * proxy table and practice-exposure figure of design FR-26, read against
+ * FR-13, 9.8's spine and the FR-26 glossary terms.
+ *
+ * The module is a set of pure functions over plain records. It reads no clock,
+ * writes no file and holds no mutable state. A missing module fails at import
+ * (RED) until T-22 implements it; these assertions are not to be weakened.
+ *
+ * CONTRACT (named exports, plain functions/objects, frozen data, no classes)
+ *
+ *   PROXY_SET_MIN = 5, PROXY_SET_MAX = 7, PROXY_SET_SIZE = { min: 5, max: 7 }.
+ *   PROXY_MARKETS : frozen `['global', 'china']`.
+ *   PROPOSED_INDICES : frozen five-to-seven index proposals, each
+ *     `{ name, market: 'global' | 'china', kind: 'public_index' }`, spanning
+ *     both markets and drawn from the 9.8 tape's public indices.
+ *
+ *   proposeProxySet() -> {
+ *     proposed: true, indices, size, spansGlobal, spansChina, statement
+ *   }
+ *     The first run's proposal: five to seven public indices spanning global
+ *     and China markets.
+ *
+ *   confirmProxySet({ proposed, adjustment = null }) -> {
+ *     confirmed: true, adjusted, indices, size, spansGlobal, spansChina,
+ *     statement
+ *   }
+ *     The reader confirms the proposal (no adjustment) or replaces it with
+ *     an adjusted set of the same 5-to-7 bound. An invalid set throws.
+ *
+ *   reviewProxySet({ indices, month, adjustment = null }) -> {
+ *     reviewed: true, month, adjusted, indices, size, spansGlobal,
+ *     spansChina, statement
+ *   }
+ *     The set is reviewed monthly, with the same confirm-or-adjust rule.
+ *
+ *   validateProxySet({ indices }) -> {
+ *     valid, size, spansGlobal, spansChina, problems: string[]
+ *   }
+ *     Valid exactly at 5 to 7 unique public indices that span both markets.
+ *
+ *   transmissionMap({ indices }) -> {
+ *     complete: true, count, mechanisms: [{
+ *       order, mechanism, statement,
+ *       transmissions: [{ index, mechanism, transmission }]
+ *     }]
+ *   }
+ *     A transmission explanation for every 9.8 spine mechanism (12) into every
+ *     proxy index, in 9.9 order and index order; count is 12 * indices.length
+ *     and every explanation is a non-empty, distinct string.
+ *
+ *   proxyTable({ indices, month, moves = [] }) -> {
+ *     month, count, rows: [{ index, whatMoved, driver, transmission }]
+ *   }
+ *     One row per index stating what moved, the spine-mechanism driver and how
+ *     it transmitted into that index. An index with no recorded move says so
+ *     and carries null driver and transmission rather than an invented one.
+ *
+ *   practiceExposure({ items = [], attempts = [] }) -> {
+ *     explainedItemsRead, explanationsAttempted, exposure,
+ *     tapeInstrumentsExplained, money: false, statement
+ *   }
+ *     Practice exposure is explained items read plus explanations attempted,
+ *     never money: `items` are item records with a state ('explained',
+ *     'read-unexplained', 'unread', ...) and an optional `tapeInstrument`;
+ *     `attempts` are recorded explanation attempts. `exposure` is the sum of
+ *     the two counts and `tapeInstrumentsExplained` is the number of distinct
+ *     tape instruments among the explained items.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { SPINE, TAPE_INSTRUMENTS } from '../scripts/lib/parameters.mjs';
+import * as PROXY from '../scripts/lib/proxy.mjs';
+
+const MONTH = '2026-12';
+const MECHANISMS = SPINE.map((entry) => entry.mechanism);
+
+function proposal() {
+  return PROXY.proposeProxySet();
+}
+
+test('the first run proposes five to seven public indices spanning global and China markets', () => {
+  const proposed = proposal();
+  const names = proposed.indices.map((index) => index.name);
+
+  assert.equal(proposed.proposed, true);
+  assert.equal(proposed.size, proposed.indices.length);
+  assert.ok(proposed.size >= 5 && proposed.size <= 7, `size ${proposed.size}`);
+  assert.equal(proposed.spansGlobal, true);
+  assert.equal(proposed.spansChina, true);
+  assert.equal(new Set(names).size, names.length, 'index names are unique');
+  for (const index of proposed.indices) {
+    assert.equal(index.kind, 'public_index');
+    assert.ok(PROXY.PROXY_MARKETS.includes(index.market), index.name);
+    assert.ok(TAPE_INSTRUMENTS.includes(index.name), `${index.name} is a 9.8 public index`);
+  }
+  assert.equal(PROXY.PROXY_SET_MIN, 5);
+  assert.equal(PROXY.PROXY_SET_MAX, 7);
+  assert.deepEqual(PROXY.PROXY_SET_SIZE, { min: 5, max: 7 });
+  assert.match(proposed.statement, /five to seven|5 to 7/i);
+});
+
+test('the reader confirms the proposed set unchanged', () => {
+  const proposed = proposal();
+  const confirmed = PROXY.confirmProxySet({ proposed });
+
+  assert.equal(confirmed.confirmed, true);
+  assert.equal(confirmed.adjusted, false);
+  assert.deepEqual(confirmed.indices, proposed.indices);
+  assert.equal(confirmed.size, proposed.size);
+  assert.equal(confirmed.spansGlobal, true);
+  assert.equal(confirmed.spansChina, true);
+});
+
+test('the reader may adjust the set, and the adjusted set is the confirmed one', () => {
+  const proposed = proposal();
+  const adjustedIndices = proposed.indices.map((index, position) =>
+    position === proposed.indices.length - 1
+      ? { name: 'Shanghai Composite', market: 'china', kind: 'public_index' }
+      : index,
+  );
+  const confirmed = PROXY.confirmProxySet({ proposed, adjustment: adjustedIndices });
+
+  assert.equal(confirmed.confirmed, true);
+  assert.equal(confirmed.adjusted, true);
+  assert.deepEqual(confirmed.indices, adjustedIndices);
+  assert.equal(confirmed.spansGlobal, true);
+  assert.equal(confirmed.spansChina, true);
+});
+
+test('the proxy set is reviewed monthly', () => {
+  const { indices } = proposal();
+  const reviewed = PROXY.reviewProxySet({ indices, month: MONTH });
+
+  assert.equal(reviewed.reviewed, true);
+  assert.equal(reviewed.month, MONTH);
+  assert.equal(reviewed.adjusted, false);
+  assert.deepEqual(reviewed.indices, indices);
+  assert.match(reviewed.statement, /monthly|each month|every month/i);
+
+  const adjustedIndices = indices.map((index, position) =>
+    position === 0 ? { name: 'Shenzhen Component', market: 'china', kind: 'public_index' } : index,
+  );
+  const reviewedWithChange = PROXY.reviewProxySet({
+    indices,
+    month: '2027-01',
+    adjustment: adjustedIndices,
+  });
+  assert.equal(reviewedWithChange.adjusted, true);
+  assert.deepEqual(reviewedWithChange.indices, adjustedIndices);
+});
+
+test('a proxy set outside five to seven, or missing a market, is invalid', () => {
+  const good = proposal().indices;
+  const goodResult = PROXY.validateProxySet({ indices: good });
+  assert.equal(goodResult.valid, true);
+  assert.deepEqual(goodResult.problems, []);
+
+  const tooFew = PROXY.validateProxySet({ indices: good.slice(0, 4) });
+  assert.equal(tooFew.valid, false);
+  assert.ok(tooFew.problems.length > 0);
+
+  const tooMany = PROXY.validateProxySet({
+    indices: [
+      ...good,
+      { name: 'Shenzhen Component', market: 'china', kind: 'public_index' },
+      { name: 'US 10-year yield', market: 'global', kind: 'public_index' },
+    ],
+  });
+  assert.equal(tooMany.valid, false);
+  assert.ok(tooMany.problems.length > 0);
+
+  const noChina = PROXY.validateProxySet({
+    indices: good.map((index) => ({ ...index, market: 'global' })),
+  });
+  assert.equal(noChina.valid, false);
+  assert.equal(noChina.spansChina, false);
+
+  const noGlobal = PROXY.validateProxySet({
+    indices: good.map((index) => ({ ...index, market: 'china' })),
+  });
+  assert.equal(noGlobal.valid, false);
+  assert.equal(noGlobal.spansGlobal, false);
+});
+
+test('every 9.8 spine mechanism transmits into every proxy index', () => {
+  const { indices } = proposal();
+  const map = PROXY.transmissionMap({ indices });
+
+  assert.equal(map.complete, true);
+  assert.equal(map.count, SPINE.length * indices.length);
+  assert.deepEqual(
+    map.mechanisms.map((entry) => entry.order),
+    SPINE.map((entry) => entry.order),
+  );
+  assert.deepEqual(
+    map.mechanisms.map((entry) => entry.mechanism),
+    MECHANISMS,
+  );
+
+  const explanations = [];
+  for (const entry of map.mechanisms) {
+    assert.ok(entry.statement.length > 0, entry.mechanism);
+    assert.deepEqual(
+      entry.transmissions.map((transmission) => transmission.index),
+      indices.map((index) => index.name),
+      entry.mechanism,
+    );
+    for (const transmission of entry.transmissions) {
+      assert.equal(transmission.mechanism, entry.mechanism);
+      assert.equal(typeof transmission.transmission, 'string');
+      assert.ok(transmission.transmission.trim().length > 0, transmission.index);
+      explanations.push(transmission.transmission.trim());
+    }
+  }
+  assert.equal(explanations.length, map.count);
+  assert.equal(new Set(explanations).size, explanations.length, 'each explanation is distinct');
+});
+
+test('the monthly proxy table states what moved, the driver and the transmission into each index', () => {
+  const { indices } = proposal();
+  const moves = indices.map((index, position) => ({
+    index: index.name,
+    whatMoved: `${index.name} moved ${position % 2 === 0 ? 'up' : 'down'} over the month.`,
+    driver: MECHANISMS[position % MECHANISMS.length],
+    transmission: `That driver reached ${index.name} through its own channel.`,
+  }));
+  const table = PROXY.proxyTable({ indices, month: MONTH, moves });
+
+  assert.equal(table.month, MONTH);
+  assert.equal(table.count, indices.length);
+  assert.deepEqual(
+    table.rows.map((row) => row.index),
+    indices.map((index) => index.name),
+  );
+  for (const row of table.rows) {
+    assert.ok(row.whatMoved.trim().length > 0, row.index);
+    assert.ok(MECHANISMS.includes(row.driver), row.index);
+    assert.ok(row.transmission.trim().length > 0, row.index);
+  }
+});
+
+test('an index with no recorded move is marked rather than invented', () => {
+  const { indices } = proposal();
+  const table = PROXY.proxyTable({ indices, month: MONTH, moves: [] });
+
+  for (const row of table.rows) {
+    assert.ok(row.whatMoved.trim().length > 0, row.index);
+    assert.equal(row.driver, null);
+    assert.equal(row.transmission, null);
+  }
+});
+
+test('practice exposure counts explained items and attempts and never money', () => {
+  const items = [
+    { id: 'item-1', state: 'explained', tapeInstrument: 'S&P 500' },
+    { id: 'item-2', state: 'explained', tapeInstrument: 'S&P 500' },
+    { id: 'item-3', state: 'explained', tapeInstrument: 'gold' },
+    { id: 'item-4', state: 'read-unexplained', tapeInstrument: 'Brent' },
+    { id: 'item-5', state: 'unread' },
+  ];
+  const attempts = [{ itemId: 'item-1' }, { itemId: 'item-4' }, { itemId: 'item-5' }];
+  const exposure = PROXY.practiceExposure({ items, attempts });
+
+  assert.equal(exposure.explainedItemsRead, 3);
+  assert.equal(exposure.explanationsAttempted, 3);
+  assert.equal(exposure.exposure, 6);
+  assert.equal(exposure.tapeInstrumentsExplained, 2);
+  assert.equal(exposure.money, false);
+  assert.match(exposure.statement, /explained items read/i);
+  assert.match(exposure.statement, /explanations attempted/i);
+  assert.match(exposure.statement, /never[^.]*money|money[^.]*never/i);
+  assert.doesNotMatch(
+    JSON.stringify(exposure),
+    /holdings|balances|positions|cost basis|net worth/i,
+  );
+});

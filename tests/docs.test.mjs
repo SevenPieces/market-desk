@@ -1,0 +1,116 @@
+/**
+ * inc1 / T-02 (R-082) — durable contract for the repo-ready skeleton:
+ * `README.md`, `LICENSE`, `.gitignore` and `.gitattributes`.
+ *
+ * CONTRACT
+ *   README.md carries the family section shape, as headings:
+ *     What it is | What a run produces | Requirements | Install | Usage |
+ *     Repository layout | Tests | Sourcing rules | Limitations | Licence
+ *   and states that reader records live in a local records directory outside
+ *   the skill tree. Its licence section names MIT and points at LICENSE.
+ *   LICENSE is the family MIT text with exactly one copyright line:
+ *     Copyright (c) 2026 The market-desk authors
+ *   .gitignore ignores node_modules/, OS junk (.DS_Store) and local
+ *   environment/log files (.env, *.log), and does not ignore the shipped
+ *   directories (tests/, scripts/, reference/, examples/).
+ *   .gitattributes normalizes text to LF (`* text=auto eol=lf`), pins the
+ *   Markdown source to LF, and never declares CRLF.
+ *
+ * The intake stubs are incomplete, so this file is RED until T-02 completes
+ * the README and the RL-1 holder line.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+function read(relativePath) {
+  return fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');
+}
+
+function headings(markdown) {
+  return [...markdown.matchAll(/^#{1,4}\s+(.+?)\s*$/gm)].map((match) => match[1]);
+}
+
+test('README.md carries the family section shape', () => {
+  const readme = read('../README.md');
+  const foundHeadings = headings(readme);
+
+  assert.ok(foundHeadings.length > 0, 'README has Markdown headings');
+  assert.match(foundHeadings[0], /market desk/i, 'README opens with the artifact title');
+
+  const requiredSections = [
+    ['what it is', /what it is|overview|about/i],
+    ['what a run produces', /what a run produces|what it produces|outputs?/i],
+    ['requirements', /requirements?/i],
+    ['install/use', /install|setup|getting started/i],
+    ['usage', /usage|how to use/i],
+    ['repository layout', /repository layout|repo(sitory)? layout|layout/i],
+    ['tests', /tests?|testing/i],
+    ['sourcing rules', /sourcing|sources?/i],
+    ['limitations', /limitations?/i],
+    ['licence', /licen[cs]e/i],
+  ];
+
+  for (const [name, pattern] of requiredSections) {
+    assert.ok(
+      foundHeadings.some((heading) => pattern.test(heading)),
+      `README is missing the "${name}" section heading (headings: ${JSON.stringify(foundHeadings)})`,
+    );
+  }
+});
+
+test('README.md states the local records directory outside the skill tree', () => {
+  const readme = read('../README.md');
+  assert.match(readme, /(local\s+)?records?\s+director(y|ies)/i, 'states a records directory');
+  assert.match(readme, /outside\s+(the\s+)?skill(\s+tree|\s+directory|\s+root)?/i, 'places it outside the skill tree');
+});
+
+test('README.md licence section names MIT and points at LICENSE', () => {
+  const readme = read('../README.md');
+  const foundHeadings = [...readme.matchAll(/^#{1,4}\s+(.+?)\s*$/gm)];
+  const licenceIndex = foundHeadings.findIndex((match) => /licen[cs]e/i.test(match[1]));
+  assert.ok(licenceIndex >= 0, 'README has a licence section');
+  const start = foundHeadings[licenceIndex].index + foundHeadings[licenceIndex][0].length;
+  const next = foundHeadings[licenceIndex + 1];
+  const body = readme.slice(start, next ? next.index : readme.length);
+  assert.match(body, /\bMIT\b/i, 'licence section names MIT');
+  assert.match(body, /\bLICENSE\b/, 'licence section points at LICENSE');
+});
+
+test('LICENSE is the family MIT text with the RL-1 market-desk holder line', () => {
+  const license = read('../LICENSE');
+  assert.match(license, /^MIT License$/m);
+  assert.match(license, /Permission is hereby granted, free of charge/);
+  assert.match(license, /THE SOFTWARE IS PROVIDED "AS IS"/);
+
+  const copyrightLines = license
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /^Copyright \(c\)/i.test(line));
+  assert.deepEqual(
+    copyrightLines,
+    ['Copyright (c) 2026 The market-desk authors'],
+    'exactly one copyright line, with the market-desk authors holder',
+  );
+});
+
+test('.gitignore ignores dependencies, OS junk and local env/log files coherently', () => {
+  const gitignore = read('../.gitignore');
+  assert.match(gitignore, /^node_modules\/?$/m, 'ignores node_modules/');
+  assert.match(gitignore, /^\.DS_Store$/m, 'ignores macOS junk');
+  assert.match(gitignore, /^\.env$/m, 'ignores local env files');
+  assert.match(gitignore, /^\*\.log$/m, 'ignores local logs');
+  for (const shipped of ['tests', 'scripts', 'reference', 'examples']) {
+    assert.doesNotMatch(gitignore, new RegExp(`^${shipped}\\/?$`, 'm'), `does not ignore ${shipped}/`);
+  }
+});
+
+test('.gitattributes normalizes text to LF and never declares CRLF', () => {
+  const gitattributes = read('../.gitattributes');
+  assert.match(gitattributes, /^\*\s+text=auto(\s+eol=lf)?$/m, 'normalizes every text file');
+  assert.match(gitattributes, /eol=lf/, 'checks text out with LF');
+  assert.match(gitattributes, /^\*\.md\s+text\s+eol=lf$/m, 'pins Markdown to LF');
+  assert.doesNotMatch(gitattributes, /eol=crlf/i, 'never declares CRLF');
+  assert.ok(fs.existsSync(new URL('../.gitignore', import.meta.url)));
+  assert.ok(fs.existsSync(new URL('../.gitattributes', import.meta.url)));
+});

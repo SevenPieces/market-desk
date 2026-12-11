@@ -1,0 +1,239 @@
+/**
+ * inc2 / T-10 (run-level; design FR-11, FR-28, FR-30, FR-31, FR-40, FR-6,
+ * FR-8, NFR-5, S-1..S-3) — durable contract for the shared static validator
+ * CLI `scripts/check-artifact.mjs`.
+ *
+ * CONTRACT
+ *   `node scripts/check-artifact.mjs --check <file...>` reads each Markdown
+ *   artifact, applies the static artifact contract below, prints one line per
+ *   file (`OK <path>` or `FAIL <path>: <rule>[...]`) and exits 0 when every
+ *   file conforms and 1 when any file fails. A usage error is a refusal
+ *   (exit 2), never a pass.
+ *
+ *   The daily artifact form the validator enforces:
+ *   1. Header lines: `- Cadence: daily`, `- Date: YYYY-MM-DD`,
+ *      `- Time zone: Asia/Shanghai`, `- Correction due: none|<date>`.
+ *   2. The required section headings of the cadence are present exactly once
+ *      and not renamed. For daily they are exactly:
+ *        Market summary; Selected items; Due retries and rehearsal prompts;
+ *        Claims settled since the previous run; Claim invitation.
+ *      A `Corrections` section is also required, non-empty, whenever
+ *      `- Correction due:` is not `none`.
+ *   3. Every figures table row that carries a numeric Value (and whose Status
+ *      is not `unavailable`) fills its Source, Published and As of cells. A
+ *      numeric value with an empty or em-dash attribution cell is a bare
+ *      figure.
+ *   4. No recommendation or imperative action phrase: `recommend`,
+ *      `recommendation`, `buy`, `sell`, `go long`, `go short`, `you should`,
+ *      `increase your position`, `reduce your position`.
+ *   5. Every line containing `expect` carries one of the four expectation
+ *      labels (Fact, Informed expectation, System expectation, Reader
+ *      expectation) and the fields `holder:`, `basis:`, `as of:` and
+ *      `recorded:`.
+ *   6. Every blank-line-delimited block containing `unconfirmed`,
+ *      `developing` or `reportedly` carries a label (`Unconfirmed` or
+ *      `Developing`), an `http(s)://` source link, and no settled-fact
+ *      phrasing (`has been confirmed`, `is confirmed`, `confirmed that`,
+ *      `settled fact`, `settled that`).
+ *   7. A quiet day (`Cleared the bar: 0` or `no item cleared the bar`) carries
+ *      no lowered-bar phrase (`bar was lowered`, `lowered the bar`,
+ *      `threshold was lowered`) and no carried-forward item
+ *      (`Carried forward`, `carried over`, `carry-forward`).
+ *
+ * The CLI does not exist yet, so this file is RED (missing file).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
+
+const DATE = '2026-12-09';
+
+function dailySample({ correctionDue = false } = {}) {
+  return `# Market Desk — Daily — ${DATE}
+
+- Cadence: daily
+- Date: ${DATE}
+- Time zone: Asia/Shanghai
+- Generated: ${DATE} 20:00 (Asia/Shanghai)
+- Correction due: ${correctionDue ? DATE : 'none'}
+
+Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.
+
+## Market summary
+
+Cleared the bar: 6.
+
+| Instrument | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
+|---|---|---|---|---|---|
+| S&P 500 | open | 5123.45 | Example Market Data | ${DATE} 15:00 | ${DATE} 15:00 |
+| Nikkei 225 | closed | 39100.50 | Example Market Data | ${DATE} 14:00 | ${DATE} 15:00 |
+| copper | unavailable | — | — | — | — |
+
+## Selected items
+
+The daily artifact is not trimmed to meet a reading-time target.
+
+### 1. Example headline — New
+
+- Domain: Global markets
+- Mark: New
+- Source: Example Wire — https://example.com/a
+- Published: ${DATE} 14:00 (Asia/Shanghai)
+- As of: ${DATE} 14:30 (Asia/Shanghai)
+- What changed: The index rose.
+- Channel: Asset prices.
+- Reacting actors: Investors.
+- Affected: Exporters and importers.
+- Explanation: withheld until attempted
+
+| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
+|---|---|---|---|---|
+| S&P 500 | 5123.45 | Example Market Data | ${DATE} 15:00 | ${DATE} 15:00 |
+
+### 2. Follow-up headline — Follow-up to item 1
+
+- Domain: Corporate and earnings
+- Mark: Follow-up
+- Follows up: item 1
+- Source: Example Wire — https://example.com/b
+- Published: ${DATE} 15:00 (Asia/Shanghai)
+- As of: ${DATE} 15:00 (Asia/Shanghai)
+- What changed: Earnings guidance rose.
+- Channel: Earnings and valuation.
+- Reacting actors: Analysts.
+- Affected: Shareholders.
+- Explanation: withheld until attempted
+
+### 3. Developing: Example merger — New
+
+- Domain: Corporate and earnings
+- Mark: New
+- Status: Developing
+- Source: Example Wire — https://example.com/c
+- Published: ${DATE} 16:00 (Asia/Shanghai)
+- As of: ${DATE} 16:00 (Asia/Shanghai)
+- What changed: The companies are reportedly in talks.
+- Channel: Earnings and valuation.
+- Reacting actors: Investors.
+- Affected: Shareholders.
+- Explanation: withheld until attempted
+
+- Informed expectation — holder: informed observers; basis: published consensus; as of: ${DATE} 12:00 (Asia/Shanghai); recorded: ${DATE} 09:00 (Asia/Shanghai); scored: no.
+- System expectation — holder: the system; basis: recorded observations; as of: ${DATE} 12:00 (Asia/Shanghai); recorded: ${DATE} 09:00 (Asia/Shanghai); scored: no.
+
+## Due retries and rehearsal prompts
+
+- Retry: policy rates and money, due ${DATE}.
+- Rehearsal: none due.
+
+## Claims settled since the previous run
+
+- Claim: example claim, settled, lesson recorded.
+
+## Claim invitation
+
+The reader may record about one or two claims this week, chosen by the reader; the system does not press for more.
+${correctionDue ? `\n## Corrections\n\n- Correction: an earlier figure was wrong; corrected figure is 5123.45.\n` : ''}`;
+}
+
+function runCheck(markdown) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-check-'));
+  const file = path.join(dir, 'artifact.md');
+  fs.writeFileSync(file, markdown, 'utf8');
+  try {
+    const result = spawnSync(process.execPath, [CLI_PATH, '--check', file], {
+      encoding: 'utf8',
+    });
+    return {
+      status: result.status,
+      stdout: result.stdout ?? '',
+      stderr: result.stderr ?? '',
+    };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function assertAccepted(result, label) {
+  assert.equal(
+    result.status,
+    0,
+    `${label}: expected exit 0, got ${result.status}\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}`,
+  );
+  assert.match(result.stdout, /OK/);
+}
+
+function assertRejected(result, label) {
+  assert.equal(
+    result.status,
+    1,
+    `${label}: expected exit 1, got ${result.status}\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}`,
+  );
+  assert.match(result.stdout, /FAIL/);
+}
+
+test('the shared static validator CLI exists', () => {
+  assert.ok(fs.existsSync(CLI_PATH), 'scripts/check-artifact.mjs must exist');
+});
+
+test('the validator accepts a conforming daily sample', () => {
+  assertAccepted(runCheck(dailySample()), 'conforming daily');
+});
+
+test('the validator accepts a conforming daily sample with a due correction', () => {
+  assertAccepted(runCheck(dailySample({ correctionDue: true })), 'conforming daily with correction');
+});
+
+test('the validator rejects a bare figure', () => {
+  const bare = dailySample().replace(
+    /^\| S&P 500 \| open \| 5123\.45 \|.*$/m,
+    '| S&P 500 | open | 5123.45 | — | — | — |',
+  );
+  assertRejected(runCheck(bare), 'bare figure');
+});
+
+test('the validator rejects an omitted required section', () => {
+  const omitted = dailySample().replace(/## Claim invitation[\s\S]*$/, '');
+  assertRejected(runCheck(omitted), 'omitted Claim invitation');
+});
+
+test('the validator rejects a renamed required section', () => {
+  const renamed = dailySample().replace('## Claim invitation', '## Invitation to claim');
+  assertRejected(runCheck(renamed), 'renamed Claim invitation');
+});
+
+test('the validator rejects a recommendation or imperative action phrase', () => {
+  const recommending = `${dailySample()}\nRecommendation: buy the index now.\n`;
+  assertRejected(runCheck(recommending), 'recommendation phrase');
+});
+
+test('the validator rejects an unlabelled expectation', () => {
+  const unlabelled = `${dailySample()}\nInvestors expect a rate cut next week.\n`;
+  assertRejected(runCheck(unlabelled), 'unlabelled expectation');
+});
+
+test('the validator rejects an unlabelled unconfirmed report', () => {
+  const unlabelled = `${dailySample()}\nReportedly, the merger will close tomorrow.\n`;
+  assertRejected(runCheck(unlabelled), 'unlabelled unconfirmed report');
+});
+
+test('the validator rejects a quiet day with a lowered bar', () => {
+  const quiet = `${dailySample().replace('Cleared the bar: 6.', 'Cleared the bar: 0.')}\nThe bar was lowered to include a small move.\n`;
+  assertRejected(runCheck(quiet), 'quiet day with lowered bar');
+});
+
+test('the validator rejects a quiet day with a carried-forward item', () => {
+  const quiet = `${dailySample().replace('Cleared the bar: 6.', 'Cleared the bar: 0.')}\n- Carried forward: 2 items from the previous run.\n`;
+  assertRejected(runCheck(quiet), 'quiet day with carried-forward item');
+});
+
+test('the validator rejects a missing corrections section when a correction is due', () => {
+  const missing = dailySample({ correctionDue: true }).replace(/## Corrections[\s\S]*$/, '');
+  assertRejected(runCheck(missing), 'missing corrections section');
+});

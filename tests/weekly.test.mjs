@@ -1,0 +1,527 @@
+/**
+ * inc6 / T-24 (R-034) — durable behavioural contract for
+ * `scripts/lib/weekly.mjs`, the weekly artifact content of design FR-12 read
+ * against FR-34, 9.8's normal range and calendar, and 9.10, plus the weekly
+ * renderer path of `scripts/lib/render.mjs` and the shared static gate.
+ *
+ * `buildWeeklyArtifact(input)` returns a plain frozen object
+ * `{ cadence: 'weekly', date, timeZone, week, previousWeek, sections, records,
+ *    corrections }` whose `sections` keys are exactly the six weekly required
+ * sections of `scripts/lib/contract.mjs` (`REQUIRED_SECTIONS.weekly`), in that
+ * order:
+ *   Claims resolved since the previous weekly; Deep treatment;
+ *   Coming week's calendar; Explanation gaps; Week-over-week comparison;
+ *   Reader's unaided account.
+ *
+ * CONTRACT (named exports, plain functions/objects, no classes)
+ *
+ *   WEEKLY_CALENDAR_BODIES : frozen `['Federal Reserve', 'US Bureau of Labor
+ *     Statistics', 'ECB', 'Eurostat', 'PBoC', 'NBS of China', 'Bank of Japan']`
+ *     (the 9.8 calendar bodies).
+ *
+ *   buildWeeklyArtifact({
+ *     date, timeZone, week: { start, end }, previousWeek: { start, end },
+ *     recordedAt?,            // ISO instant for any record this run creates
+ *     claims: [{ id, proposition, outcome, lesson }],
+ *     deepTreatment: { mechanism, origin, transmission,
+ *                      historicalParallel: { period, source, description },
+ *                      falsifier },
+ *     calendar: { retrieved: true, releases: [{ body, date, release, impact? }],
+ *                 decisions: [{ body, date, decision }] }
+ *             | { retrieved: false, statement?|reason? },
+ *     gaps: [{ kind: 'explanation_gap', itemId, linkId, quote, missing }],
+ *     items: [{ id, headline, domain, state: 'unread'|'read-unexplained'|'explained' }],
+ *     tape: {
+ *       current:  [{ instrument, value, driver, normalRange }],
+ *       previous: [{ instrument, value }],
+ *     },
+ *     account: {
+ *       writtenWithoutArtifacts: true,
+ *       explanations: [{ instrument, mechanism?, channel? }],
+ *       domainMechanisms: [{ itemId, mechanism }],
+ *       whatWouldChangeMyMind,
+ *     },
+ *     corrections?
+ *   }) -> { cadence: 'weekly', date, timeZone, week, previousWeek, sections,
+ *           records, corrections }
+ *
+ *     - Claims resolved since the previous weekly: `{ count, entries }`; each
+ *       entry `{ claimId, proposition, outcome, lesson, lessonEmpty }`. An
+ *       empty lesson is permitted and flagged, and the claim is still listed.
+ *     - Deep treatment: `{ mechanism, origin, transmission, historicalParallel,
+ *       falsifier, complete, missing }`. `historicalParallel` has `period`
+ *       (a dated period) and `source`; `complete` is true only when all of
+ *       mechanism, origin, transmission, historicalParallel.period,
+ *       historicalParallel.source, historicalParallel.description and
+ *       falsifier are non-empty; `missing` names the absent parts.
+ *     - Coming week's calendar: `{ retrieved, releases, decisions, statement }`.
+ *       With `retrieved: false` the section is present, lists nothing and its
+ *       `statement` says the calendar could not be retrieved.
+ *     - Explanation gaps: `{ count, entries }`; the week's recorded gaps are
+ *       listed, and an addressed tape instrument with no named mechanism is a
+ *       missing link recorded as a frozen 9.10 `gap_record` in state `open`,
+ *       also present in `records`.
+ *     - Week-over-week comparison: `{ week, previousWeek, rows, drivers, moved,
+ *       movedCount }`; each row `{ instrument, previousValue, currentValue,
+ *       change, direction, driver, normalRange, moved }`. `moved` is true
+ *       exactly when the absolute change exceeds the row's normal range (the
+ *       strict rule of `market.qualifies`); `moved` lists the instruments in
+ *       tape order and `drivers` the distinct non-null row drivers.
+ *     - Reader's unaided account: `{ writtenWithoutArtifacts, addressed,
+ *       moved, addressedMoved, movedCount, score, scoreStatement,
+ *       mechanismCoverage, unreadBarItems, gaps, whatWouldChangeMyMind }`.
+ *       `addressed` is the distinct tape instruments in `account.explanations`;
+ *       `addressedMoved` is their intersection with the moved set; `score` is
+ *       `addressedMoved / movedCount` (null when nothing moved).
+ *       `mechanismCoverage` is `{ complete, domains, missingDomains }` for
+ *       every clearing non-market domain in 9.8 domain order.
+ *       `unreadBarItems` lists the bar items in state `unread` separately.
+ *       `account.writtenWithoutArtifacts` must be true or the builder throws.
+ *
+ * `renderArtifact(artifact)` renders the weekly artifact as a dated
+ * Markdown/HTML pair with header `- Cadence: weekly` and the six headings in
+ * order, file names `<date>-weekly.md` / `<date>-weekly.html`. The rendered
+ * Markdown passes `scripts/check-artifact.mjs`.
+ *
+ * The module does not exist yet, so this file is RED (missing module).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import { REQUIRED_SECTIONS } from '../scripts/lib/contract.mjs';
+import { getRecordKind } from '../scripts/lib/records.mjs';
+import { renderArtifact } from '../scripts/lib/render.mjs';
+import {
+  WEEKLY_CALENDAR_BODIES,
+  buildWeeklyArtifact,
+} from '../scripts/lib/weekly.mjs';
+
+const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
+
+const DATE = '2026-12-13';
+const TIME_ZONE = 'Asia/Shanghai';
+const WEEK = {
+  start: '2026-12-07T00:00:00+08:00',
+  end: '2026-12-13T23:59:59+08:00',
+};
+const PREVIOUS_WEEK = {
+  start: '2026-11-30T00:00:00+08:00',
+  end: '2026-12-06T23:59:59+08:00',
+};
+const RECORDED_AT = '2026-12-13T20:00:00+08:00';
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function deepTreatment() {
+  return {
+    mechanism: 'Commodity supply shocks',
+    origin:
+      'The mechanism originates in the 1973-74 oil embargo, when a supply cut removed crude from the market faster than demand could adjust.',
+    transmission:
+      'A supply cut draws inventories, the spot premium rises, and higher input costs pass into consumer prices over the following months.',
+    historicalParallel: {
+      period: '1973-10 to 1974-03',
+      source: 'Example historical review, 1974 (peer-reviewed)',
+      description:
+        'The first oil shock produced the same inventory draw and spot premium before consumer prices rose.',
+    },
+    falsifier:
+      'Inventories rebuilding above the five-year average while the spot premium falls would refute it.',
+  };
+}
+
+function account() {
+  return {
+    writtenWithoutArtifacts: true,
+    explanations: [
+      { instrument: 'S&P 500', mechanism: 'Asset prices', channel: 'discount rates' },
+      { instrument: 'gold', channel: 'real yields' },
+      { instrument: 'US dollar index', mechanism: 'Currency', channel: 'relative policy paths' },
+      { instrument: 'copper', mechanism: 'Commodity supply shocks', channel: 'inventories' },
+      { instrument: 'Euro Stoxx 50', mechanism: 'Asset prices', channel: 'not a tape instrument' },
+    ],
+    domainMechanisms: [
+      { itemId: 'item-1', mechanism: 'Inflation' },
+      { itemId: 'item-2', mechanism: 'Trade and supply chains' },
+      { itemId: 'item-5', mechanism: 'Earnings and valuation' },
+    ],
+    whatWouldChangeMyMind:
+      'A week in which gold falls while real yields fall would show my link is wrong.',
+  };
+}
+
+function weeklyInput(overrides = {}) {
+  return {
+    date: DATE,
+    timeZone: TIME_ZONE,
+    week: WEEK,
+    previousWeek: PREVIOUS_WEEK,
+    recordedAt: RECORDED_AT,
+    claims: [
+      {
+        id: 'claim-1',
+        state: 'settled',
+        settled: true,
+        settledAt: '2026-12-11T09:00:00+08:00',
+        proposition: 'US CPI prints at or above 3.0 per cent for November.',
+        confidence: 0.7,
+        outcome: true,
+        lesson: 'Shelter disinflation took longer than my reasoning allowed for.',
+      },
+      {
+        id: 'claim-2',
+        state: 'settled',
+        settled: true,
+        settledAt: '2026-12-09T09:00:00+08:00',
+        proposition: 'Brent stays below 70 dollars a barrel through November.',
+        confidence: 0.6,
+        outcome: false,
+        lesson: '',
+      },
+    ],
+    deepTreatment: deepTreatment(),
+    calendar: {
+      retrieved: true,
+      releases: [
+        {
+          body: 'US Bureau of Labor Statistics',
+          date: '2026-12-15',
+          release: 'Consumer price index',
+          impact: 'high',
+        },
+        { body: 'ECB', date: '2026-12-17', release: 'Staff projections' },
+      ],
+      decisions: [
+        { body: 'Federal Reserve', date: '2026-12-16', decision: 'Policy rate decision' },
+        { body: 'Bank of Japan', date: '2026-12-18', decision: 'Policy rate decision' },
+      ],
+    },
+    gaps: [
+      {
+        kind: 'explanation_gap',
+        itemId: 'item-2',
+        linkId: 'l2',
+        quote: 'I thought tariffs only hit importers.',
+        missing: 'link',
+      },
+    ],
+    items: [
+      {
+        id: 'item-1',
+        headline: 'US consumer prices rise on shelter and energy',
+        domain: 'global_macro_and_policy',
+        state: 'explained',
+      },
+      {
+        id: 'item-2',
+        headline: 'Tariff announcement reprices imported goods',
+        domain: 'geopolitics_and_trade',
+        state: 'explained',
+      },
+      {
+        id: 'item-3',
+        headline: 'Equity indices advance through the week',
+        domain: 'global_markets',
+        state: 'explained',
+      },
+      {
+        id: 'item-4',
+        headline: 'Fed officials speak but no decision is scheduled',
+        domain: 'global_macro_and_policy',
+        state: 'unread',
+      },
+      {
+        id: 'item-5',
+        headline: 'Company results beat expectations',
+        domain: 'corporate_and_earnings',
+        state: 'explained',
+      },
+    ],
+    tape: {
+      current: [
+        { instrument: 'S&P 500', value: 5123.45, driver: 'Asset prices', normalRange: 20 },
+        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks', normalRange: 20 },
+        { instrument: 'Nikkei 225', value: 39100.5, driver: 'Currency', normalRange: 200 },
+        { instrument: 'US dollar index', value: 103.4, driver: 'Policy rates and money', normalRange: 0.8 },
+        { instrument: 'copper', value: 4.25, driver: 'Commodity supply shocks', normalRange: 0.1 },
+      ],
+      previous: [
+        { instrument: 'S&P 500', value: 5090.0 },
+        { instrument: 'gold', value: 2620.0 },
+        { instrument: 'Nikkei 225', value: 39450.0 },
+        { instrument: 'US dollar index', value: 102.4 },
+        { instrument: 'copper', value: 4.2 },
+      ],
+    },
+    account: account(),
+    corrections: [],
+    ...overrides,
+  };
+}
+
+function artifact(overrides = {}) {
+  return buildWeeklyArtifact(weeklyInput(overrides));
+}
+
+test('the weekly artifact carries exactly the six required sections in order', () => {
+  const result = artifact();
+
+  assert.equal(result.cadence, 'weekly');
+  assert.deepEqual(result.week, WEEK);
+  assert.deepEqual(result.previousWeek, PREVIOUS_WEEK);
+  assert.deepEqual(Object.keys(result.sections), REQUIRED_SECTIONS.weekly);
+  assert.deepEqual(Object.keys(result.sections), [
+    'Claims resolved since the previous weekly',
+    'Deep treatment',
+    "Coming week's calendar",
+    'Explanation gaps',
+    'Week-over-week comparison',
+    "Reader's unaided account",
+  ]);
+});
+
+test('every claim resolved since the previous weekly is listed with its lesson', () => {
+  const section = artifact().sections['Claims resolved since the previous weekly'];
+
+  assert.equal(section.count, 2);
+  assert.equal(section.entries.length, 2);
+  assert.deepEqual(section.entries.map((entry) => entry.claimId), ['claim-1', 'claim-2']);
+  assert.equal(section.entries[0].outcome, true);
+  assert.equal(section.entries[0].lesson, weeklyInput().claims[0].lesson);
+  assert.equal(section.entries[0].lessonEmpty, false);
+  assert.equal(section.entries[1].lessonEmpty, true);
+});
+
+test('the deep treatment covers origin, transmission, a dated and sourced historical parallel and a falsifier', () => {
+  const section = artifact().sections['Deep treatment'];
+
+  assert.equal(section.mechanism, 'Commodity supply shocks');
+  assert.ok(section.origin.trim().length > 0);
+  assert.ok(section.transmission.trim().length > 0);
+  assert.equal(section.historicalParallel.period, '1973-10 to 1974-03');
+  assert.match(section.historicalParallel.period, /\d{4}/);
+  assert.ok(section.historicalParallel.source.trim().length > 0);
+  assert.ok(section.historicalParallel.description.trim().length > 0);
+  assert.ok(section.falsifier.trim().length > 0);
+  assert.equal(section.complete, true);
+  assert.deepEqual(section.missing, []);
+});
+
+test('an incomplete deep treatment reports the missing part instead of passing as complete', () => {
+  const treatment = deepTreatment();
+  const section = artifact({
+    deepTreatment: {
+      ...treatment,
+      falsifier: '',
+      historicalParallel: { ...treatment.historicalParallel, source: '' },
+    },
+  }).sections['Deep treatment'];
+
+  assert.equal(section.complete, false);
+  assert.deepEqual(section.missing, ['historicalParallel.source', 'falsifier']);
+});
+
+test("the coming week's calendar lists the scheduled releases and decisions of the 9.8 bodies", () => {
+  const section = artifact().sections["Coming week's calendar"];
+
+  assert.deepEqual(WEEKLY_CALENDAR_BODIES, [
+    'Federal Reserve',
+    'US Bureau of Labor Statistics',
+    'ECB',
+    'Eurostat',
+    'PBoC',
+    'NBS of China',
+    'Bank of Japan',
+  ]);
+  assert.equal(section.retrieved, true);
+  assert.equal(section.releases.length, 2);
+  assert.equal(section.decisions.length, 2);
+  for (const entry of [...section.releases, ...section.decisions]) {
+    assert.ok(
+      WEEKLY_CALENDAR_BODIES.includes(entry.body),
+      `${entry.body} is not a named body of the 9.8 calendar`,
+    );
+  }
+});
+
+test('a calendar that cannot be retrieved is replaced by a retrieval-failure statement, not omitted', () => {
+  const result = artifact({
+    calendar: { retrieved: false, reason: 'The source was unreachable.' },
+  });
+  const section = result.sections["Coming week's calendar"];
+
+  assert.equal(section.retrieved, false);
+  assert.deepEqual(section.releases, []);
+  assert.deepEqual(section.decisions, []);
+  assert.match(section.statement, /could not be retrieved/i);
+  assert.deepEqual(Object.keys(result.sections), REQUIRED_SECTIONS.weekly);
+});
+
+test("the week's explanation gaps are listed and a missing link is a gap record", () => {
+  const result = artifact();
+  const section = result.sections['Explanation gaps'];
+
+  assert.equal(section.count, 2);
+  assert.ok(
+    section.entries.some(
+      (entry) => entry.itemId === 'item-2' && entry.linkId === 'l2' && entry.missing === 'link',
+    ),
+    "the recorded item gap is listed",
+  );
+  const derived = section.entries.find((entry) => entry.instrument === 'gold');
+  assert.ok(derived, 'the addressed gold move with no mechanism is a missing link');
+  assert.equal(derived.missing, 'link');
+  assert.equal(derived.source, 'unaided account');
+
+  const records = result.records.filter((record) => record.kind === 'gap_record');
+  assert.equal(records.length, 1);
+  assert.equal(records[0].state, 'open');
+  assert.equal(Object.isFrozen(records[0]), true);
+  assert.equal(records[0].content.instrument, 'gold');
+  assert.equal(records[0].content.missing, 'link');
+  assert.equal(records[0].content.source, 'unaided account');
+  assert.ok(
+    section.entries.some((entry) => entry.record?.id === records[0].id),
+    'the derived gap record appears in the section',
+  );
+  assert.deepEqual(getRecordKind('gap_record').states, ['open', 'closed']);
+});
+
+test('the week-over-week comparison carries the tape, its drivers and the instruments that moved beyond normal range', () => {
+  const section = artifact().sections['Week-over-week comparison'];
+
+  assert.deepEqual(section.week, WEEK);
+  assert.deepEqual(section.previousWeek, PREVIOUS_WEEK);
+  assert.equal(section.rows.length, 5);
+
+  const gold = section.rows.find((row) => row.instrument === 'gold');
+  assert.equal(gold.previousValue, 2620.0);
+  assert.equal(gold.currentValue, 2650.4);
+  assert.equal(gold.change, 30.4);
+  assert.equal(gold.direction, 'up');
+  assert.equal(gold.driver, 'Commodity supply shocks');
+  assert.equal(gold.normalRange, 20);
+  assert.equal(gold.moved, true);
+
+  const copper = section.rows.find((row) => row.instrument === 'copper');
+  assert.equal(copper.moved, false);
+
+  assert.deepEqual(section.moved, ['S&P 500', 'gold', 'Nikkei 225', 'US dollar index']);
+  assert.equal(section.movedCount, 4);
+  assert.ok(section.drivers.includes('Asset prices'));
+  assert.ok(section.drivers.includes('Currency'));
+  assert.equal(section.drivers.includes(null), false);
+});
+
+test('the unaided account scores instruments addressed over instruments that moved', () => {
+  const section = artifact().sections["Reader's unaided account"];
+
+  assert.equal(section.writtenWithoutArtifacts, true);
+  assert.deepEqual(section.addressed, ['S&P 500', 'gold', 'US dollar index', 'copper']);
+  assert.deepEqual(section.moved, ['S&P 500', 'gold', 'Nikkei 225', 'US dollar index']);
+  assert.equal(section.addressedMoved, 3);
+  assert.equal(section.movedCount, 4);
+  assert.equal(section.score, 0.75);
+  assert.match(section.scoreStatement, /0\.75/);
+});
+
+test('the account names a mechanism for at least one item in every clearing non-market domain', () => {
+  const section = artifact().sections["Reader's unaided account"];
+
+  assert.equal(section.mechanismCoverage.complete, true);
+  assert.deepEqual(
+    section.mechanismCoverage.domains.map((entry) => entry.domain),
+    ['global_macro_and_policy', 'corporate_and_earnings', 'geopolitics_and_trade'],
+  );
+  assert.deepEqual(section.mechanismCoverage.missingDomains, []);
+
+  const missing = artifact({
+    account: {
+      ...account(),
+      domainMechanisms: account().domainMechanisms.filter((entry) => entry.itemId !== 'item-5'),
+    },
+  }).sections["Reader's unaided account"];
+  assert.equal(missing.mechanismCoverage.complete, false);
+  assert.deepEqual(missing.mechanismCoverage.missingDomains, ['corporate_and_earnings']);
+});
+
+test('unread bar items are listed separately', () => {
+  const section = artifact().sections["Reader's unaided account"];
+
+  assert.equal(section.unreadBarItems.length, 1);
+  assert.equal(section.unreadBarItems[0].itemId, 'item-4');
+  assert.equal(section.unreadBarItems[0].domain, 'global_macro_and_policy');
+  assert.match(section.unreadBarItems[0].headline, /Fed/);
+});
+
+test("the account ends with what observation would change the reader's mind", () => {
+  const section = artifact().sections["Reader's unaided account"];
+
+  assert.equal(section.whatWouldChangeMyMind, account().whatWouldChangeMyMind);
+  assert.ok(section.whatWouldChangeMyMind.trim().length > 0);
+});
+
+test("the account must be written without reference to the week's artifacts", () => {
+  assert.throws(() =>
+    artifact({ account: { ...account(), writtenWithoutArtifacts: false } }),
+  );
+});
+
+test('when no tape instrument moved, the score is null and the account states so', () => {
+  const section = artifact({
+    tape: {
+      current: [
+        { instrument: 'S&P 500', value: 5091, driver: 'Asset prices', normalRange: 20 },
+      ],
+      previous: [{ instrument: 'S&P 500', value: 5090 }],
+    },
+    account: { ...account(), explanations: [] },
+  }).sections["Reader's unaided account"];
+
+  assert.equal(section.movedCount, 0);
+  assert.equal(section.score, null);
+  assert.match(section.scoreStatement, /no tape instrument|nothing moved|none/i);
+});
+
+test('the renderer emits the weekly header, the six headings in order and the weekly file names', () => {
+  const rendered = renderArtifact(artifact());
+
+  assert.match(rendered.markdown, /^- Cadence: weekly$/m);
+  assert.match(rendered.markdown, /^- Date: 2026-12-13$/m);
+  assert.match(rendered.markdown, /^- Time zone: Asia\/Shanghai$/m);
+
+  const headings = [...rendered.markdown.matchAll(/^##\s+(.+?)\s*$/gm)].map((match) => match[1]);
+  assert.deepEqual(headings.slice(0, 6), REQUIRED_SECTIONS.weekly);
+  for (const heading of REQUIRED_SECTIONS.weekly) {
+    assert.match(rendered.html, new RegExp(`<h2>${escapeRegExp(heading)}</h2>`));
+  }
+  assert.deepEqual(rendered.fileNames, {
+    markdown: '2026-12-13-weekly.md',
+    html: '2026-12-13-weekly.html',
+  });
+});
+
+test('the rendered weekly artifact passes the shared static gate', () => {
+  const rendered = renderArtifact(artifact());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-'));
+  const file = path.join(dir, '2026-12-13-weekly.md');
+  fs.writeFileSync(file, rendered.markdown, 'utf8');
+  try {
+    const result = spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+    assert.equal(
+      result.status,
+      0,
+      `the weekly artifact must pass the shared gate\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}`,
+    );
+    assert.match(result.stdout, /OK/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

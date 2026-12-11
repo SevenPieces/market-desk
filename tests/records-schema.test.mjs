@@ -1,0 +1,146 @@
+/**
+ * inc1 / T-07 (R-049, R-066, R-076, R-078) — durable contract for
+ * `reference/records-schema.md`, the human record contract derived from design
+ * 9.10 and FR-27 (with NFR-3, NFR-11, NFR-12, NFR-13, C-1).
+ *
+ * The document must state:
+ *   - the eight 9.10 record types with every state and every terminal condition,
+ *     in the 9.10 wording (Item, Claim, Retry, Concept, Rehearsal, Model
+ *     revision, Framework version, Gap record; the gap record closes "by
+ *     explanation or correction");
+ *   - the completion-marker rule and the lock/serialization rule (a second
+ *     record-modifying run is refused or deferred, not interleaved);
+ *   - the no-edit rule: a written explanation, claim or earlier observation is
+ *     never edited, and a correction is a new record linking the original with
+ *     what was wrong;
+ *   - retention: records and evidence are kept indefinitely by default, no
+ *     automatic deletion path exists, and deletion requires explicit reader
+ *     action;
+ *   - one records directory for one reader, with no multi-user surface;
+ *   - the expectation-record fields that make an expectation reconstructable:
+ *     holder, basis, as-of time, recorded time, settling source, evidence,
+ *     amendments and corrections.
+ *
+ * The document does not exist yet, so this file is RED until T-07 writes it.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+function readSchema() {
+  return fs.readFileSync(new URL('../reference/records-schema.md', import.meta.url), 'utf8');
+}
+
+const RECORD_STATES = [
+  { label: 'Item', states: ['unread', 'read-unexplained', 'explained', 'held out'] },
+  { label: 'Claim', states: ['draft', 'active', 'superseded', 'open outcome', 'settled', 'voided', 'disputed'] },
+  { label: 'Retry', states: ['queued', 'attempted', 'closed'] },
+  { label: 'Concept', states: ['admitted', 'demonstrated', 'deferred'] },
+  { label: 'Rehearsal', states: ['offered', 'answered', 'declined'] },
+  { label: 'Model revision', states: ['written'] },
+  { label: 'Framework version', states: ['written'] },
+  { label: 'Gap record', states: ['open', 'closed'] },
+];
+
+test('records-schema.md carries every 9.10 record type, state and terminal condition', () => {
+  const schema = readSchema();
+
+  for (const { label, states } of RECORD_STATES) {
+    const pattern = new RegExp(label.replace(/\s+/g, '\\s+'), 'i');
+    assert.match(schema, pattern, `record type ${label}`);
+    for (const state of states) {
+      assert.match(
+        schema,
+        new RegExp(state.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
+        `state "${state}" for ${label}`,
+      );
+    }
+  }
+
+  const terminalConditions = [
+    /explained[^.\n]{0,60}(period closes|close)|period closes/i,
+    /settled[^.\n]{0,80}voided|voided[^.\n]{0,80}(dispute resolved|settled)|dispute resolved/i,
+    /concept demonstrated[^.\n]{0,60}natural recurrence|natural recurrence/i,
+    /demonstrated[^.\n]{0,80}deferred[^.\n]{0,80}monthly/i,
+    /answered[^.\n]{0,40}declined|declined[^.\n]{0,40}answered/i,
+    /stored at the monthly run/i,
+    /stored at the yearly run/i,
+    /closed[^.\n]{0,80}(explanation|correction)/i,
+  ];
+  for (const terminal of terminalConditions) {
+    assert.match(schema, terminal, `terminal condition ${terminal}`);
+  }
+});
+
+test('records-schema.md states the completion-marker and lock/serialization rules', () => {
+  const schema = readSchema();
+  assert.match(schema, /completion\s+marker/i, 'completion marker rule');
+  assert.match(
+    schema,
+    /(lock|serializ|interleav|concurrent|second\s+record-modifying)/i,
+    'lock or serialization rule',
+  );
+  assert.match(
+    schema,
+    /(refused|deferred)[^.\n]{0,80}(lock|serializ|concurrent|interleav)|(lock|serializ|concurrent|interleav)[^.\n]{0,80}(refused|deferred)/i,
+    'a concurrent run is refused or deferred',
+  );
+});
+
+test('records-schema.md states the no-edit and correction rule', () => {
+  const schema = readSchema();
+  assert.match(
+    schema,
+    /(shall\s+not\s+be\s+edited|never\s+edited|not\s+edited|no\s+edit|never\s+overwrit)/i,
+    'a written record is not edited',
+  );
+  assert.match(
+    schema,
+    /(correction[^.\n]{0,120}new\s+record|new\s+record[^.\n]{0,120}correction)/i,
+    'a correction is a new record',
+  );
+  assert.match(schema, /what\s+was\s+wrong/i, 'the correction names what was wrong');
+  assert.match(
+    schema,
+    /(link|refer|reference|points?\s+to)[^.\n]{0,80}(original|earlier)|original[^.\n]{0,80}(link|refer|reference)/i,
+    'the correction links the original',
+  );
+});
+
+test('records-schema.md states indefinite retention with no automatic deletion', () => {
+  const schema = readSchema();
+  assert.match(schema, /indefinite(ly)?/i, 'records are kept indefinitely');
+  assert.match(
+    schema,
+    /(no\s+automatic\s+deletion|automatic(ally)?\s+delet|never\s+automatic)/i,
+    'no automatic deletion path',
+  );
+  assert.match(schema, /explicit\s+reader\s+action/i, 'deletion requires explicit reader action');
+});
+
+test('records-schema.md states one records directory for one reader with no multi-user surface', () => {
+  const schema = readSchema();
+  assert.match(schema, /one\s+records\s+directory/i, 'one records directory');
+  assert.match(schema, /single[-\s]?reader/i, 'single reader');
+  assert.match(
+    schema,
+    /((no|not|never)[^.\n]{0,60}multi[-\s]?user|multi[-\s]?user[^.\n]{0,60}(no|not|never))/i,
+    'no multi-user surface',
+  );
+});
+
+test('records-schema.md carries the expectation-record fields for reconstruction', () => {
+  const schema = readSchema();
+  for (const [field, pattern] of [
+    ['holder', /holder/i],
+    ['basis', /basis/i],
+    ['as-of time', /as[-\s]?of\s+time/i],
+    ['recorded time', /recorded\s+time|time\s+it\s+was\s+recorded/i],
+    ['settling source', /settling\s+source/i],
+    ['evidence', /evidence/i],
+    ['amendments', /amendments?/i],
+    ['corrections', /corrections?/i],
+  ]) {
+    assert.match(schema, pattern, `expectation record field: ${field}`);
+  }
+});

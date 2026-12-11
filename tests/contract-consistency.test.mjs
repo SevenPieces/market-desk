@@ -1,0 +1,262 @@
+/**
+ * inc1 / T-04 (R-054, R-063, R-089) — durable contract for the human contract
+ * documents that must state the same fixed values and order as
+ * `scripts/lib/parameters.mjs` (design 9.8, 9.9, FR-32, FR-41, A.8).
+ *
+ * CONTRACT
+ *   reference/parameters.md carries, with the same values and order as the
+ *   module: the twenty tape instruments in 9.8 order; the seven domains in 9.8
+ *   order with Global markets and China markets named as the market domains and
+ *   the other domains non-market; the three confidence bands; retry spacing
+ *   (two days, one week, one month); large move (2 standard deviations over 60
+ *   trading days); normal range (middle 50 per cent over 60 daily changes);
+ *   base rate (24 monthly observations over 10 years); catch-up caps (72 hours,
+ *   4 weeks, 3 months, 2 quarters, 2 years); the claim limits (95 per cent and
+ *   at most two accepted per week); and the one declared time zone
+ *   (Asia/Shanghai), stated exactly once across the two documents.
+ *   reference/spine.md carries the 9.9 spine as a twelve-row table with columns
+ *   Order | Mechanism | Statement | Prerequisites (the 9.9 table form; the
+ *   statement is compared with Markdown emphasis stripped and whitespace
+ *   collapsed). A bullet form is accepted when every mechanism's label,
+ *   statement and prerequisite line is present in order.
+ *   The spine is stated closed at twelve mechanisms, and the domain set is
+ *   stated fixed for this revision with adding one requiring a design revision.
+ *
+ * Missing documents fail here (RED) until T-04 writes them.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+import {
+  TAPE_INSTRUMENTS,
+  DOMAINS,
+  SPINE,
+} from '../scripts/lib/parameters.mjs';
+
+function read(relativePath) {
+  return fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');
+}
+
+function sentences(text) {
+  return text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+}
+
+function normalize(value) {
+  return value.replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function parsePrerequisites(cell) {
+  const value = cell.trim();
+  if (/^(none|n\/a|—|-|–)?\.?$/i.test(value)) return [];
+  return [...value.matchAll(/\d+/g)].map((match) => Number(match[0]));
+}
+
+function parseSpineTable(text) {
+  const rows = [];
+  for (const line of text.split('\n')) {
+    const cells = line.split('|').map((cell) => cell.trim());
+    // A row is '| <order> | <mechanism> | <statement> | <prerequisites> |'.
+    if (cells.length >= 6 && /^\d+$/.test(cells[1])) {
+      rows.push({
+        order: Number(cells[1]),
+        mechanism: cells[2],
+        statement: cells[3],
+        prerequisites: cells[4],
+      });
+    }
+  }
+  return rows;
+}
+
+function parseSpineBullets(text) {
+  const parsed = [];
+  let cursor = 0;
+  for (const entry of SPINE) {
+    const labelAt = text.indexOf(entry.mechanism, cursor);
+    if (labelAt < 0) return null;
+    const window = text.slice(labelAt, labelAt + 1200);
+    if (!normalize(window).includes(normalize(entry.statement))) return null;
+    const prerequisite = window.match(/prerequisites?\s*[:\-–]?\s*([^\n|]+)/i);
+    if (!prerequisite) return null;
+    parsed.push({
+      order: entry.order,
+      mechanism: entry.mechanism,
+      statement: normalize(entry.statement),
+      prerequisites: parsePrerequisites(prerequisite[1]),
+    });
+    cursor = labelAt + entry.mechanism.length;
+  }
+  return parsed;
+}
+
+test('parameters.md states the twenty tape instruments in 9.8 order', () => {
+  const parameters = read('../reference/parameters.md');
+  const tapeAt = parameters.search(/\bTape\b/);
+  assert.ok(tapeAt >= 0, 'parameters.md states the Tape');
+
+  const scope = parameters.slice(tapeAt);
+  let cursor = -1;
+  for (const instrument of TAPE_INSTRUMENTS) {
+    const at = scope.indexOf(instrument, cursor + 1);
+    assert.ok(
+      at > cursor,
+      `parameters.md lists the tape instrument "${instrument}" after the previous one, in 9.8 order`,
+    );
+    cursor = at;
+  }
+});
+
+test('parameters.md states the seven domains in order and marks the market domains', () => {
+  const parameters = read('../reference/parameters.md');
+  const domainsAt = parameters.search(/\bDomains\b/);
+  assert.ok(domainsAt >= 0, 'parameters.md states the Domains');
+
+  const scope = parameters.slice(domainsAt).toLowerCase();
+  let cursor = -1;
+  for (const domain of DOMAINS) {
+    const at = scope.indexOf(domain.label.toLowerCase(), cursor + 1);
+    assert.ok(at > cursor, `parameters.md lists "${domain.label}" in 9.8 order`);
+    cursor = at;
+  }
+
+  const marketSentence = sentences(parameters).find((sentence) => /market\s+domains?/i.test(sentence));
+  assert.ok(marketSentence, 'parameters.md marks the market domains');
+  assert.match(marketSentence, /global\s+markets/i);
+  assert.match(marketSentence, /china\s+markets/i);
+  assert.match(parameters, /non-market/i, 'parameters.md marks the other domains non-market');
+});
+
+test('parameters.md states the confidence bands, retry spacing and claim limits', () => {
+  const parameters = read('../reference/parameters.md');
+
+  const percent = '(%|per\\s+cent)';
+  const below = parameters.search(new RegExp(`below\\s+60\\s*${percent}`, 'i'));
+  const middle = parameters.search(new RegExp(`60\\s*[-–—]?\\s*(to\\s+)?80\\s*${percent}`, 'i'));
+  const above = parameters.search(new RegExp(`above\\s+80\\s*${percent}`, 'i'));
+  assert.ok(below >= 0, 'below-60 band');
+  assert.ok(middle >= 0, '60-80 band');
+  assert.ok(above >= 0, 'above-80 band');
+  assert.ok(below < middle && middle < above, 'confidence bands appear in 9.8 order');
+
+  const twoDays = parameters.search(/two\s+days/i);
+  const oneWeek = parameters.search(/one\s+week/i);
+  const oneMonth = parameters.search(/one\s+month/i);
+  assert.ok(twoDays >= 0 && oneWeek >= 0 && oneMonth >= 0, 'retry spacing stated');
+  assert.ok(twoDays < oneWeek && oneWeek < oneMonth, 'retry spacing in FR-17 order');
+
+  assert.match(parameters, /\b95\s*(%|per\s+cent)/i, 'the 95 per cent claim-probability limit');
+  assert.match(
+    parameters,
+    /(at\s+most\s+two|two[^.\n]{0,40}per\s+week|≤\s*2[^.\n]{0,20}week)/i,
+    'at most two accepted claims per week',
+  );
+});
+
+test('parameters.md states the statistical parameters at their 9.8/A.3 values', () => {
+  const parameters = read('../reference/parameters.md');
+  const allSentences = sentences(parameters);
+
+  const largeMove = allSentences.find(
+    (sentence) => /large\s+move/i.test(sentence) && /\b2\b/.test(sentence) && /standard|SD/i.test(sentence),
+  );
+  assert.ok(largeMove, 'parameters.md states the large-move threshold');
+  assert.match(largeMove, /\b2\b/);
+  assert.match(largeMove, /standard\s+deviations?|SDs?/i);
+  assert.match(largeMove, /\b60\b/);
+  assert.match(largeMove, /trading\s+(days|sessions)/i);
+
+  const normalRange = allSentences.find(
+    (sentence) => /normal\s+range/i.test(sentence) && /50/.test(sentence) && /\b60\b/.test(sentence),
+  );
+  assert.ok(normalRange, 'parameters.md states the normal range');
+  assert.match(normalRange, /middle\s*-?\s*50\s*(%|per\s+cent)/i);
+  assert.match(normalRange, /\b60\b/);
+  assert.match(normalRange, /(close-to-close|daily\s+changes)/i);
+
+  const baseRate = allSentences.find(
+    (sentence) => /base\s+rate/i.test(sentence) && /\b24\b/.test(sentence) && /\b10\b/.test(sentence),
+  );
+  assert.ok(baseRate, 'parameters.md states the base rate');
+  assert.match(baseRate, /\b24\b/);
+  assert.match(baseRate, /monthly\s+observations?/i);
+  assert.match(baseRate, /\b10\b/);
+  assert.match(baseRate, /years?/i);
+
+  for (const [label, pattern] of [
+    ['72 hours', /72\s*hours/i],
+    ['4 weeks', /(4|four)\s*weeks/i],
+    ['3 months', /(3|three)\s*months/i],
+    ['2 quarters', /(2|two)\s*quarters/i],
+    ['2 years', /(2|two)\s*years/i],
+  ]) {
+    assert.match(parameters, pattern, `catch-up cap ${label}`);
+  }
+});
+
+test('the declared time zone is stated once, and it is Asia/Shanghai', () => {
+  const parameters = read('../reference/parameters.md');
+  const spine = read('../reference/spine.md');
+  const occurrences = (parameters.match(/Asia\/Shanghai/g) ?? []).length +
+    (spine.match(/Asia\/Shanghai/g) ?? []).length;
+  assert.equal(occurrences, 1, 'the declared time zone is stated exactly once across the two contracts');
+  assert.match(parameters, /Asia\/Shanghai/, 'parameters.md carries the declaration');
+});
+
+test('spine.md states the twelve 9.9 mechanisms in order with exact statements and prerequisites', () => {
+  const spine = read('../reference/spine.md');
+  const expected = SPINE.map((entry) => ({
+    order: entry.order,
+    mechanism: entry.mechanism,
+    statement: normalize(entry.statement),
+    prerequisites: [...entry.prerequisites],
+  }));
+
+  let parsed = parseSpineTable(spine);
+  if (parsed.length !== 12) {
+    parsed = parseSpineBullets(spine);
+  }
+  assert.ok(parsed, 'spine.md states every 9.9 mechanism with its statement and prerequisites');
+
+  const actual = parsed.map((row) => ({
+    order: row.order,
+    mechanism: normalize(row.mechanism),
+    statement: normalize(row.statement),
+    prerequisites: Array.isArray(row.prerequisites)
+      ? row.prerequisites
+      : parsePrerequisites(row.prerequisites),
+  }));
+  assert.deepEqual(actual, expected);
+});
+
+test('the spine is stated closed at twelve mechanisms', () => {
+  const text = `${read('../reference/parameters.md')}\n${read('../reference/spine.md')}`;
+  const closure = sentences(text).find(
+    (sentence) =>
+      /(closed|fixed)/i.test(sentence) &&
+      /(twelve|12)/i.test(sentence) &&
+      /(spine|mechanisms?)/i.test(sentence),
+  );
+  assert.ok(closure, 'the contracts state the spine is closed at twelve mechanisms');
+});
+
+test('the domain set is stated fixed for this revision, and adding one needs a design revision', () => {
+  const text = `${read('../reference/parameters.md')}\n${read('../reference/spine.md')}`;
+  const allSentences = sentences(text);
+
+  const fixed = allSentences.find(
+    (sentence) => /domain/i.test(sentence) && /fixed/i.test(sentence) && /this\s+revision/i.test(sentence),
+  );
+  assert.ok(fixed, 'the seven-domain coverage is stated fixed for this revision');
+
+  const designRevision = allSentences.find(
+    (sentence) =>
+      /domain/i.test(sentence) &&
+      /design\s+revision/i.test(sentence) &&
+      /(adding|add|scope\s+change)/i.test(sentence),
+  );
+  assert.ok(designRevision, 'adding a domain is stated to require a design revision');
+});

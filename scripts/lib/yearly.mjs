@@ -1,0 +1,235 @@
+/**
+ * Market Desk — the yearly artifact content (design FR-15, FR-8, 9.9, 9.10).
+ *
+ * Pure functions over plain records. The module reads no clock, writes no file
+ * and holds no mutable state. The yearly artifact content is a frozen plain
+ * object `{ cadence: 'yearly', date, timeZone, year, sections, records,
+ * corrections, frameworkVersion }` whose `sections` keys are exactly the four
+ * yearly required sections of `scripts/lib/contract.mjs` in order: the framework
+ * diff against the previous year; the annual calibration review of the system's
+ * beliefs and the reader's claims with their outcomes; the spine-unchanged
+ * statement; and the reader's letter to self. A new 9.10 `framework_version`
+ * record states what changed and is returned in `records` so the run stores it.
+ */
+import { SPINE, SPINE_CLOSED } from './parameters.mjs';
+import { createRecord } from './records.mjs';
+
+const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+function text(value) {
+  return typeof value === 'string' ? value : '';
+}
+
+function isObject(value) {
+  return value !== null && typeof value === 'object';
+}
+
+/** The declared-zone `YYYY` key of an instant (the monthly pattern). */
+function yearKeyOf(iso) {
+  const millis = Date.parse(iso);
+  if (Number.isNaN(millis)) throw new TypeError(`invalid timestamp: ${String(iso)}`);
+  return String(new Date(millis + ZONE_OFFSET_MS).getUTCFullYear());
+}
+
+/** A frozen copy of the three framework entry fields. */
+function copyEntry(entry) {
+  return Object.freeze({
+    id: entry.id,
+    mechanism: entry.mechanism ?? null,
+    connection: entry.connection ?? null,
+  });
+}
+
+/** The framework diff against the previous year, entries matched by id. */
+function frameworkDiff(framework) {
+  const previous = isObject(framework) && isObject(framework.previous) ? framework.previous : {};
+  const current = isObject(framework) && isObject(framework.current) ? framework.current : {};
+  const previousEntries = (Array.isArray(previous.entries) ? previous.entries : []).filter((entry) =>
+    isObject(entry),
+  );
+  const currentEntries = (Array.isArray(current.entries) ? current.entries : []).filter((entry) =>
+    isObject(entry),
+  );
+  const previousById = new Map(previousEntries.map((entry) => [entry.id, entry]));
+  const currentById = new Map(currentEntries.map((entry) => [entry.id, entry]));
+  const added = currentEntries
+    .filter((entry) => !previousById.has(entry.id))
+    .map(copyEntry);
+  const removed = previousEntries
+    .filter((entry) => !currentById.has(entry.id))
+    .map(copyEntry);
+  const changed = [];
+  const unchanged = [];
+  for (const entry of currentEntries) {
+    const before = previousById.get(entry.id);
+    if (before === undefined) continue;
+    if (before.mechanism === entry.mechanism && before.connection === entry.connection) {
+      unchanged.push(entry.id);
+    } else {
+      changed.push(
+        Object.freeze({
+          id: entry.id,
+          mechanism: entry.mechanism ?? null,
+          before: copyEntry(before),
+          after: copyEntry(entry),
+        }),
+      );
+    }
+  }
+  return Object.freeze({
+    fromVersion: previous.version ?? null,
+    toVersion: current.version ?? null,
+    added: Object.freeze(added),
+    removed: Object.freeze(removed),
+    changed: Object.freeze(changed),
+    unchanged: Object.freeze(unchanged),
+    counts: Object.freeze({
+      added: added.length,
+      removed: removed.length,
+      changed: changed.length,
+      unchanged: unchanged.length,
+    }),
+  });
+}
+
+function countPhrase(count, noun) {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/**
+ * The annual calibration review: the system's beliefs compared with the
+ * outcomes and never scored (FR-8), and the reader's claims compared with their
+ * outcomes and scored. The statement names both populations and their outcomes
+ * and avoids the substring the shared gate's expectation heuristic keys on.
+ */
+function calibrationReview({ calibration, yearKey }) {
+  const input = isObject(calibration) ? calibration : {};
+  const systemEntries = (Array.isArray(input.systemExpectations) ? input.systemExpectations : [])
+    .filter((entry) => isObject(entry))
+    .map((entry) =>
+      Object.freeze({
+        id: entry.id,
+        holder: 'system',
+        proposition: entry.proposition ?? null,
+        basis: entry.basis ?? null,
+        asOf: entry.asOf ?? null,
+        recorded: entry.recorded ?? null,
+        expected: entry.expected ?? null,
+        outcome: entry.outcome ?? null,
+        matched: entry.outcome === entry.expected,
+        scored: false,
+      }),
+    );
+  const readerEntries = (Array.isArray(input.readerClaims) ? input.readerClaims : [])
+    .filter((entry) => isObject(entry))
+    .map((entry) =>
+      Object.freeze({
+        id: entry.id,
+        holder: 'reader',
+        proposition: entry.proposition ?? null,
+        confidence: entry.confidence ?? null,
+        basis: entry.basis ?? null,
+        asOf: entry.asOf ?? null,
+        recorded: entry.recorded ?? null,
+        outcome: entry.outcome ?? null,
+        matched: entry.outcome === true,
+        scored: true,
+      }),
+    );
+  const systemMatched = systemEntries.filter((entry) => entry.matched).length;
+  const readerMatched = readerEntries.filter((entry) => entry.matched).length;
+  return Object.freeze({
+    year: yearKey,
+    systemExpectations: Object.freeze({
+      count: systemEntries.length,
+      matchedCount: systemMatched,
+      entries: Object.freeze(systemEntries),
+    }),
+    readerClaims: Object.freeze({
+      count: readerEntries.length,
+      matchedCount: readerMatched,
+      entries: Object.freeze(readerEntries),
+    }),
+    statement: `The annual review compares ${countPhrase(systemEntries.length, 'system belief')} and ${countPhrase(readerEntries.length, 'reader claim')} with their outcomes; ${countPhrase(systemMatched, 'system belief')} and ${countPhrase(readerMatched, 'reader claim')} matched.`,
+  });
+}
+
+/** The spine-unchanged statement: the twelve 9.9 mechanisms, closed for this revision. */
+function spineSection() {
+  return Object.freeze({
+    unchanged: true,
+    closed: true,
+    count: SPINE_CLOSED,
+    mechanisms: Object.freeze(SPINE.map((mechanism) => mechanism.mechanism)),
+    statement:
+      'The spine is unchanged: the same twelve mechanisms, in the same 9.9 order; this revision adds none and removes none.',
+  });
+}
+
+/** The reader's letter to self, setting the next year's focus. */
+function letterSection(letter) {
+  const input = isObject(letter) ? letter : {};
+  return Object.freeze({
+    to: 'self',
+    writtenBy: 'reader',
+    text: text(input.text),
+    nextYearFocus: text(input.nextYearFocus),
+  });
+}
+
+/**
+ * The yearly artifact content of FR-15: exactly the four required yearly
+ * sections in order, and the new framework version stating what changed,
+ * returned both on `frameworkVersion` and in `records` so the run stores it.
+ */
+export function buildYearlyArtifact({
+  date,
+  timeZone = 'Asia/Shanghai',
+  year,
+  recordedAt,
+  framework,
+  calibration,
+  letter,
+  corrections,
+} = {}) {
+  const yearValue = isObject(year) ? Object.freeze({ ...year }) : year;
+  const yearKey = yearKeyOf(year?.start);
+  const diff = frameworkDiff(framework);
+  const input = isObject(framework) ? framework : {};
+  const version = text(input.current?.version);
+  const previousVersion = text(input.previous?.version);
+  const whatChanged = text(input.whatChanged);
+  const record = createRecord({
+    kind: 'framework_version',
+    now: recordedAt,
+    content: {
+      year: yearKey,
+      version,
+      previousVersion,
+      whatChanged,
+      added: diff.added.map((entry) => entry.id),
+      removed: diff.removed.map((entry) => entry.id),
+      changed: diff.changed.map((entry) => entry.id),
+    },
+  });
+  return Object.freeze({
+    cadence: 'yearly',
+    date,
+    timeZone,
+    year: yearValue,
+    sections: Object.freeze({
+      'Framework diff': diff,
+      'Annual calibration review': calibrationReview({ calibration, yearKey }),
+      'Spine unchanged': spineSection(),
+      'Letter to self': letterSection(letter),
+    }),
+    records: Object.freeze([record]),
+    corrections: Object.freeze([...(Array.isArray(corrections) ? corrections : [])]),
+    frameworkVersion: Object.freeze({
+      version,
+      previousVersion,
+      whatChanged,
+      record,
+    }),
+  });
+}

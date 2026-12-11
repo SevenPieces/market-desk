@@ -1,0 +1,15 @@
+# Dependencies. The skill's helper scripts use only the Node standard library,
+# so this only guards against a stray install.
+node_modules/
+
+# OS and editor junk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Local environment and logs. Never commit credentials or secrets.
+.env
+.env.*
+*.log

@@ -1,0 +1,378 @@
+/**
+ * inc2 / T-09 (R-050, R-060, R-071, R-103; design FR-28, FR-38, NFR-8, NFR-10,
+ * C-11) — durable contract for `scripts/lib/render.mjs`, the daily artifact
+ * renderer and its date-addressable archive.
+ *
+ * CONTRACT (named exports, plain functions, no classes; no network and no
+ * external asset at render time)
+ *   renderArtifact(artifact) -> {
+ *       markdown, html, measures, fileNames: { markdown, html } }
+ *     `artifact` is:
+ *       {
+ *         cadence: 'daily'  (only daily is rendered in this increment),
+ *         date: 'YYYY-MM-DD', timeZone: 'Asia/Shanghai',
+ *         generatedAt: ISO-8601,
+ *         marketSummary: tapeRow results in the 9.8 summary order,
+ *         clearedBarCount: number,
+ *         items: createItem results (at most five),
+ *         carry: { count: number, items: string[] } | null,
+ *         retries: string[], rehearsals: string[],
+ *         claimsSettled: string[], claimInvitation: string,
+ *         corrections: string[] | null,
+ *         expectationNote?: string
+ *       }
+ *     - `markdown` is a dated self-contained Markdown artifact with the header
+ *       date and `Asia/Shanghai`, and the daily required sections in order:
+ *       Market summary, Selected items, Due retries and rehearsal prompts,
+ *       Claims settled since the previous run, Claim invitation, plus
+ *       Corrections only when a correction is due.
+ *     - `html` is one self-contained HTML document: `<!doctype html>`, no
+ *       `<link>`, no `<script>`, no `@import`, no `url(http...)` and no remote
+ *       image; CSS is inline in a `<style>` element. Source links (`<a
+ *       href="https://...">`) are content, not assets.
+ *     - `measures` is the market-summary instrument order; two renders over the
+ *       same instrument set/order return the same measures in the same order.
+ *     - `fileNames` are the dated pair: `YYYY-MM-DD-daily.md` and
+ *       `YYYY-MM-DD-daily.html`.
+ *   renderArchive({ entries }) -> { html, markdown, openEntry }
+ *     `entries` are `{ date, cadence, title, markdownPath, htmlPath }`.
+ *     `openEntry` is the entry with the greatest date among `cadence ===
+ *     'daily'` (the archive opens on the most recent daily), or null when no
+ *     daily entry exists. Each HTML entry is date-addressable with
+ *     `id="artifact-<date>-<cadence>"`; a default-open anchor carries
+ *     `data-default-open` and `href` = openEntry.htmlPath.
+ *
+ * The module does not exist yet, so this file is RED (missing module).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { tapeRow } from '../scripts/lib/market.mjs';
+import { createFigure, createItem } from '../scripts/lib/contract.mjs';
+import { renderArtifact, renderArchive } from '../scripts/lib/render.mjs';
+
+const DATE = '2026-12-09';
+
+function wireReport(overrides = {}) {
+  return {
+    developmentId: 'dev-1',
+    headline: 'Example development',
+    domain: 'global_markets',
+    sourceClass: 'primary',
+    outlet: 'Example Wire',
+    url: 'https://example.com/a',
+    publicationTime: '2026-12-09T06:00:00Z',
+    asOf: '2026-12-09T06:30:00Z',
+    ...overrides,
+  };
+}
+
+function makeItems() {
+  return [
+    createItem({
+      id: 'dev-1',
+      headline: 'Indexes rise on a policy signal',
+      domain: 'global_markets',
+      mark: 'new',
+      reports: [wireReport()],
+      figures: [
+        createFigure({
+          label: 'S&P 500',
+          value: 5123.45,
+          unit: 'index points',
+          source: 'Example Market Data',
+          publicationTime: '2026-12-09T07:00:00Z',
+          asOf: '2026-12-09T07:00:00Z',
+        }),
+      ],
+    }),
+    createItem({
+      id: 'dev-2',
+      headline: 'Follow-up: earnings guidance raised',
+      domain: 'corporate_and_earnings',
+      mark: 'follow_up',
+      followsUp: 'dev-1',
+      reports: [
+        wireReport({
+          developmentId: 'dev-2',
+          headline: 'Follow-up: earnings guidance raised',
+          domain: 'corporate_and_earnings',
+          url: 'https://example.com/b',
+        }),
+      ],
+      figures: [
+        createFigure({
+          label: 'EPS guidance',
+          value: 4.2,
+          unit: 'USD per share',
+          source: 'Example Wire',
+          publicationTime: '2026-12-09T08:00:00Z',
+          asOf: '2026-12-09T08:00:00Z',
+        }),
+      ],
+    }),
+  ];
+}
+
+function makeArtifact(overrides = {}) {
+  return {
+    cadence: 'daily',
+    date: DATE,
+    timeZone: 'Asia/Shanghai',
+    generatedAt: '2026-12-09T12:05:00Z',
+    marketSummary: [
+      tapeRow({
+        instrument: 'S&P 500',
+        status: 'open',
+        value: 5123.45,
+        asOf: '2026-12-09T15:00:00+08:00',
+        source: 'Example Market Data',
+        publicationTime: '2026-12-09T15:00:00+08:00',
+      }),
+      tapeRow({
+        instrument: 'Nasdaq 100',
+        status: 'closed',
+        lastClose: 18000.25,
+        asOf: '2026-12-09T15:00:00+08:00',
+        source: 'Example Market Data',
+        publicationTime: '2026-12-09T14:00:00+08:00',
+      }),
+      tapeRow({ instrument: 'copper', status: 'unavailable' }),
+    ],
+    clearedBarCount: 6,
+    items: makeItems(),
+    carry: { count: 2, items: ['dev-3', 'dev-4'] },
+    retries: ['policy rates and money — due 2026-12-11'],
+    rehearsals: ['none due'],
+    claimsSettled: ['example claim — settled, lesson recorded'],
+    claimInvitation: 'About one or two claims a week, chosen by the reader.',
+    corrections: null,
+    ...overrides,
+  };
+}
+
+test('a daily artifact renders a dated Markdown + self-contained HTML pair', () => {
+  const rendered = renderArtifact(makeArtifact());
+  assert.equal(typeof rendered.markdown, 'string');
+  assert.equal(typeof rendered.html, 'string');
+  assert.ok(rendered.markdown.length > 0);
+  assert.ok(rendered.html.length > 0);
+
+  for (const text of [rendered.markdown, rendered.html]) {
+    assert.match(text, new RegExp(DATE), 'the artifact is dated');
+    assert.match(text, /Asia\/Shanghai/, 'the header states the declared time zone');
+    for (const heading of [
+      'Market summary',
+      'Selected items',
+      'Due retries and rehearsal prompts',
+      'Claims settled since the previous run',
+      'Claim invitation',
+    ]) {
+      assert.ok(text.includes(heading), `the artifact carries the "${heading}" section`);
+    }
+  }
+
+  assert.match(rendered.html, /^<!doctype html>/i);
+  assert.match(rendered.html, /<style[\s>]/i, 'CSS is inline');
+  assert.deepEqual(rendered.measures, ['S&P 500', 'Nasdaq 100', 'copper']);
+  assert.match(rendered.fileNames.markdown, /^2026-12-09-daily\.md$/);
+  assert.match(rendered.fileNames.html, /^2026-12-09-daily\.html$/);
+});
+
+test('the HTML is self-contained: inline CSS and no external asset', () => {
+  const { html } = renderArtifact(makeArtifact());
+  assert.doesNotMatch(html, /<link\b/i, 'no external stylesheet or preload');
+  assert.doesNotMatch(html, /<script\b/i, 'no script-dependent content');
+  assert.doesNotMatch(html, /@import/i, 'no CSS import');
+  assert.doesNotMatch(html, /url\(\s*["']?https?:/i, 'no remote CSS asset');
+  assert.doesNotMatch(html, /<img\b[^>]*\bsrc\s*=\s*["']https?:/i, 'no remote image');
+  assert.match(html, /<style[\s>]/i);
+});
+
+test('the same measures appear in the same order across runs', () => {
+  const first = renderArtifact(makeArtifact());
+  const second = renderArtifact(
+    makeArtifact({
+      generatedAt: '2026-12-09T13:00:00Z',
+      clearedBarCount: 7,
+      items: makeItems().slice(0, 1),
+    }),
+  );
+  assert.deepEqual(first.measures, second.measures);
+  assert.deepEqual(first.measures, ['S&P 500', 'Nasdaq 100', 'copper']);
+  assert.ok(first.html.indexOf('S&P 500') < first.html.indexOf('Nasdaq 100'));
+  assert.ok(first.html.indexOf('Nasdaq 100') < first.html.indexOf('copper'));
+});
+
+test('content is complete as structured text, without script dependence', () => {
+  const { html } = renderArtifact(makeArtifact());
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(text, /Indexes rise on a policy signal/);
+  assert.match(text, /Follow-up: earnings guidance raised/);
+  assert.match(text, /5123\.45/);
+  assert.match(text, /Example Market Data/);
+  assert.match(text, /Asia\/Shanghai/);
+  assert.doesNotMatch(html, /<script\b/i);
+  assert.doesNotMatch(html, /<noscript\b/i, 'no content is hidden behind script availability');
+});
+
+test('selected items withhold the explanation until the reader attempts it', () => {
+  const { markdown, html } = renderArtifact(makeArtifact());
+  assert.match(markdown, /withheld/i);
+  assert.match(html, /withheld/i);
+});
+
+test('the archive is date-addressable and opens on the most recent daily', () => {
+  const entries = [
+    {
+      date: '2026-12-08',
+      cadence: 'daily',
+      title: 'Daily — 2026-12-08',
+      markdownPath: '2026-12-08-daily.md',
+      htmlPath: '2026-12-08-daily.html',
+    },
+    {
+      date: '2026-12-09',
+      cadence: 'weekly',
+      title: 'Weekly — 2026-12-09',
+      markdownPath: '2026-12-09-weekly.md',
+      htmlPath: '2026-12-09-weekly.html',
+    },
+    {
+      date: '2026-12-10',
+      cadence: 'daily',
+      title: 'Daily — 2026-12-10',
+      markdownPath: '2026-12-10-daily.md',
+      htmlPath: '2026-12-10-daily.html',
+    },
+  ];
+  const archive = renderArchive({ entries });
+  assert.equal(archive.openEntry.date, '2026-12-10');
+  assert.equal(archive.openEntry.cadence, 'daily');
+  assert.equal(archive.openEntry.htmlPath, '2026-12-10-daily.html');
+  assert.match(archive.html, /data-default-open/);
+  assert.ok(archive.html.includes('2026-12-10-daily.html'), 'the default open points at the most recent daily');
+  for (const entry of entries) {
+    assert.ok(
+      archive.html.includes(`id="artifact-${entry.date}-${entry.cadence}"`),
+      `the ${entry.date} ${entry.cadence} entry is date-addressable`,
+    );
+  }
+  assert.match(archive.markdown, /2026-12-10/);
+  assert.match(archive.markdown, /2026-12-09/);
+  assert.match(archive.markdown, /2026-12-08/);
+});
+
+// inc2-b repair / cs-inc2-T-12b (R-050, FR-28): the archive template is the
+// family's self-contained HTML, so its inline <style> must carry the family
+// visual tokens (the seven palette variables plus the green/amber state
+// accents), a system font stack, the 1100px content width, and no Georgia
+// serif. The token change must leave the date-addressable entry ids and the
+// default-opening anchor behavior untouched. Before this test the only
+// renderArchive assertions were behavioural, so a palette/font/width
+// regression in the archive template would have gone uncaught.
+test('the archive HTML carries the family visual tokens and stays self-contained', () => {
+  const entries = [
+    {
+      date: '2026-12-08',
+      cadence: 'daily',
+      title: 'Daily — 2026-12-08',
+      markdownPath: '2026-12-08-daily.md',
+      htmlPath: '2026-12-08-daily.html',
+    },
+    {
+      date: '2026-12-09',
+      cadence: 'weekly',
+      title: 'Weekly — 2026-12-09',
+      markdownPath: '2026-12-09-weekly.md',
+      htmlPath: '2026-12-09-weekly.html',
+    },
+    {
+      date: '2026-12-10',
+      cadence: 'daily',
+      title: 'Daily — 2026-12-10',
+      markdownPath: '2026-12-10-daily.md',
+      htmlPath: '2026-12-10-daily.html',
+    },
+    {
+      date: '2026-12-11',
+      cadence: 'weekly',
+      title: 'Weekly — 2026-12-11',
+      markdownPath: '2026-12-11-weekly.md',
+      htmlPath: '2026-12-11-weekly.html',
+    },
+  ];
+  const archive = renderArchive({ entries });
+  const { html } = archive;
+
+  // The family's neutral dark palette, plus the green/amber state accents.
+  const familyTokens = [
+    ['--bg', '#0f1216'],
+    ['--panel', '#161b22'],
+    ['--panel2', '#1c232c'],
+    ['--fg', '#e6edf3'],
+    ['--dim', '#9aa7b4'],
+    ['--line', '#28313c'],
+    ['--acc', '#4da3ff'],
+    ['--ok', '#3fb950'],
+    ['--warn', '#d29922'],
+  ];
+  const style = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i)?.[1];
+  assert.ok(style, 'the archive carries an inline <style> block');
+  for (const [name, value] of familyTokens) {
+    assert.match(
+      style,
+      new RegExp(`${name}\\s*:\\s*${value}\\b`, 'i'),
+      `the archive <style> carries the family token ${name} ${value}`,
+    );
+  }
+
+  // System font stack for body and headings; not the pre-repair Georgia serif.
+  assert.match(
+    style,
+    /body\s*\{[^}]*font-family:\s*[^;]*\bsystem-ui\b/i,
+    'the body uses the system font stack',
+  );
+  assert.match(
+    style,
+    /h1,\s*h2,\s*h3\s*\{[^}]*font-family:\s*[^;]*\bsystem-ui\b/i,
+    'the headings use the system font stack',
+  );
+  assert.doesNotMatch(style, /Georgia/i, 'no Georgia serif font');
+
+  // The family 1100px content width, not the pre-repair 60rem.
+  assert.match(style, /max-width:\s*1100px\b/i, 'the content width is the family 1100px');
+  assert.doesNotMatch(style, /max-width:\s*60rem\b/i, 'not the pre-repair 60rem width');
+
+  // Self-contained: inline CSS only; no external asset and no script.
+  assert.match(html, /^<!doctype html>/i);
+  assert.equal(
+    (html.match(/<style[\s>]/gi) ?? []).length,
+    1,
+    'exactly one inline <style> block',
+  );
+  assert.doesNotMatch(html, /<link\b/i, 'no external stylesheet or preload');
+  assert.doesNotMatch(html, /<script\b/i, 'no script-dependent content');
+  assert.doesNotMatch(html, /@import/i, 'no CSS import');
+  assert.doesNotMatch(html, /url\(\s*["']?https?:/i, 'no remote CSS asset');
+
+  // Unchanged behavior: the archive still opens on the most recent daily,
+  // every entry stays date-addressable, and the default-open anchor points
+  // at that entry.
+  assert.equal(archive.openEntry.date, '2026-12-10');
+  assert.equal(archive.openEntry.cadence, 'daily');
+  for (const entry of entries) {
+    assert.ok(
+      html.includes(`id="artifact-${entry.date}-${entry.cadence}"`),
+      `the ${entry.date} ${entry.cadence} entry is date-addressable`,
+    );
+  }
+  const defaultOpenAnchors = html.match(/<a\b[^>]*data-default-open="true"[^>]*>/g) ?? [];
+  assert.ok(defaultOpenAnchors.length > 0, 'the archive has a default-opening anchor');
+  for (const anchor of defaultOpenAnchors) {
+    assert.ok(
+      anchor.includes(`href="${archive.openEntry.htmlPath}"`),
+      'the default-opening anchor points at the most recent daily',
+    );
+  }
+});

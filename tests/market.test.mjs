@@ -1,0 +1,328 @@
+/**
+ * inc2 / T-08 (R-024, R-026) — durable contract for `scripts/lib/market.mjs`,
+ * the selection arithmetic and market-summary states (design FR-2, FR-4, 9.8,
+ * A.3, A.4).
+ *
+ * CONTRACT (named exports, plain functions/objects, frozen data, no classes;
+ * the module reads no clock and performs no I/O)
+ *   NORMAL_RANGE_PARAMS : frozen `{ middlePercent: 50, dailyChanges: 60 }`.
+ *   LARGE_MOVE_PARAMS   : frozen `{ standardDeviations: 2, tradingDays: 60 }`.
+ *   FOLLOW_UP_WINDOW_DAYS : 7.
+ *   TAPE_STATUS : frozen `{ open: 'open', closed: 'closed', unavailable: 'unavailable' }`.
+ *   ISSUING_SCOPES : frozen `['global', 'regional', 'national', 'sector']`.
+ *   TIERS : frozen `{ market: 1, rule: 2, explainer: 3 }`.
+ *
+ *   normalRange(changes) -> number
+ *     Uses the last 60 changes (throws with fewer). Sorts ascending, drops the
+ *     lowest 15 and highest 15 of the 60, and returns the max minus the min of
+ *     the kept middle 50 per cent, in the instrument's native unit.
+ *   largeMoveThreshold(changes) -> number
+ *     Uses the last 60 changes (throws with fewer). Returns 2 times the
+ *     population standard deviation of those 60 daily close-to-close changes.
+ *   isLargeMove(change, changes) -> boolean
+ *     `Math.abs(change) >= largeMoveThreshold(changes)`.
+ *   sizeRatio(change, normalRangeValue) -> number
+ *     `Math.abs(change) / normalRangeValue`.
+ *   qualifies(change, normalRangeValue) -> boolean
+ *     Qualification is strict: `Math.abs(change) > normalRangeValue`.
+ *   rankItems(items) -> frozen item[]
+ *     `items` are `{ id, tier: 1|2|3, sizeRatio?, issuingScope?, publicationTime }`.
+ *     Tier 1 first, then tier 2, then tier 3. Tier 1: descending sizeRatio,
+ *     ties by earliest publicationTime. Tier 2: ISSUING_SCOPES order
+ *     (global, regional, national, sector), ties by earliest publicationTime;
+ *     a tier-2 item must carry a valid scope. Tier 3: earliest
+ *     publicationTime. Returns a new frozen array; the input is not mutated.
+ *   recurrence({ firstAppearanceAt, reportedAt, hasNewFacts = false }) ->
+ *       'same_item' | 'new_item'
+ *     A re-report at or before 7 days (inclusive) is the same item; beyond
+ *     7 days it is a new item. `hasNewFacts` never changes identity. A
+ *     `reportedAt` earlier than `firstAppearanceAt` throws.
+ *   assignDomain({ actorDomain = null, domains = [] }) -> domain id
+ *     The causing actor's domain when supplied (must be one of the seven);
+ *     otherwise the earliest of `domains` in 9.8 order. Throws when neither
+ *     yields a domain (an item is assigned to exactly one of the seven).
+ *   itemsInDomain(items, domainId) -> frozen item[]
+ *     The items assigned to `domainId`, in input order; an empty array for a
+ *     quiet domain (no placeholder or synthetic item is ever returned).
+ *   tapeRow({ instrument, status, value, lastClose, asOf, source, publicationTime })
+ *       -> frozen row
+ *     `instrument` must be one of the twenty 9.8 tape instruments.
+ *     - status 'open': finite `value` and `asOf` required.
+ *     - status 'closed': finite `lastClose` and `asOf` required; the row
+ *       carries `value` = lastClose and `mark = 'closed'`; it is never
+ *       'unavailable'.
+ *     - status 'unavailable': no value may be supplied; the row carries
+ *       `value = null` and `mark = 'unavailable'`; it is never 'closed'.
+ *
+ * The module does not exist yet, so this file is RED (missing module).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  NORMAL_RANGE_PARAMS,
+  LARGE_MOVE_PARAMS,
+  FOLLOW_UP_WINDOW_DAYS,
+  TAPE_STATUS,
+  ISSUING_SCOPES,
+  TIERS,
+  normalRange,
+  largeMoveThreshold,
+  isLargeMove,
+  sizeRatio,
+  qualifies,
+  rankItems,
+  recurrence,
+  assignDomain,
+  itemsInDomain,
+  tapeRow,
+} from '../scripts/lib/market.mjs';
+
+// 60 changes: 15 each of -2, -1, +1, +2. Sorted, the middle 30 values
+// (indices 15..44) span -1..+1, so the middle-50-per-cent width is 2.
+const SIXTY_CHANGES = [
+  ...Array(15).fill(-2),
+  ...Array(15).fill(-1),
+  ...Array(15).fill(1),
+  ...Array(15).fill(2),
+];
+
+// 60 changes of +1 and -1: mean 0, population standard deviation 1.
+const UNIT_CHANGES = [...Array(30).fill(1), ...Array(30).fill(-1)];
+
+test('the 9.8 statistical parameters and tier vocabulary are fixed', () => {
+  assert.deepEqual({ ...NORMAL_RANGE_PARAMS }, { middlePercent: 50, dailyChanges: 60 });
+  assert.deepEqual({ ...LARGE_MOVE_PARAMS }, { standardDeviations: 2, tradingDays: 60 });
+  assert.equal(FOLLOW_UP_WINDOW_DAYS, 7);
+  assert.deepEqual({ ...TAPE_STATUS }, { open: 'open', closed: 'closed', unavailable: 'unavailable' });
+  assert.deepEqual([...ISSUING_SCOPES], ['global', 'regional', 'national', 'sector']);
+  assert.deepEqual({ ...TIERS }, { market: 1, rule: 2, explainer: 3 });
+});
+
+test('normal range is the middle-50-per-cent width of the last 60 changes', () => {
+  assert.equal(normalRange(SIXTY_CHANGES), 2);
+  // Only the last 60 changes are used; an older outlier is ignored.
+  assert.equal(normalRange([999, ...SIXTY_CHANGES]), 2);
+  // It is a width in the native unit, so it is never negative.
+  assert.ok(normalRange(SIXTY_CHANGES) > 0);
+  assert.throws(() => normalRange(SIXTY_CHANGES.slice(0, 59)));
+});
+
+test('large move is at least 2 population standard deviations over 60 trading days', () => {
+  const threshold = largeMoveThreshold(UNIT_CHANGES);
+  assert.equal(threshold, 2);
+  assert.equal(isLargeMove(2, UNIT_CHANGES), true);
+  assert.equal(isLargeMove(-2, UNIT_CHANGES), true);
+  assert.equal(isLargeMove(1.999, UNIT_CHANGES), false);
+  assert.equal(largeMoveThreshold([999, ...UNIT_CHANGES]), 2);
+  assert.throws(() => largeMoveThreshold(UNIT_CHANGES.slice(0, 59)));
+});
+
+test('size ratio is the absolute change over the normal range', () => {
+  assert.equal(sizeRatio(3, 2), 1.5);
+  assert.equal(sizeRatio(-3, 2), 1.5);
+  assert.equal(sizeRatio(0, 2), 0);
+});
+
+test('qualification requires an absolute change strictly exceeding the normal range', () => {
+  assert.equal(qualifies(2, 2), false, 'equal to the range does not qualify');
+  assert.equal(qualifies(-2, 2), false);
+  assert.equal(qualifies(2.0001, 2), true);
+  assert.equal(qualifies(-2.0001, 2), true);
+});
+
+test('tier one ranks market items by size ratio, ties by earliest publication', () => {
+  const items = [
+    { id: 'small', tier: 1, sizeRatio: 1.2, publicationTime: '2026-12-09T09:00:00+08:00' },
+    { id: 'large-late', tier: 1, sizeRatio: 3.4, publicationTime: '2026-12-09T11:00:00+08:00' },
+    { id: 'large-early', tier: 1, sizeRatio: 3.4, publicationTime: '2026-12-09T08:00:00+08:00' },
+    { id: 'medium', tier: 1, sizeRatio: 2.0, publicationTime: '2026-12-09T10:00:00+08:00' },
+  ];
+  const ranked = rankItems(items);
+  assert.deepEqual(
+    ranked.map((item) => item.id),
+    ['large-early', 'large-late', 'medium', 'small'],
+  );
+  assert.ok(Object.isFrozen(ranked));
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ['small', 'large-late', 'large-early', 'medium'],
+    'the input array and its order are untouched',
+  );
+});
+
+test('tier two orders rule or budget changes global, regional, national, sector', () => {
+  const items = [
+    { id: 'sector', tier: 2, issuingScope: 'sector', publicationTime: '2026-12-09T08:00:00+08:00' },
+    { id: 'national', tier: 2, issuingScope: 'national', publicationTime: '2026-12-09T08:00:00+08:00' },
+    { id: 'regional', tier: 2, issuingScope: 'regional', publicationTime: '2026-12-09T08:00:00+08:00' },
+    { id: 'global-late', tier: 2, issuingScope: 'global', publicationTime: '2026-12-09T10:00:00+08:00' },
+    { id: 'global-early', tier: 2, issuingScope: 'global', publicationTime: '2026-12-09T07:00:00+08:00' },
+  ];
+  const ranked = rankItems(items);
+  assert.deepEqual(
+    ranked.map((item) => item.id),
+    ['global-early', 'global-late', 'regional', 'national', 'sector'],
+    'scope order first, then earliest publication inside the same scope',
+  );
+  assert.throws(
+    () => rankItems([{ id: 'bad', tier: 2, issuingScope: 'planetary', publicationTime: '2026-12-09T08:00:00+08:00' }]),
+    'a tier-two item must carry a valid issuing-body scope',
+  );
+});
+
+test('tier three holds explainers, ordered by earliest publication', () => {
+  const items = [
+    { id: 'explain-late', tier: 3, publicationTime: '2026-12-09T12:00:00+08:00' },
+    { id: 'explain-early', tier: 3, publicationTime: '2026-12-09T06:00:00+08:00' },
+  ];
+  assert.deepEqual(
+    rankItems(items).map((item) => item.id),
+    ['explain-early', 'explain-late'],
+  );
+});
+
+test('the three tiers always order one, then two, then three', () => {
+  const items = [
+    { id: 'tier3', tier: 3, publicationTime: '2026-12-09T05:00:00+08:00' },
+    { id: 'tier2', tier: 2, issuingScope: 'global', publicationTime: '2026-12-09T05:00:00+08:00' },
+    { id: 'tier1', tier: 1, sizeRatio: 0.5, publicationTime: '2026-12-09T23:00:00+08:00' },
+  ];
+  assert.deepEqual(
+    rankItems(items).map((item) => item.id),
+    ['tier1', 'tier2', 'tier3'],
+  );
+});
+
+test('seven-day follow-up identity: same item inside the window, new item beyond', () => {
+  const firstAppearanceAt = '2026-12-01T00:00:00+08:00';
+  assert.equal(
+    recurrence({ firstAppearanceAt, reportedAt: '2026-12-08T00:00:00+08:00' }),
+    'same_item',
+    'exactly seven days is still within the window',
+  );
+  assert.equal(
+    recurrence({ firstAppearanceAt, reportedAt: '2026-12-08T00:00:00.001+08:00' }),
+    'new_item',
+    'beyond seven days is a new item',
+  );
+  assert.equal(
+    recurrence({ firstAppearanceAt, reportedAt: '2026-12-03T00:00:00+08:00', hasNewFacts: true }),
+    'same_item',
+    'new facts do not change identity inside the window',
+  );
+  assert.equal(
+    recurrence({ firstAppearanceAt, reportedAt: '2026-12-20T00:00:00+08:00', hasNewFacts: true }),
+    'new_item',
+    'new facts do not keep an item open beyond the window',
+  );
+  assert.throws(() =>
+    recurrence({ firstAppearanceAt: '2026-12-09T00:00:00+08:00', reportedAt: '2026-12-01T00:00:00+08:00' }),
+  );
+});
+
+test('a spanning item goes to the causing actor domain, else the earliest 9.8 domain', () => {
+  assert.equal(
+    assignDomain({ actorDomain: 'china_markets', domains: ['global_markets', 'china_markets'] }),
+    'china_markets',
+    "the causing actor's domain wins over 9.8 order",
+  );
+  assert.equal(
+    assignDomain({ domains: ['geopolitics_and_trade', 'global_markets'] }),
+    'global_markets',
+    'with no clear actor, the earliest domain in 9.8 order wins',
+  );
+  assert.equal(
+    assignDomain({ domains: ['corporate_and_earnings', 'china_markets'] }),
+    'china_markets',
+    '9.8 order is global macro, China macro, global markets, China markets, ...',
+  );
+  assert.throws(() => assignDomain({ domains: [] }), 'an item must be assigned to exactly one domain');
+  assert.throws(() => assignDomain({ actorDomain: 'planetary' }));
+});
+
+test('a quiet domain yields no item (and no placeholder)', () => {
+  const items = [
+    { id: 'a', domain: 'global_markets' },
+    { id: 'b', domain: 'china_markets' },
+  ];
+  const quiet = itemsInDomain(items, 'geopolitics_and_trade');
+  assert.deepEqual(quiet, []);
+  assert.ok(Object.isFrozen(quiet));
+  assert.deepEqual(
+    itemsInDomain(items, 'china_markets').map((item) => item.id),
+    ['b'],
+  );
+  assert.throws(() => itemsInDomain(items, 'planetary'));
+});
+
+test('a closed market shows its last close, as-of time and a closed mark', () => {
+  const closed = tapeRow({
+    instrument: 'Nikkei 225',
+    status: 'closed',
+    lastClose: 39100.5,
+    asOf: '2026-12-09T15:00:00+08:00',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-09T14:00:00+08:00',
+  });
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.value, 39100.5);
+  assert.equal(closed.lastClose, 39100.5);
+  assert.equal(closed.asOf, '2026-12-09T15:00:00+08:00');
+  assert.equal(closed.mark, 'closed');
+  assert.notEqual(closed.status, 'unavailable');
+  assert.ok(Object.isFrozen(closed));
+});
+
+test('an unretrievable quote is unavailable, never closed', () => {
+  const unavailable = tapeRow({ instrument: 'copper', status: 'unavailable' });
+  assert.equal(unavailable.status, 'unavailable');
+  assert.equal(unavailable.value, null);
+  assert.equal(unavailable.mark, 'unavailable');
+  assert.notEqual(unavailable.status, 'closed');
+  assert.ok(Object.isFrozen(unavailable));
+});
+
+test('an open quote carries its value and as-of time', () => {
+  const open = tapeRow({
+    instrument: 'S&P 500',
+    status: 'open',
+    value: 5123.45,
+    asOf: '2026-12-09T15:00:00+08:00',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+  });
+  assert.equal(open.status, 'open');
+  assert.equal(open.value, 5123.45);
+  assert.equal(open.asOf, '2026-12-09T15:00:00+08:00');
+});
+
+test('the market row states reject closed/unavailable confusion and bare rows', () => {
+  assert.throws(
+    () =>
+      tapeRow({
+        instrument: 'Nikkei 225',
+        status: 'closed',
+        value: 39100.5,
+        asOf: '2026-12-09T15:00:00+08:00',
+      }),
+    'a closed row is built from lastClose, not a live value',
+  );
+  assert.throws(
+    () =>
+      tapeRow({
+        instrument: 'copper',
+        status: 'unavailable',
+        value: 4.2,
+      }),
+    'an unavailable row never carries a figure',
+  );
+  assert.throws(() =>
+    tapeRow({
+      instrument: 'Not a tape instrument',
+      status: 'open',
+      value: 1,
+      asOf: '2026-12-09T15:00:00+08:00',
+    }),
+  );
+});

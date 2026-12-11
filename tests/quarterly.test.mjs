@@ -1,0 +1,348 @@
+/**
+ * inc4 / T-18 (R-036) — durable behavioural contract for
+ * `scripts/lib/quarterly.mjs`, the quarterly artifact content of design FR-14,
+ * read against `reference/output-contract.md` and A.5.
+ *
+ * The module is a set of pure functions over plain records. It reads no clock,
+ * writes no file and holds no mutable state. The quarterly artifact content is
+ * a plain object { cadence: 'quarterly', quarter: { start, end }, sections },
+ * whose `sections` keys are exactly the quarterly required sections of
+ * `scripts/lib/contract.mjs` (`REQUIRED_SECTIONS.quarterly`), in that order.
+ * A missing module fails at import (RED) until T-18 implements it; these
+ * assertions are not to be weakened.
+ *
+ * CONTRACT (named exports, plain functions/objects, no classes)
+ *
+ *   judgementAudit({ claims = [] }) -> {
+ *     claimId, proposition, channelNamed, falsifierConsistent, adequate, paid
+ *   }[]
+ *     A claim carries `channel` (the channel its recorded reasoning names, or
+ *     null), `falsifierConsistent` (whether its falsifier is consistent with
+ *     its proposition) and `outcome` (whether the outcome paid). `adequate` is
+ *     true exactly when the reasoning names a channel and the falsifier is
+ *     consistent with the proposition; `paid` is the recorded outcome (FR-14).
+ *
+ *   spineProgress({ concepts = [], recheckedThisQuarter = [],
+ *                   retries = [] }) -> {
+ *     demonstrated: number[], rechecked: number[], openRetries: number[]
+ *   }
+ *     `concepts` are { order, state } entries; demonstrated concepts have
+ *     state 'demonstrated'. `recheckedThisQuarter` is the orders re-checked at
+ *     this quarterly review. A retry is { conceptOrder, state: 'open' |
+ *     'closed' }; openRetries lists the orders whose retry is not closed.
+ *
+ *   subscriptionReview({ subscriptions = [] }) -> {
+ *     reviewed: true,
+ *     entries: { name, requirement, monthlyUsd, keep }[],
+ *     totalMonthlyUsd, missingRequirement: string[], ceilingStatement
+ *   }
+ *     Every paid subscription closes a named requirement, spend is reviewed
+ *     quarterly and the working ceiling is the low tens of US dollars per
+ *     month (C-10). A subscription with no named requirement is not kept and is
+ *     listed in `missingRequirement`. `ceilingStatement` contains "low tens of
+ *     US dollars per month".
+ *
+ *   expectationComparison({ expectations = [] }) -> {
+ *     recorded, entries: { holder, basis, asOf, expected, outcome, matched,
+ *                         scored: false }[], statement
+ *   }
+ *     The quarterly review compares the system's and informed expectations with
+ *     their outcomes to assess the model rather than the forecaster (A.5). An
+ *     entry names its holder ('informed' | 'system'), basis and as-of time;
+ *     `matched` is whether the recorded outcome equals the expectation and
+ *     `scored` is false because neither kind is scored. With no expectation
+ *     recorded the comparison states that none was recorded.
+ *
+ *   buildQuarterlyArtifact({ quarter, claims = [], concepts = [],
+ *     recheckedThisQuarter = [], retries = [], subscriptions = [],
+ *     expectations = [] }) -> {
+ *       cadence: 'quarterly', quarter, sections: {
+ *         'Per-band calibration': calibrationReport,
+ *         'Claims resolved in the quarter': resolvedClaims,
+ *         'Judgement audit': judgementAudit,
+ *         'Spine progress': spineProgress,
+ *         'Subscription review': subscriptionReview,
+ *         'Bias note': biasNote,
+ *         'Claim record': claimCountNote,
+ *         'Expectation comparison': expectationComparison
+ *       }
+ *     }
+ *     The sections are exactly the eight quarterly required sections of the
+ *     output contract, in order. Resolved claims are the claims in state
+ *     'settled' whose `settledAt` lies in the quarter's [start, end], each
+ *     carrying { claimId, proposition, outcome, lesson, lessonEmpty, band };
+ *     an empty lesson is permitted and flagged, and the claim is still listed.
+ *     The calibration and bias note come from `scripts/lib/calibration.mjs`;
+ *     the claim record is the count and self-selection note of FR-14.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { REQUIRED_SECTIONS } from '../scripts/lib/contract.mjs';
+import * as QUARTERLY from '../scripts/lib/quarterly.mjs';
+
+const QUARTER = Object.freeze({
+  start: '2026-10-01T00:00:00+08:00',
+  end: '2026-12-31T23:59:59+08:00',
+});
+const IN_QUARTER = '2026-11-15T09:00:00+08:00';
+const IN_QUARTER_LATE = '2026-12-01T09:00:00+08:00';
+const OUT_OF_QUARTER = '2026-09-30T09:00:00+08:00';
+
+function settledClaim(overrides = {}) {
+  return {
+    id: 'claim-1',
+    kind: 'claim',
+    state: 'settled',
+    proposition: 'US CPI year-over-year prints at or above 3.0 per cent for November 2026.',
+    confidence: 0.7,
+    outcome: true,
+    direction: 'up',
+    scored: true,
+    channel: 'inflation',
+    falsifierConsistent: true,
+    lesson: 'Shelter disinflation took longer than I expected.',
+    settledAt: IN_QUARTER,
+    ...overrides,
+  };
+}
+
+function artifact(overrides = {}) {
+  return QUARTERLY.buildQuarterlyArtifact({
+    quarter: QUARTER,
+    claims: [],
+    concepts: [],
+    recheckedThisQuarter: [],
+    retries: [],
+    subscriptions: [],
+    expectations: [],
+    ...overrides,
+  });
+}
+
+test('the quarterly artifact carries exactly the eight required sections in order', () => {
+  const result = artifact();
+
+  assert.equal(result.cadence, 'quarterly');
+  assert.deepEqual(result.quarter, QUARTER);
+  assert.deepEqual(Object.keys(result.sections), REQUIRED_SECTIONS.quarterly);
+  assert.deepEqual(Object.keys(result.sections), [
+    'Per-band calibration',
+    'Claims resolved in the quarter',
+    'Judgement audit',
+    'Spine progress',
+    'Subscription review',
+    'Bias note',
+    'Claim record',
+    'Expectation comparison',
+  ]);
+});
+
+test('per-band calibration covers all three bands with count, hit rate and a proper score even when thin', () => {
+  const result = artifact({
+    claims: [
+      settledClaim({ id: 'below', confidence: 0.5, outcome: false }),
+      settledClaim({ id: 'above', confidence: 0.9, outcome: true }),
+    ],
+  });
+  const calibration = result.sections['Per-band calibration'];
+
+  assert.equal(calibration.scoringRule, 'brier');
+  assert.deepEqual(
+    calibration.bands.map((band) => band.id),
+    ['below_60', '60_80', 'above_80'],
+  );
+  const middle = calibration.bands.find((band) => band.id === '60_80');
+  assert.equal(middle.count, 0);
+  assert.equal(middle.hitRate, null);
+  assert.equal(middle.brierScore, null);
+  const below = calibration.bands.find((band) => band.id === 'below_60');
+  assert.equal(below.count, 1);
+  assert.equal(below.hitRate, 0);
+  assert.equal(below.brierScore, 0.25);
+});
+
+test('every claim resolved in the quarter appears with its lesson', () => {
+  const result = artifact({
+    claims: [
+      settledClaim({ id: 'claim-with-lesson', lesson: 'Shelter disinflation was slower.' }),
+      settledClaim({
+        id: 'claim-empty-lesson',
+        lesson: '',
+        outcome: false,
+        confidence: 0.6,
+        settledAt: IN_QUARTER_LATE,
+      }),
+      settledClaim({ id: 'claim-outside', lesson: 'Outside the quarter.', settledAt: OUT_OF_QUARTER }),
+    ],
+  });
+  const resolved = result.sections['Claims resolved in the quarter'];
+
+  assert.equal(resolved.length, 2);
+  assert.deepEqual(
+    resolved.map((entry) => entry.claimId),
+    ['claim-with-lesson', 'claim-empty-lesson'],
+  );
+  const withLesson = resolved.find((entry) => entry.claimId === 'claim-with-lesson');
+  assert.equal(withLesson.lesson, 'Shelter disinflation was slower.');
+  assert.equal(withLesson.lessonEmpty, false);
+  assert.equal(withLesson.band, '60_80');
+
+  const empty = resolved.find((entry) => entry.claimId === 'claim-empty-lesson');
+  assert.equal(empty.lesson, '');
+  assert.equal(empty.lessonEmpty, true);
+  assert.equal(empty.outcome, false);
+});
+
+test('the judgement audit marks adequacy as a consistent falsifier plus a named channel and records whether the outcome paid', () => {
+  const result = artifact({
+    claims: [
+      settledClaim({ id: 'adequate', channel: 'inflation', falsifierConsistent: true, outcome: true }),
+      settledClaim({ id: 'no-channel', channel: null, falsifierConsistent: true }),
+      settledClaim({ id: 'inconsistent', channel: 'credit', falsifierConsistent: false }),
+      settledClaim({ id: 'did-not-pay', channel: 'policy rates', falsifierConsistent: true, outcome: false }),
+    ],
+  });
+  const audit = Object.fromEntries(
+    result.sections['Judgement audit'].map((entry) => [entry.claimId, entry]),
+  );
+
+  assert.equal(audit.adequate.adequate, true);
+  assert.equal(audit.adequate.channelNamed, true);
+  assert.equal(audit.adequate.falsifierConsistent, true);
+  assert.equal(audit.adequate.paid, true);
+
+  assert.equal(audit['no-channel'].adequate, false);
+  assert.equal(audit['no-channel'].channelNamed, false);
+  assert.equal(audit.inconsistent.adequate, false);
+  assert.equal(audit.inconsistent.falsifierConsistent, false);
+  assert.equal(audit['did-not-pay'].adequate, true);
+  assert.equal(audit['did-not-pay'].paid, false);
+});
+
+test('spine progress lists demonstrated concepts, this quarter re-checks and open retries', () => {
+  const result = artifact({
+    concepts: [
+      { order: 1, state: 'demonstrated' },
+      { order: 2, state: 'demonstrated' },
+      { order: 3, state: 'admitted' },
+      { order: 4, state: 'deferred' },
+    ],
+    recheckedThisQuarter: [1],
+    retries: [
+      { conceptOrder: 3, state: 'open' },
+      { conceptOrder: 2, state: 'closed' },
+    ],
+  });
+  const progress = result.sections['Spine progress'];
+
+  assert.deepEqual(progress.demonstrated, [1, 2]);
+  assert.deepEqual(progress.rechecked, [1]);
+  assert.deepEqual(progress.openRetries, [3]);
+});
+
+test('the subscription review maps every subscription to a named requirement and states the ceiling', () => {
+  const result = artifact({
+    subscriptions: [
+      {
+        name: 'Consensus provider',
+        requirement: 'R-031 base-rate consensus',
+        monthlyUsd: 9,
+      },
+      { name: 'China macro history', requirement: '', monthlyUsd: 12 },
+    ],
+  });
+  const review = result.sections['Subscription review'];
+
+  assert.equal(review.reviewed, true);
+  assert.equal(review.entries.length, 2);
+  assert.equal(review.entries[0].keep, true);
+  assert.equal(review.entries[0].requirement, 'R-031 base-rate consensus');
+  assert.equal(review.entries[1].keep, false);
+  assert.deepEqual(review.missingRequirement, ['China macro history']);
+  assert.equal(review.totalMonthlyUsd, 21);
+  assert.match(review.ceilingStatement, /low tens of US dollars per month/i);
+});
+
+test('the bias note states that the sample is too small below ten resolved claims', () => {
+  const result = artifact({
+    claims: [
+      settledClaim({ id: 'a' }),
+      settledClaim({ id: 'b' }),
+      settledClaim({ id: 'c' }),
+    ],
+  });
+  const note = result.sections['Bias note'];
+
+  assert.equal(note.reported, false);
+  assert.equal(note.tooSmall, true);
+  assert.equal(note.sampleSize, 3);
+  assert.match(note.statement, /sample is too small/i);
+});
+
+test('the quarterly artifact reports the bias note at ten resolved claims', () => {
+  const claims = Array.from({ length: 10 }, (_, index) => settledClaim({ id: `claim-${index}` }));
+  const note = artifact({ claims }).sections['Bias note'];
+
+  assert.equal(note.reported, true);
+  assert.equal(note.tooSmall, false);
+  assert.equal(note.sampleSize, 10);
+});
+
+test('the quarterly artifact notes how many claims were recorded and that they were self-selected', () => {
+  const result = artifact({
+    claims: [
+      settledClaim({ id: 'a' }),
+      settledClaim({ id: 'b' }),
+      settledClaim({ id: 'draft', state: 'draft', scored: false }),
+    ],
+  });
+  const record = result.sections['Claim record'];
+
+  assert.equal(record.recorded, 3);
+  assert.equal(record.accepted, 2);
+  assert.equal(record.selfSelected, true);
+});
+
+test('the expectation comparison covers informed and system expectations with their outcomes', () => {
+  const result = artifact({
+    expectations: [
+      {
+        holder: 'informed',
+        basis: 'Published consensus forecast',
+        asOf: '2026-11-01T09:00:00+08:00',
+        expected: '3.0 per cent',
+        outcome: '3.1 per cent',
+      },
+      {
+        holder: 'system',
+        basis: 'Recorded observations and the release calendar',
+        asOf: '2026-11-05T09:00:00+08:00',
+        expected: '3.1 per cent',
+        outcome: '3.1 per cent',
+      },
+    ],
+  });
+  const comparison = result.sections['Expectation comparison'];
+
+  assert.equal(comparison.recorded, 2);
+  assert.deepEqual(
+    comparison.entries.map((entry) => entry.holder),
+    ['informed', 'system'],
+  );
+  assert.equal(comparison.entries[0].matched, false);
+  assert.equal(comparison.entries[1].matched, true);
+  for (const entry of comparison.entries) {
+    assert.ok(entry.basis.length > 0);
+    assert.ok(entry.asOf.length > 0);
+    assert.equal(entry.scored, false);
+  }
+});
+
+test('the expectation comparison states when none was recorded', () => {
+  const comparison = artifact().sections['Expectation comparison'];
+
+  assert.equal(comparison.recorded, 0);
+  assert.deepEqual(comparison.entries, []);
+  assert.match(comparison.statement, /none (was )?recorded/i);
+});

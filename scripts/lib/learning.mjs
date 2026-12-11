@@ -1,0 +1,618 @@
+/**
+ * Market Desk — the learning loop (design FR-16 to FR-20, FR-35, 9.3, 9.9).
+ *
+ * Pure functions over plain records. The module reads no clock, writes no file
+ * and holds no mutable state: every time is passed in by the caller as an ISO
+ * 8601 instant in the one declared zone, Asia/Shanghai (+08:00). Calendar
+ * arithmetic preserves the wall clock and the declared offset; a calendar-month
+ * step clamps to the target month's last day rather than overflowing.
+ *
+ * Concepts are plain `{ order, state }` entries, where `state` is one of
+ * 'admitted', 'demonstrated' or 'deferred'; a concept with no entry has not been
+ * introduced. The pending concept is the lowest spine order that is not
+ * introduced.
+ */
+import { RETRY_SPACING, SPINE } from './parameters.mjs';
+
+const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const THIRTY_DAYS_MS = 30 * DAY_MS;
+
+/** The first six spine mechanisms, which the adaptive diagnostic covers. */
+export const DIAGNOSTIC_MECHANISMS = Object.freeze([1, 2, 3, 4, 5, 6]);
+
+/** The three urgent events of FR-18 and FR-24. */
+export const URGENT_EVENT_KINDS = Object.freeze([
+  'high_impact_release',
+  'policy_surprise',
+  'large_move',
+]);
+
+const INTRODUCED_STATES = Object.freeze(['admitted', 'demonstrated', 'deferred']);
+
+function toMillis(value, label) {
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) throw new TypeError(`invalid ${label} timestamp: ${String(value)}`);
+  return ms;
+}
+
+function zonedDate(ms) {
+  return new Date(ms + ZONE_OFFSET_MS);
+}
+
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+function fromZoned(year, month, day, hours, minutes, seconds, millis) {
+  return Date.UTC(year, month, day, hours, minutes, seconds, millis) - ZONE_OFFSET_MS;
+}
+
+function toDeclaredOffset(ms) {
+  const d = zonedDate(ms);
+  const base =
+    `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}` +
+    `T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+  const millis = d.getUTCMilliseconds();
+  return `${base}${millis === 0 ? '' : `.${String(millis).padStart(3, '0')}`}+08:00`;
+}
+
+/** The Shanghai calendar day an instant falls on. */
+function declaredDay(iso) {
+  const d = zonedDate(toMillis(iso, 'at'));
+  return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
+}
+
+function addSpacing(now, spacer) {
+  const d = zonedDate(toMillis(now, 'now'));
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth();
+  const day = d.getUTCDate();
+  const hours = d.getUTCHours();
+  const minutes = d.getUTCMinutes();
+  const seconds = d.getUTCSeconds();
+  const millis = d.getUTCMilliseconds();
+
+  if (spacer.unit === 'days' || spacer.unit === 'weeks') {
+    const days = spacer.unit === 'weeks' ? spacer.count * 7 : spacer.count;
+    return toDeclaredOffset(fromZoned(year, month, day + days, hours, minutes, seconds, millis));
+  }
+  if (spacer.unit === 'months') {
+    const targetIndex = month + spacer.count;
+    const targetYear = year + Math.floor(targetIndex / 12);
+    const targetMonth = ((targetIndex % 12) + 12) % 12;
+    const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+    const targetDay = Math.min(day, lastDay);
+    return toDeclaredOffset(
+      fromZoned(targetYear, targetMonth, targetDay, hours, minutes, seconds, millis),
+    );
+  }
+  throw new TypeError(`unknown retry spacing unit: ${String(spacer.unit)}`);
+}
+
+function conceptFor(concepts, order) {
+  return (concepts ?? []).find((concept) => concept.order === order) ?? null;
+}
+
+function stateByOrder(concepts) {
+  return new Map((concepts ?? []).map((concept) => [concept.order, concept.state]));
+}
+
+function isIntroduced(concepts, order) {
+  const state = stateByOrder(concepts).get(order);
+  return INTRODUCED_STATES.includes(state);
+}
+
+function pendingConceptOrder(concepts) {
+  const states = stateByOrder(concepts);
+  for (const entry of SPINE) {
+    if (!INTRODUCED_STATES.includes(states.get(entry.order))) return entry.order;
+  }
+  return null;
+}
+
+/** Every order a concept transitively depends on, not including itself. */
+function prerequisiteClosure(order) {
+  const closure = new Set();
+  const visit = (candidate) => {
+    const entry = SPINE[candidate - 1];
+    if (entry === undefined) return;
+    for (const prerequisite of entry.prerequisites) {
+      if (closure.has(prerequisite)) continue;
+      closure.add(prerequisite);
+      visit(prerequisite);
+    }
+  };
+  visit(order);
+  return closure;
+}
+
+function hasWeeklyAdmission(weekAdmissions) {
+  return (weekAdmissions ?? []).some(
+    (admission) => admission?.source === 'normal' || admission?.source === 'urgent',
+  );
+}
+
+function withinPeriod(move, item) {
+  const period = item?.period;
+  if (period === undefined || period === null) return false;
+  const start = toMillis(period.start, 'period.start');
+  const end = toMillis(period.end, 'period.end');
+  return (
+    toMillis(move.start, 'move.start') >= start && toMillis(move.end, 'move.end') <= end
+  );
+}
+
+function baseAdmission() {
+  return {
+    admitted: false,
+    consumedAllowance: false,
+    alreadyIntroduced: false,
+    skippedPrerequisites: [],
+    pendingPrerequisites: [],
+  };
+}
+
+/**
+ * Compare the reader's written explanation with the item's system explanation
+ * (FR-16). An unattempted item is unread with its explanation withheld; an item
+ * read but not explained, or carried only by an abandoned attempt, is
+ * read-unexplained and is recorded as a gap without any comparison; a
+ * successful explanation names the channel, at least one reacting actor and
+ * contradicts no recorded move in the item's period.
+ */
+export function reviewExplanation({ item, attempt, read = false }) {
+  const chain = item?.chain ?? [];
+  const moves = item?.moves ?? [];
+  const itemActors = item?.actors ?? [];
+  const itemId = item?.id ?? null;
+  const unread = attempt === null || attempt === undefined;
+  const abandoned = !unread && attempt.abandoned === true;
+  const uncompared = unread || abandoned;
+  const partlyRead = unread ? read === true : abandoned;
+  const statedLinks = uncompared ? [] : (attempt.links ?? []);
+  const statedIds = new Set(statedLinks.map((link) => link.id));
+
+  const directionChecks = chain.map((link) => {
+    const stated = statedLinks.find((candidate) => candidate.id === link.id);
+    const statedDirection = stated?.direction ?? null;
+    const recorded = moves.filter(
+      (move) => move.measure === link.measure && withinPeriod(move, item),
+    );
+    const recordedDirection = recorded.length === 0 ? null : (recorded[0].direction ?? null);
+
+    let status;
+    if (stated === undefined) {
+      status = 'unchecked';
+    } else if (statedDirection === null) {
+      status = 'missing';
+    } else if (recorded.length === 0) {
+      status = 'unchecked';
+    } else if (recorded.some((move) => move.direction !== statedDirection)) {
+      status = 'contradicted';
+    } else {
+      status = 'consistent';
+    }
+
+    return {
+      linkId: link.id,
+      measure: link.measure,
+      statedDirection,
+      recordedDirection,
+      status,
+    };
+  });
+
+  let gaps;
+  if (uncompared) {
+    gaps = [
+      {
+        kind: 'explanation_gap',
+        itemId,
+        linkId: null,
+        quote: abandoned ? (attempt.text ?? null) : null,
+        missing: partlyRead ? 'unexplained' : 'unattempted',
+      },
+    ];
+  } else {
+    gaps = chain
+      .filter((link) => !statedIds.has(link.id))
+      .map((link) => ({
+        kind: 'explanation_gap',
+        itemId,
+        linkId: link.id,
+        quote: attempt.text ?? null,
+        missing: 'link',
+      }));
+  }
+
+  const channelNamed = !uncompared && attempt.channel === item?.channel;
+  const reactingActorNamed =
+    !uncompared && (attempt.actors ?? []).some((actor) => itemActors.includes(actor));
+  const complete = channelNamed && reactingActorNamed;
+  const contradicted = directionChecks.some((check) => check.status === 'contradicted');
+  const successful = complete && !contradicted;
+  const verdict = uncompared
+    ? 'unread'
+    : !complete
+      ? 'incomplete'
+      : contradicted
+        ? 'contradicted'
+        : 'successful';
+
+  return {
+    itemId,
+    itemState: uncompared ? (partlyRead ? 'read-unexplained' : 'unread') : 'explained',
+    verdict,
+    complete,
+    successful,
+    contradicted,
+    credit: successful,
+    channelNamed,
+    reactingActorNamed,
+    systemExplanation: uncompared ? null : (item?.systemExplanation ?? null),
+    explanationWithheld: uncompared,
+    directionChecks,
+    gaps,
+    reTeachQueued: verdict === 'incomplete',
+  };
+}
+
+/**
+ * The FR-17 retry schedule: a simpler re-teach, then two days, one week and one
+ * month, then natural recurrence only.
+ */
+export function retryPlan({ conceptOrder, now }) {
+  return {
+    conceptOrder,
+    reTeach: { simpler: true },
+    steps: RETRY_SPACING.map((spacing, index) => ({
+      index: index + 1,
+      spacing: spacing.id,
+      dueAt: addSpacing(now, spacing),
+    })),
+    afterLast: { waitForNaturalRecurrence: true, laterScheduledAttempts: 0 },
+  };
+}
+
+/**
+ * Admit a spine concept (FR-18). A normal admission needs every 9.9
+ * prerequisite demonstrated; an urgent event admits at once with the skipped
+ * prerequisites recorded pending and the week's allowance consumed.
+ */
+export function admitConcept({
+  order,
+  concepts,
+  source = 'normal',
+  event = null,
+  weekAdmissions = [],
+  diagnosticPending = false,
+}) {
+  if (diagnosticPending) {
+    return { ...baseAdmission(), reason: 'diagnostic_required' };
+  }
+
+  const existing = conceptFor(concepts, order);
+  if (existing !== null && INTRODUCED_STATES.includes(existing.state)) {
+    return {
+      ...baseAdmission(),
+      admitted: true,
+      alreadyIntroduced: true,
+      concept: { ...existing },
+    };
+  }
+
+  const entry = SPINE[order - 1];
+  const prerequisites = entry === undefined ? [] : entry.prerequisites;
+  const states = stateByOrder(concepts);
+  const pendingPrerequisites = prerequisites.filter(
+    (prerequisite) => states.get(prerequisite) !== 'demonstrated',
+  );
+
+  const urgent =
+    source === 'urgent' && event !== null && URGENT_EVENT_KINDS.includes(event.kind);
+  const allowanceExempt = source === 'diagnostic' || source === 'prior_knowledge';
+
+  if (!urgent && pendingPrerequisites.length > 0) {
+    return {
+      ...baseAdmission(),
+      reason: 'prerequisites_not_demonstrated',
+      pendingPrerequisites,
+    };
+  }
+  if (!allowanceExempt && hasWeeklyAdmission(weekAdmissions)) {
+    return {
+      ...baseAdmission(),
+      reason: 'weekly_allowance_exhausted',
+      skippedPrerequisites: urgent ? pendingPrerequisites : [],
+      pendingPrerequisites: urgent ? pendingPrerequisites : [],
+    };
+  }
+
+  return {
+    admitted: true,
+    consumedAllowance: !allowanceExempt,
+    alreadyIntroduced: false,
+    concept: { order, state: 'admitted' },
+    skippedPrerequisites: urgent ? pendingPrerequisites : [],
+    pendingPrerequisites: urgent ? pendingPrerequisites : [],
+  };
+}
+
+/**
+ * Attach an introduced concept to an item (FR-18). An item carries at most one
+ * primary spine concept; no concept is attached before a required re-placement.
+ */
+export function attachConcept({ item, order, concepts, diagnosticPending = false }) {
+  if (diagnosticPending) {
+    return { attached: false, reason: 'diagnostic_required' };
+  }
+  const existing = conceptFor(concepts, order);
+  if (existing === null || !INTRODUCED_STATES.includes(existing.state)) {
+    return { attached: false, reason: 'concept_not_introduced' };
+  }
+  const current = item?.primaryConcept;
+  if (current !== undefined && current !== null && current !== order) {
+    return { attached: false, reason: 'one_primary_concept_per_item' };
+  }
+  return {
+    attached: true,
+    item: { ...(item ?? {}), primaryConcept: order },
+    concept: { ...existing },
+  };
+}
+
+/**
+ * Demonstration (FR-19): two successful explanations on separate Shanghai
+ * calendar days, a prior-knowledge pass, or a first-run diagnostic pass. Only
+ * the two-explanation route gates the next concept at the re-check.
+ */
+export function assessDemonstration({
+  conceptOrder,
+  explanations = [],
+  corrections = [],
+  priorKnowledgePass = null,
+  diagnosticPass = null,
+}) {
+  const successes = explanations.filter((explanation) => explanation.verdict === 'successful');
+  const successCount = successes.length;
+  const days = new Set(successes.map((explanation) => declaredDay(explanation.at)));
+  const distinctDays = days.size >= 2;
+
+  let route = null;
+  if (priorKnowledgePass !== null) route = 'prior_knowledge';
+  else if (diagnosticPass !== null) route = 'diagnostic';
+  else if (successCount >= 2 && distinctDays) route = 'two_explanations';
+
+  const demonstrated = route !== null;
+
+  return {
+    conceptOrder,
+    demonstrated,
+    route,
+    successCount,
+    distinctDays,
+    progress:
+      demonstrated || successCount > 0 || corrections.length > 0,
+    reCheck: demonstrated
+      ? {
+          at: 'next_quarterly_review',
+          count: 1,
+          gatesNextConcept: route === 'two_explanations',
+        }
+      : null,
+  };
+}
+
+/**
+ * The quarterly re-check (FR-19). A failed re-check reopens the concept and
+ * schedules the FR-17 retry without revoking demonstrated dependants.
+ */
+export function quarterlyRecheck({ conceptOrder, route, passed, at, concepts = [] }) {
+  const gatesNextConcept = route === 'two_explanations';
+  const demonstratedDependants = concepts
+    .filter(
+      (concept) =>
+        concept.order !== conceptOrder &&
+        concept.state === 'demonstrated' &&
+        prerequisiteClosure(concept.order).has(conceptOrder),
+    )
+    .map((concept) => concept.order)
+    .sort((left, right) => left - right);
+
+  return {
+    conceptOrder,
+    route,
+    checks: 1,
+    passed,
+    reopened: !passed,
+    conceptState: passed ? 'demonstrated' : 'admitted',
+    retry: passed ? null : retryPlan({ conceptOrder, now: at }),
+    gatesNextConcept,
+    nextConceptUnlocked: passed || !gatesNextConcept,
+    dependantsRevoked: false,
+    demonstratedDependants,
+  };
+}
+
+/** Whether a short written diagnostic is offered (FR-20). */
+export function diagnosticRequirement({ lastRunAt = null, now }) {
+  const mechanisms = DIAGNOSTIC_MECHANISMS;
+  if (lastRunAt === null || lastRunAt === undefined) {
+    return { required: true, reason: 'first_run', mechanisms };
+  }
+  const absence = toMillis(now, 'now') - toMillis(lastRunAt, 'lastRunAt');
+  if (absence > THIRTY_DAYS_MS) {
+    return { required: true, reason: 'absence_over_30_days', mechanisms };
+  }
+  return { required: false, reason: null, mechanisms };
+}
+
+/** One diagnostic concept stops at two correct answers or one wrong answer. */
+export function diagnosticStep({ mechanism, answers = [] }) {
+  let correct = 0;
+  let wrong = 0;
+  let answered = 0;
+  let stop = false;
+  let reason = null;
+
+  for (const answer of answers) {
+    answered += 1;
+    if (answer) correct += 1;
+    else wrong += 1;
+    if (correct >= 2) {
+      stop = true;
+      reason = 'two_correct';
+      break;
+    }
+    if (wrong >= 1) {
+      stop = true;
+      reason = 'one_wrong';
+      break;
+    }
+  }
+
+  return { mechanism, answered, correct, wrong, stop, reason };
+}
+
+/**
+ * Re-placement (FR-20): the first six mechanisms only, admitting no concepts and
+ * reopening no prior retries; previously demonstrated concepts stay so.
+ */
+export function diagnosticPlacement({ outcomes = [], priorConcepts = [] }) {
+  const demonstrated = new Set();
+  for (const outcome of outcomes) {
+    if (DIAGNOSTIC_MECHANISMS.includes(outcome.order) && outcome.correct >= 2) {
+      demonstrated.add(outcome.order);
+    }
+  }
+  for (const concept of priorConcepts) {
+    if (concept.state === 'demonstrated' && DIAGNOSTIC_MECHANISMS.includes(concept.order)) {
+      demonstrated.add(concept.order);
+    }
+  }
+
+  let placement = 7;
+  for (const mechanism of DIAGNOSTIC_MECHANISMS) {
+    if (!demonstrated.has(mechanism)) {
+      placement = mechanism;
+      break;
+    }
+  }
+
+  return {
+    placement,
+    demonstrated: [...demonstrated].sort((left, right) => left - right),
+    admitted: [],
+    revoked: [],
+    retriesReopened: [],
+  };
+}
+
+/**
+ * A prior-knowledge claim (FR-20): only the next concept, graded against its 9.9
+ * statement, tested once; a pass demonstrates, a failure schedules the retry.
+ */
+export function priorKnowledgeTest({ claimedOrder, nextOrder, attempts = 0, passed, now }) {
+  const entry = SPINE[nextOrder - 1];
+  const gradedAgainst = entry === undefined ? null : entry.statement;
+
+  if (claimedOrder !== nextOrder) {
+    return {
+      accepted: false,
+      reason: 'not_next_concept',
+      demonstrated: false,
+      testCount: attempts,
+      gradedAgainst,
+      retry: null,
+    };
+  }
+  if (attempts > 0) {
+    return {
+      accepted: false,
+      reason: 'already_tested',
+      demonstrated: false,
+      testCount: attempts,
+      gradedAgainst,
+      retry: null,
+    };
+  }
+
+  return {
+    accepted: true,
+    reason: null,
+    demonstrated: passed === true,
+    testCount: attempts + 1,
+    gradedAgainst,
+    retry: passed === true ? null : retryPlan({ conceptOrder: claimedOrder, now }),
+  };
+}
+
+/**
+ * Deferral (FR-35). A prerequisite of the pending concept cannot be deferred;
+ * a deferral is not a demonstration and is re-offered monthly with its reason.
+ */
+export function deferConcept({ order, concepts, reason }) {
+  const trimmed = typeof reason === 'string' ? reason.trim() : '';
+  if (trimmed === '') {
+    return { deferred: false, reason: 'reason_required' };
+  }
+
+  const pendingOrder = pendingConceptOrder(concepts);
+  if (pendingOrder !== null && prerequisiteClosure(pendingOrder).has(order)) {
+    return {
+      deferred: false,
+      reason: 'prerequisite_of_pending_concept',
+      pendingOrder,
+    };
+  }
+
+  const existing = conceptFor(concepts, order) ?? { order, state: 'admitted' };
+  const reOffer = { cadence: 'monthly', reason };
+  return {
+    deferred: true,
+    concept: {
+      ...existing,
+      order,
+      state: 'deferred',
+      reason,
+      demonstrated: false,
+      reOffer,
+    },
+    deprioritised: true,
+    reOffer,
+  };
+}
+
+/**
+ * Suspend the deferral of a prerequisite when a dependent concept becomes
+ * pending, re-offering it at the next run (FR-35).
+ */
+export function reconcileDeferrals({ concepts }) {
+  const list = concepts ?? [];
+  const pendingOrder = pendingConceptOrder(list);
+  const suspended = [];
+  if (pendingOrder === null) {
+    return { suspended, concepts: list.map((concept) => ({ ...concept })) };
+  }
+
+  const dependencies = prerequisiteClosure(pendingOrder);
+  const reconciled = list.map((concept) => {
+    if (concept.state === 'deferred' && dependencies.has(concept.order)) {
+      suspended.push({
+        conceptOrder: concept.order,
+        reason: concept.reason ?? null,
+        reOffer: 'next_run',
+      });
+      return {
+        ...concept,
+        state: 'admitted',
+        deferralSuspended: true,
+        reOffer: 'next_run',
+      };
+    }
+    return { ...concept };
+  });
+
+  return { suspended, concepts: reconciled };
+}

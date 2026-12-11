@@ -1,0 +1,277 @@
+/**
+ * Market Desk — the proxy exposure layer (design FR-26, 9.8, 9.9).
+ *
+ * The module is a set of pure functions over plain records. It reads no clock,
+ * writes no file and holds no mutable state. It fixes the first-run proposal of
+ * five to seven public indices spanning global and China markets, the
+ * reader-confirmed or adjusted set and its monthly review, the transmission of
+ * every 9.8 spine mechanism into every proxy index, the monthly proxy table and
+ * the practice-exposure figure. Exposure is the markets the set covers, never
+ * the reader's holdings, and practice exposure is never money.
+ */
+import { SPINE, TAPE_INSTRUMENTS } from './parameters.mjs';
+
+function deepFreeze(value) {
+  if (value === null || typeof value !== 'object') return value;
+  for (const key of Object.keys(value)) deepFreeze(value[key]);
+  return Object.freeze(value);
+}
+
+/** The five-to-seven index bound of FR-26. */
+export const PROXY_SET_MIN = 5;
+export const PROXY_SET_MAX = 7;
+export const PROXY_SET_SIZE = Object.freeze({ min: PROXY_SET_MIN, max: PROXY_SET_MAX });
+
+/** The two markets the proxy set must span. */
+export const PROXY_MARKETS = Object.freeze(['global', 'china']);
+
+/**
+ * The first-run proposal of FR-26: six public indices, four global and two
+ * Greater China, in a fixed order.
+ */
+export const PROPOSED_INDICES = deepFreeze([
+  { name: 'S&P 500', market: 'global', kind: 'public_index' },
+  { name: 'Nasdaq 100', market: 'global', kind: 'public_index' },
+  { name: 'STOXX 600', market: 'global', kind: 'public_index' },
+  { name: 'Nikkei 225', market: 'global', kind: 'public_index' },
+  { name: 'CSI 300', market: 'china', kind: 'public_index' },
+  { name: 'Hang Seng', market: 'china', kind: 'public_index' },
+]);
+
+/**
+ * How each spine mechanism reaches a proxy index. The composed transmission
+ * statement names both the mechanism and the index, so every one of the
+ * `12 * indices.length` explanations is distinct and non-empty.
+ */
+const TRANSMISSION_CHANNELS = deepFreeze({
+  'Policy rates and money':
+    'the discount rate applied to its future cash flows and the liquidity available to trade it',
+  Inflation: 'the future path of real cash flows and the discount rate that prices it',
+  Growth: 'future revenue and earnings through the activity cycle it tracks',
+  Credit: 'the financing cost and default risk carried by its constituents',
+  Currency: "the translation of its local-currency earnings into the reader's reference currency",
+  'Asset prices': 'the repricing of future cash flows against the risk-adjusted discount rate',
+  'Fiscal policy': 'the demand, taxation and government-issuance channel it faces',
+  'Trade and supply chains':
+    'the cost and availability of the goods and inputs its constituents move',
+  'Earnings and valuation':
+    'the earnings revisions and equity-risk-premium repricing of its constituents',
+  'China credit and property':
+    'the credit impulse, property and local-government-finance channel it carries',
+  'Liquidity and positioning': 'the flows, leverage and crowding that amplify its moves',
+  'Commodity supply shocks':
+    'the input-cost and inventory channel that reaches its constituents',
+});
+
+function assess(indices) {
+  const list = Array.isArray(indices) ? indices : [];
+  const problems = [];
+  if (list.length < PROXY_SET_MIN || list.length > PROXY_SET_MAX) {
+    problems.push(`size-out-of-range (${list.length}; expected five to seven)`);
+  }
+  const names = list.map((index) => index?.name);
+  const validNames = names.filter((name) => typeof name === 'string' && name.trim().length > 0);
+  if (new Set(validNames).size !== validNames.length) problems.push('duplicate-index');
+  for (const index of list) {
+    if (index === null || typeof index !== 'object') {
+      problems.push('invalid-index-record');
+      continue;
+    }
+    if (typeof index.name !== 'string' || index.name.trim().length === 0) {
+      problems.push('missing-index-name');
+      continue;
+    }
+    if (!PROXY_MARKETS.includes(index.market)) {
+      problems.push(`unknown-market (${index.name})`);
+    }
+    if (index.kind !== 'public_index') problems.push(`not-a-public-index (${index.name})`);
+    if (!TAPE_INSTRUMENTS.includes(index.name)) {
+      problems.push(`not-a-tape-index (${index.name})`);
+    }
+  }
+  const spansGlobal = list.some((index) => index?.market === 'global');
+  const spansChina = list.some((index) => index?.market === 'china');
+  if (!spansGlobal) problems.push('no-global-market');
+  if (!spansChina) problems.push('no-china-market');
+  return {
+    valid: problems.length === 0,
+    size: list.length,
+    spansGlobal,
+    spansChina,
+    problems,
+  };
+}
+
+/**
+ * Validate a proxy set: valid exactly at five to seven unique public indices
+ * that span both global and China markets.
+ */
+export function validateProxySet({ indices } = {}) {
+  const result = assess(indices);
+  return Object.freeze({
+    valid: result.valid,
+    size: result.size,
+    spansGlobal: result.spansGlobal,
+    spansChina: result.spansChina,
+    problems: Object.freeze(result.problems),
+  });
+}
+
+function requireValid(indices) {
+  const result = assess(indices);
+  if (!result.valid) {
+    throw new TypeError(`invalid proxy set: ${result.problems.join('; ')}`);
+  }
+  return result;
+}
+
+/** The first run's proposal: five to seven public indices spanning both markets. */
+export function proposeProxySet() {
+  const indices = PROPOSED_INDICES;
+  const { size, spansGlobal, spansChina } = requireValid(indices);
+  return Object.freeze({
+    proposed: true,
+    indices,
+    size,
+    spansGlobal,
+    spansChina,
+    statement:
+      'The first run proposes five to seven public indices spanning global and China markets as a proxy for exposure; the reader confirms or adjusts the set.',
+  });
+}
+
+/**
+ * The reader confirms the proposal unchanged, or replaces it with an adjusted
+ * set of the same five-to-seven bound. An invalid set throws.
+ */
+export function confirmProxySet({ proposed, adjustment = null } = {}) {
+  const adjusted = adjustment !== null && adjustment !== undefined;
+  const indices = adjusted ? adjustment : proposed?.indices ?? [];
+  const result = requireValid(indices);
+  const frozen = Object.freeze([...indices]);
+  return Object.freeze({
+    confirmed: true,
+    adjusted,
+    indices: frozen,
+    size: result.size,
+    spansGlobal: result.spansGlobal,
+    spansChina: result.spansChina,
+    statement: adjusted
+      ? 'The reader confirmed an adjusted proxy set; the set is reviewed monthly.'
+      : 'The reader confirmed the proposed proxy set; the set is reviewed monthly.',
+  });
+}
+
+/**
+ * The monthly review: the reader confirms or adjusts the set, which is reviewed
+ * every month.
+ */
+export function reviewProxySet({ indices, month, adjustment = null } = {}) {
+  const adjusted = adjustment !== null && adjustment !== undefined;
+  const reviewed = adjusted ? adjustment : indices ?? [];
+  const result = requireValid(reviewed);
+  const frozen = Object.freeze([...reviewed]);
+  return Object.freeze({
+    reviewed: true,
+    month,
+    adjusted,
+    indices: frozen,
+    size: result.size,
+    spansGlobal: result.spansGlobal,
+    spansChina: result.spansChina,
+    statement: adjusted
+      ? 'The reader adjusted the proxy set at the monthly review; the set is reviewed every month.'
+      : 'The reader confirmed the proxy set at the monthly review; the set is reviewed monthly.',
+  });
+}
+
+/**
+ * The transmission map of FR-26: for every 9.8 spine mechanism, in 9.9 order,
+ * one explanation of how it transmits into every proxy index, in index order.
+ */
+export function transmissionMap({ indices } = {}) {
+  const list = Array.isArray(indices) ? indices : [];
+  const mechanisms = SPINE.map((entry) => {
+    const channel = TRANSMISSION_CHANNELS[entry.mechanism] ?? 'its own transmission channel';
+    const transmissions = list.map((index) =>
+      Object.freeze({
+        index: index.name,
+        mechanism: entry.mechanism,
+        transmission: `${entry.mechanism} transmits into ${index.name} through ${channel}.`,
+      }),
+    );
+    return Object.freeze({
+      order: entry.order,
+      mechanism: entry.mechanism,
+      statement: entry.statement,
+      transmissions: Object.freeze(transmissions),
+    });
+  });
+  const count = mechanisms.reduce((total, entry) => total + entry.transmissions.length, 0);
+  return Object.freeze({ complete: true, count, mechanisms: Object.freeze(mechanisms) });
+}
+
+/**
+ * The monthly proxy table: one row per index stating what moved, the spine
+ * mechanism that drove it and how it transmitted into that index. An index with
+ * no recorded move says so and carries null driver and transmission rather than
+ * an invented move.
+ */
+export function proxyTable({ indices, month, moves = [] } = {}) {
+  const list = Array.isArray(indices) ? indices : [];
+  const recorded = new Map(
+    (Array.isArray(moves) ? moves : [])
+      .filter((move) => move !== null && typeof move === 'object' && typeof move.index === 'string')
+      .map((move) => [move.index, move]),
+  );
+  const rows = list.map((index) => {
+    const move = recorded.get(index.name);
+    if (move === undefined) {
+      return Object.freeze({
+        index: index.name,
+        whatMoved: `${index.name} had no qualifying move recorded this month.`,
+        driver: null,
+        transmission: null,
+      });
+    }
+    return Object.freeze({
+      index: index.name,
+      whatMoved:
+        typeof move.whatMoved === 'string' && move.whatMoved.trim().length > 0
+          ? move.whatMoved
+          : `${index.name} had a recorded move this month.`,
+      driver: move.driver ?? null,
+      transmission: move.transmission ?? null,
+    });
+  });
+  return Object.freeze({ month, count: rows.length, rows: Object.freeze(rows) });
+}
+
+/**
+ * The practice-exposure figure of FR-26: explained items read plus
+ * explanations attempted, never money. The distinct tape instruments among the
+ * explained items are carried as a component.
+ */
+export function practiceExposure({ items = [], attempts = [] } = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const tried = Array.isArray(attempts) ? attempts : [];
+  const explained = list.filter(
+    (item) => item !== null && typeof item === 'object' && item.state === 'explained',
+  );
+  const explainedItemsRead = explained.length;
+  const explanationsAttempted = tried.length;
+  const exposure = explainedItemsRead + explanationsAttempted;
+  const instruments = new Set(
+    explained
+      .map((item) => item.tapeInstrument)
+      .filter((instrument) => typeof instrument === 'string' && instrument.trim().length > 0),
+  );
+  return Object.freeze({
+    explainedItemsRead,
+    explanationsAttempted,
+    exposure,
+    tapeInstrumentsExplained: instruments.size,
+    money: false,
+    statement: `Practice exposure is ${explainedItemsRead} explained items read plus ${explanationsAttempted} explanations attempted, for an exposure of ${exposure}; it is never measured by money.`,
+  });
+}

@@ -1,0 +1,134 @@
+# Market Desk — Daily — 2026-12-09
+
+- Cadence: daily
+- Date: 2026-12-09
+- Time zone: Asia/Shanghai
+- Generated: 2026-12-09 20:00 (Asia/Shanghai)
+- Correction due: none
+
+Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.
+
+## Market summary
+
+Cleared the bar: 12.
+
+The daily artifact is not trimmed to meet a reading-time target; a heavy day may run longer.
+
+| Instrument | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
+|---|---|---|---|---|---|
+| S&P 500 | open | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| Nasdaq 100 | open | 18000.25 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| STOXX 600 | open | 512.30 | Example Market Data | 2026-12-09 13:00 | 2026-12-09 13:00 |
+| Nikkei 225 | closed | 39100.50 | Example Market Data | 2026-12-09 14:00 | 2026-12-09 15:00 |
+| Hang Seng | open | 19850.75 | Example Market Data | 2026-12-09 16:00 | 2026-12-09 16:00 |
+| CSI 300 | open | 4012.60 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| Shanghai Composite | open | 3350.20 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| Shenzhen Component | open | 10840.10 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| US 10-year yield | open | 4.15% | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| China 10-year yield | open | 1.98% | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| German 10-year yield | open | 2.42% | Example Market Data | 2026-12-09 13:00 | 2026-12-09 13:00 |
+| Fed funds target upper bound | open | 4.50% | Example Market Data | 2026-12-09 09:00 | 2026-12-09 09:00 |
+| ECB deposit rate | open | 3.25% | Example Market Data | 2026-12-09 09:00 | 2026-12-09 09:00 |
+| PBoC seven-day reverse repo | open | 1.50% | Example Market Data | 2026-12-09 09:00 | 2026-12-09 09:00 |
+| US dollar index | open | 103.42 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| USD/JPY | open | 151.20 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| USD/CNH | open | 7.21 | Example Market Data | 2026-12-09 16:00 | 2026-12-09 16:00 |
+| Brent | open | 76.40 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| gold | open | 2650.40 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+| copper | unavailable | — | — | — | — |
+
+The carry queue holds 5 items, at the cap of five; 2 further qualifying items are deferred to a later run with that deferral noted here.
+
+## Selected items
+
+Each item asks for a written explanation. The system explanation is withheld until the reader has written an attempt.
+
+### 1. Policy signal steadies rate-sensitive shares — New
+
+- Domain: Global macro and policy
+- Mark: New
+- Source: Example Wire — https://example.com/reports/policy-signal
+- Published: 2026-12-09 14:00 (Asia/Shanghai)
+- As of: 2026-12-09 14:30 (Asia/Shanghai)
+- What changed: Two central-bank speakers described the current policy rate (the interest rate a central bank sets to guide borrowing costs) as restrictive enough for now, and the market-implied path of policy rates shifted lower at the short end.
+- Channel: Policy rates and money.
+- Reacting actors: Rate-sensitive equities, the US dollar and short-dated government yields.
+- Affected: Borrowers with floating-rate debt, savers and exporters.
+- Explanation: withheld until attempted
+
+| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
+|---|---|---|---|---|
+| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
+
+### 2. Chipmaker raises guidance on data-centre demand — New
+
+- Domain: Corporate and earnings
+- Mark: New
+- Source: Example Wire — https://example.com/reports/guidance
+- Published: 2026-12-09 12:00 (Asia/Shanghai)
+- As of: 2026-12-09 12:00 (Asia/Shanghai)
+- What changed: The company raised its quarterly revenue guidance and described stronger orders from data-centre customers.
+- Channel: Earnings and valuation.
+- Reacting actors: Analysts, suppliers and competing chipmakers.
+- Affected: Shareholders and customers of the company's products.
+- Explanation: withheld until attempted
+
+### 3. Two banks reportedly in merger talks — New
+
+- Domain: Corporate and earnings
+- Mark: New
+- Status: Developing
+- Source: Example Wire — https://example.com/reports/merger-talks
+- Published: 2026-12-09 16:00 (Asia/Shanghai)
+- As of: 2026-12-09 16:00 (Asia/Shanghai)
+- What changed: The two banks are reportedly in early talks about a combination; no terms have been disclosed and neither company has published a statement.
+- Channel: Earnings and valuation.
+- Reacting actors: Investors in both banks and their bondholders.
+- Affected: Shareholders, employees and depositors of the two banks.
+- Explanation: withheld until attempted
+
+### 4. Follow-up: rate-sensitive shares extend gains — Follow-up
+
+- Domain: Global markets
+- Mark: Follow-up
+- Follows up: item 1
+- Source: Example Wire — https://example.com/reports/asia-echo
+- Published: 2026-12-09 17:00 (Asia/Shanghai)
+- As of: 2026-12-09 17:00 (Asia/Shanghai)
+- What changed: The policy commentary was echoed in Asia trading hours, and rate-sensitive shares extended the previous session's gain with new turnover data.
+- Channel: Policy rates and money.
+- Reacting actors: Asia-listed rate-sensitive equities and regional bond funds.
+- Affected: Regional savers and companies that borrow at floating rates.
+- Explanation: withheld until attempted
+
+### 5. Oil inventory draw lifts Brent — New
+
+- Domain: Global markets
+- Mark: New
+- Source: Example Wire — https://example.com/reports/oil-inventories
+- Published: 2026-12-09 11:00 (Asia/Shanghai)
+- As of: 2026-12-09 11:30 (Asia/Shanghai)
+- What changed: A weekly inventory report showed a larger draw than the prior week, and Brent moved above its recent range.
+- Channel: Commodity supply shocks.
+- Reacting actors: Energy producers, refiners and transport companies.
+- Affected: Fuel consumers and energy-exporting economies.
+- Explanation: withheld until attempted
+
+Fact — the market summary figures above carry the sources and as-of times shown, all in Asia/Shanghai.
+
+- Informed expectation — holder: informed observers; basis: the published consensus for the December policy meeting; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.
+- System expectation — holder: the system; basis: the recorded policy path and the published calendar; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.
+- Reader expectation — holder: the reader; basis: the reader's note recorded in the previous session; as of: 2026-12-09 08:00 (Asia/Shanghai); recorded: 2026-12-09 08:00 (Asia/Shanghai); scored: no.
+
+## Due retries and rehearsal prompts
+
+- Retry: policy rates and money — due 2026-12-11.
+- Rehearsal: none due today.
+
+## Claims settled since the previous run
+
+- Claim: example claim on the November inflation print · Confidence: 70% · Settled: yes · Lesson: recorded by the reader.
+
+## Claim invitation
+
+The reader may record about one or two claims this week, chosen by the reader; the system does not press for more.

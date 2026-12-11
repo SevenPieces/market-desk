@@ -1,0 +1,317 @@
+#!/usr/bin/env node
+/**
+ * Market Desk — the shared static validator for rendered Markdown artifacts
+ * (design FR-11, FR-28, FR-30, FR-31, FR-40, FR-6, FR-8, NFR-5, S-1..S-3).
+ *
+ *   node scripts/check-artifact.mjs --check <file...>
+ *
+ * Prints one line per file (`OK <path>` or `FAIL <path>: <rule>[; <rule>...]`).
+ * Exit 0 when every file conforms, 1 when any file fails, and 2 on a usage
+ * error. A refusal is never a pass.
+ */
+import fs from 'node:fs';
+
+import { REQUIRED_SECTIONS } from './lib/contract.mjs';
+
+const DAILY_SECTIONS = REQUIRED_SECTIONS.daily;
+const MONTHLY_SECTIONS = REQUIRED_SECTIONS.monthly;
+const WEEKLY_SECTIONS = REQUIRED_SECTIONS.weekly;
+const YEARLY_SECTIONS = REQUIRED_SECTIONS.yearly;
+const QUARTERLY_SECTIONS = REQUIRED_SECTIONS.quarterly;
+const KNOWN_CADENCES = ['daily', 'monthly', 'weekly', 'yearly', 'quarterly'];
+const SECTIONS_BY_CADENCE = new Map([
+  ['daily', DAILY_SECTIONS],
+  ['monthly', MONTHLY_SECTIONS],
+  ['weekly', WEEKLY_SECTIONS],
+  ['yearly', YEARLY_SECTIONS],
+  ['quarterly', QUARTERLY_SECTIONS],
+]);
+
+const EXPECTATION_LABELS =
+  /\b(?:Fact|Informed expectation|System expectation|Reader expectation)\b/;
+// The A.5 recorded time, in the exact ISO-8601 date-time form (FR-8).
+const ISO_8601_DATE_TIME =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const ACTION_PHRASES =
+  /\b(?:recommend|recommendation|buy|sell|go long|go short|you should|increase your position|reduce your position)\b/i;
+const SETTLED_FACT_PHRASES =
+  /\b(?:has been confirmed|is confirmed|confirmed that|settled fact|settled that)\b/i;
+
+// Adapted from the family renderer's cell splitter; see reuse.md (same splitting keeps table checks consistent).
+function cellsOf(line) {
+  let text = line.trim();
+  if (text.startsWith('|')) text = text.slice(1);
+  if (text.endsWith('|')) text = text.slice(0, -1);
+  return text.split('|').map((cell) => cell.trim());
+}
+
+function tableBlocks(lines) {
+  const blocks = [];
+  let current = null;
+  for (const line of lines) {
+    if (line.trim().startsWith('|')) {
+      if (current === null) {
+        current = [];
+        blocks.push(current);
+      }
+      current.push(line);
+    } else {
+      current = null;
+    }
+  }
+  return blocks;
+}
+
+function headerIndex(cells, name) {
+  return cells.findIndex((cell) => cell.toLowerCase().includes(name));
+}
+
+function isNumericCell(cell) {
+  const value = cell.replace(/,/g, '').trim();
+  return /^-?\d+(?:\.\d+)?%?$/.test(value);
+}
+
+function isBlankAttribution(cell) {
+  return cell === '' || /^[—–-]+$/.test(cell.trim());
+}
+
+function sectionContent(lines) {
+  const sections = new Map();
+  let current = null;
+  let buffer = [];
+  for (const line of lines) {
+    const match = line.match(/^##\s+(.+?)\s*$/);
+    if (match) {
+      if (current !== null) sections.set(current, buffer.join('\n'));
+      current = match[1].trim();
+      buffer = [];
+    } else if (current !== null) {
+      buffer.push(line);
+    }
+  }
+  if (current !== null) sections.set(current, buffer.join('\n'));
+  return sections;
+}
+
+/** The header fields, or the list of header problems. */
+function checkHeader(lines) {
+  const read = (label) => {
+    const prefix = `- ${label}:`;
+    const line = lines.find((candidate) => candidate.trim().startsWith(prefix));
+    return line === undefined ? null : line.trim().slice(prefix.length).trim();
+  };
+  const problems = [];
+  const cadence = read('Cadence');
+  const date = read('Date');
+  const timeZone = read('Time zone');
+  const correctionDue = read('Correction due');
+  if (cadence === null) problems.push('header-cadence');
+  else if (!KNOWN_CADENCES.includes(cadence.toLowerCase())) problems.push('header-cadence');
+  if (date === null || !/^\d{4}-\d{2}-\d{2}$/.test(date)) problems.push('header-date');
+  if (timeZone !== 'Asia/Shanghai') problems.push('header-time-zone');
+  if (correctionDue === null || !(correctionDue === 'none' || /^\d{4}-\d{2}-\d{2}$/.test(correctionDue))) {
+    problems.push('header-correction-due');
+  }
+  return { problems, correctionDue, cadence: cadence === null ? null : cadence.toLowerCase() };
+}
+
+/** Required section headings present exactly once and not renamed. */
+function checkSections(lines, requiredSections) {
+  const problems = [];
+  const sections = sectionContent(lines);
+  for (const heading of requiredSections) {
+    if (!sections.has(heading)) problems.push(`required-section-missing (${heading})`);
+  }
+  const headingCounts = new Map();
+  for (const line of lines) {
+    const match = line.match(/^##\s+(.+?)\s*$/);
+    if (match) {
+      const heading = match[1].trim();
+      headingCounts.set(heading, (headingCounts.get(heading) ?? 0) + 1);
+    }
+  }
+  for (const heading of requiredSections) {
+    if ((headingCounts.get(heading) ?? 0) > 1) {
+      problems.push(`required-section-duplicated (${heading})`);
+    }
+  }
+  return { problems, sections };
+}
+
+function checkCorrections(correctionDue, sections) {
+  if (correctionDue === 'none') return [];
+  const content = sections.get('Corrections');
+  if (content === undefined) return ['corrections-section-missing'];
+  if (content.trim().length === 0) return ['corrections-section-empty'];
+  return [];
+}
+
+/** Every numeric figure row carries its source, publication and as-of cells. */
+function checkFigures(lines) {
+  const problems = [];
+  for (const block of tableBlocks(lines)) {
+    if (block.length < 2) continue;
+    const header = cellsOf(block[0]);
+    const valueAt = headerIndex(header, 'value');
+    if (valueAt < 0) continue;
+    const statusAt = headerIndex(header, 'status');
+    const sourceAt = headerIndex(header, 'source');
+    const publishedAt = headerIndex(header, 'published');
+    const asOfAt = headerIndex(header, 'as of');
+    for (const line of block.slice(2)) {
+      const cells = cellsOf(line);
+      if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
+      const value = cells[valueAt] ?? '';
+      if (!isNumericCell(value)) continue;
+      const status = statusAt >= 0 ? (cells[statusAt] ?? '').trim().toLowerCase() : '';
+      if (status === 'unavailable') continue;
+      for (const [index, name] of [
+        [sourceAt, 'source'],
+        [publishedAt, 'published'],
+        [asOfAt, 'as of'],
+      ]) {
+        if (index < 0 || isBlankAttribution(cells[index] ?? '')) {
+          problems.push(`bare-figure (${name})`);
+          break;
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+/** No recommendation or imperative action language anywhere. */
+function checkActionLanguage(lines) {
+  const problems = [];
+  for (const [index, line] of lines.entries()) {
+    const match = line.match(ACTION_PHRASES);
+    if (match) problems.push(`recommendation-language (line ${index + 1}: "${match[0]}")`);
+  }
+  return problems;
+}
+
+/** Every expectation line is labelled and names holder, basis, as-of and recorded. */
+function checkExpectations(lines, cadence) {
+  const problems = [];
+  for (const [index, line] of lines.entries()) {
+    if (/^#{1,6}\s/.test(line)) continue;
+    if (!/expect/i.test(line)) continue;
+    const labelled =
+      EXPECTATION_LABELS.test(line) &&
+      /holder:/i.test(line) &&
+      /basis:/i.test(line) &&
+      /as of:/i.test(line) &&
+      /recorded:/i.test(line);
+    if (!labelled) {
+      problems.push(`unlabelled-expectation (line ${index + 1})`);
+      continue;
+    }
+    // Only the quarterly cadence constrains the recorded time to ISO-8601; the
+    // daily, monthly, weekly and yearly artifacts keep their display-form times.
+    if (cadence !== 'quarterly') continue;
+    const recorded = line.match(/recorded:\s*([^;]*)/);
+    const value = recorded ? recorded[1].trim() : '';
+    if (!ISO_8601_DATE_TIME.test(value) || Number.isNaN(Date.parse(value))) {
+      problems.push(`expectation-recorded-not-iso (line ${index + 1})`);
+    }
+  }
+  return problems;
+}
+
+/** Blank-line blocks, with a heading-only block joined to the block it announces. */
+function logicalBlocks(text) {
+  const blocks = text.split(/\n\s*\n/);
+  const merged = [];
+  for (let index = 0; index < blocks.length; index += 1) {
+    if (
+      index + 1 < blocks.length &&
+      blocks[index]
+        .split('\n')
+        .every((line) => line.trim() === '' || /^#{1,6}\s/.test(line.trim()))
+    ) {
+      merged.push(`${blocks[index]}\n${blocks[index + 1]}`);
+      index += 1;
+    } else {
+      merged.push(blocks[index]);
+    }
+  }
+  return merged;
+}
+
+/** Unconfirmed/developing reports are labelled, linked and never settled fact. */
+function checkUnconfirmed(text) {
+  const problems = [];
+  for (const block of logicalBlocks(text)) {
+    if (!/\b(?:unconfirmed|developing|reportedly)\b/i.test(block)) continue;
+    if (!/\b(?:Unconfirmed|Developing)\b/i.test(block)) {
+      problems.push('unlabelled-unconfirmed-report');
+    }
+    if (!/https?:\/\//i.test(block)) {
+      problems.push('unconfirmed-report-without-link');
+    }
+    if (SETTLED_FACT_PHRASES.test(block)) {
+      problems.push('unconfirmed-report-as-settled-fact');
+    }
+  }
+  return problems;
+}
+
+/** A quiet day lowers no bar and carries no item forward. */
+function checkQuietDay(text) {
+  const quiet = /Cleared the bar:\s*0\b/i.test(text) || /no item cleared the bar/i.test(text);
+  if (!quiet) return [];
+  const problems = [];
+  if (/bar was lowered|lowered the bar|threshold was lowered/i.test(text)) {
+    problems.push('quiet-day-lowered-bar');
+  }
+  if (/Carried forward|carried over|carry-forward/i.test(text)) {
+    problems.push('quiet-day-carried-forward');
+  }
+  return problems;
+}
+
+function checkArtifact(text) {
+  const lines = text.split('\n');
+  const { problems: headerProblems, correctionDue, cadence } = checkHeader(lines);
+  const requiredSections = SECTIONS_BY_CADENCE.get(cadence) ?? DAILY_SECTIONS;
+  const { problems: sectionProblems, sections } = checkSections(lines, requiredSections);
+  return [
+    ...headerProblems,
+    ...sectionProblems,
+    ...checkCorrections(correctionDue, sections),
+    ...checkFigures(lines),
+    ...checkActionLanguage(lines),
+    ...checkExpectations(lines, cadence),
+    ...checkUnconfirmed(text),
+    ...checkQuietDay(text),
+  ];
+}
+
+function main(argv) {
+  if (argv.length < 2 || argv[0] !== '--check') {
+    console.error('usage: node scripts/check-artifact.mjs --check <file...>');
+    process.exit(2);
+  }
+  const files = argv.slice(1);
+  let failed = false;
+  for (const file of files) {
+    let text;
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (error) {
+      failed = true;
+      console.log(`FAIL ${file}: unreadable (${error.code ?? error.message})`);
+      continue;
+    }
+    const problems = checkArtifact(text);
+    if (problems.length === 0) {
+      console.log(`OK ${file}`);
+    } else {
+      failed = true;
+      console.log(`FAIL ${file}: ${problems.join('; ')}`);
+    }
+  }
+  process.exit(failed ? 1 : 0);
+}
+
+main(process.argv.slice(2));

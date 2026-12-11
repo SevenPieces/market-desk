@@ -1,0 +1,357 @@
+/**
+ * inc5 / T-22 (R-035, R-048) — durable behavioural contract for
+ * `scripts/lib/monthly.mjs`, the monthly artifact content of design FR-13
+ * read against FR-9, FR-26, FR-27 and 9.10, plus the monthly renderer path of
+ * `scripts/lib/render.mjs` and the shared static gate.
+ *
+ * `buildMonthlyArtifact(input)` returns a plain frozen object
+ * `{ cadence: 'monthly', date, timeZone, month: { start, end }, sections,
+ *    records }` whose `sections` keys are exactly the nine monthly required
+ * sections of `scripts/lib/contract.mjs` (`REQUIRED_SECTIONS.monthly`), in
+ * that order:
+ *   Regime check; Trend and expectation view; Month-over-month comparison;
+ *   Learning progress; Claims due next month; Proxy table; Transmission map;
+ *   Practice exposure; Model revision.
+ *
+ * CONTRACT (named exports, plain functions/objects, no classes)
+ *
+ *   buildMonthlyArtifact({
+ *     date, timeZone, month: { start, end },
+ *     regime: { policyStance, inflation, growth, credit },
+ *     trend: { month, domains?, items?, history?, decisions?, expectations? },
+ *     tape: { current: [{ instrument, value, driver }], previous: [{ instrument, value }], drivers? },
+ *     learning: { concepts?, retries?, deferred? },
+ *     claims: [{ id, proposition, resolutionTime, settlingSource }],
+ *     proxy: { indices, moves? },
+ *     practice: { items?, attempts? },
+ *     modelRevision: { text, asOf, recordedAt },
+ *     corrections?
+ *   }) -> { cadence: 'monthly', date, timeZone, month, sections, records }
+ *
+ *     - Regime check: `{ month, previousMonth, entries }` with the four
+ *       dimensions in FR-13 order — Policy stance, Inflation, Growth, Credit —
+ *       each `{ dimension, current, previous, change, source, asOf }` against
+ *       the previous month.
+ *     - Trend and expectation view: the FR-9 view from `scripts/lib/trend.mjs`.
+ *     - Month-over-month comparison: `{ month, previousMonth, rows, drivers }`
+ *       for the tape, each row `{ instrument, previousValue, currentValue,
+ *       change, direction, driver }`.
+ *     - Learning progress: `{ demonstrated, openRetries, deferredReoffers }`
+ *       with the demonstrated concept orders, the still-open retry orders and
+ *       the deferred concepts re-offered this month with their reasons.
+ *     - Claims due next month: `{ count, entries }` for claims whose
+ *       resolution time falls in the calendar month after `month.end`, each
+ *       naming what would settle it.
+ *     - Proxy table, Transmission map and Practice exposure:
+ *       `scripts/lib/proxy.mjs` FR-26 content.
+ *     - Model revision: `{ text, writtenBy: 'reader', month, asOf,
+ *       recordedAt, record }` where `record` is a frozen 9.10
+ *       `model_revision` record in state `written` whose content is the
+ *       reader's text; the same record appears in `records` so the run stores
+ *       it as a record.
+ *
+ * `renderArtifact(artifact)` renders the monthly artifact as a dated
+ * Markdown/HTML pair with header `- Cadence: monthly` and the nine headings in
+ * order, file names `<date>-monthly.md` / `<date>-monthly.html`. The rendered
+ * Markdown passes `scripts/check-artifact.mjs`, so the shared gate accepts a
+ * monthly artifact (its cadence, its nine required sections, its labelled
+ * expectations and its attributed figures).
+ *
+ * The module does not exist yet, so this file is RED (missing module).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import { REQUIRED_SECTIONS } from '../scripts/lib/contract.mjs';
+import { getRecordKind } from '../scripts/lib/records.mjs';
+import { DOMAINS } from '../scripts/lib/parameters.mjs';
+import { renderArtifact } from '../scripts/lib/render.mjs';
+import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
+
+const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
+
+const DATE = '2026-12-09';
+const TIME_ZONE = 'Asia/Shanghai';
+const MONTH = {
+  start: '2026-12-01T00:00:00+08:00',
+  end: '2026-12-31T23:59:59+08:00',
+};
+const MONTH_KEY = '2026-12';
+
+const INDICES = [
+  { name: 'S&P 500', market: 'global', kind: 'public_index' },
+  { name: 'Nasdaq 100', market: 'global', kind: 'public_index' },
+  { name: 'STOXX 600', market: 'global', kind: 'public_index' },
+  { name: 'Nikkei 225', market: 'global', kind: 'public_index' },
+  { name: 'CSI 300', market: 'china', kind: 'public_index' },
+  { name: 'Hang Seng', market: 'china', kind: 'public_index' },
+];
+
+function proxyMoves() {
+  return INDICES.map((index, position) => ({
+    index: index.name,
+    whatMoved: `${index.name} ${position % 2 === 0 ? 'rose' : 'fell'} over the month.`,
+    driver: position % 2 === 0 ? 'Policy rates and money' : 'Asset prices',
+    transmission: `The driver reached ${index.name} through its own channel.`,
+  }));
+}
+
+function monthlyInput(overrides = {}) {
+  return {
+    date: DATE,
+    timeZone: TIME_ZONE,
+    month: MONTH,
+    regime: {
+      policyStance: {
+        current: 4.5,
+        previous: 4.75,
+        source: 'Example Central Bank statement',
+        asOf: '2026-12-09T09:00:00+08:00',
+      },
+      inflation: {
+        current: 2.8,
+        previous: 3.0,
+        source: 'Example Statistics Office release',
+        asOf: '2026-12-09T09:00:00+08:00',
+      },
+      growth: {
+        current: 2.1,
+        previous: 1.9,
+        source: 'Example Statistics Office release',
+        asOf: '2026-12-09T09:00:00+08:00',
+      },
+      credit: {
+        current: 5.2,
+        previous: 5.4,
+        source: 'Example Central Bank release',
+        asOf: '2026-12-09T09:00:00+08:00',
+      },
+    },
+    trend: {
+      month: MONTH_KEY,
+      domains: DOMAINS,
+      items: [],
+      history: [],
+      decisions: [],
+      expectations: [],
+    },
+    tape: {
+      current: [
+        { instrument: 'S&P 500', value: 5123.45, driver: 'Policy rates and money' },
+        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks' },
+      ],
+      previous: [
+        { instrument: 'S&P 500', value: 5090.0 },
+        { instrument: 'gold', value: 2620.0 },
+      ],
+    },
+    learning: {
+      concepts: [
+        { order: 1, state: 'demonstrated' },
+        { order: 2, state: 'demonstrated' },
+        { order: 3, state: 'admitted' },
+        { order: 4, state: 'deferred' },
+      ],
+      retries: [
+        { conceptOrder: 3, state: 'open' },
+        { conceptOrder: 2, state: 'closed' },
+      ],
+      deferred: [{ order: 4, reason: 'The week was too busy to attempt it.' }],
+    },
+    claims: [
+      {
+        id: 'claim-1',
+        proposition: 'The example policy rate is unchanged at the January meeting.',
+        resolutionTime: '2027-01-15T09:00:00+08:00',
+        settlingSource: 'Example Central Bank decision statement',
+      },
+      {
+        id: 'claim-outside',
+        proposition: 'An example release later in the year.',
+        resolutionTime: '2027-03-01T09:00:00+08:00',
+        settlingSource: 'Example Statistics Office release',
+      },
+    ],
+    proxy: { indices: INDICES, moves: proxyMoves() },
+    practice: {
+      items: [
+        { id: 'item-1', state: 'explained', tapeInstrument: 'S&P 500' },
+        { id: 'item-2', state: 'explained', tapeInstrument: 'gold' },
+        { id: 'item-3', state: 'unread' },
+      ],
+      attempts: [{ itemId: 'item-1' }, { itemId: 'item-2' }, { itemId: 'item-3' }],
+    },
+    modelRevision: {
+      text: 'I now think the policy rate stays higher for longer than I assumed last month.',
+      asOf: '2026-12-09T20:00:00+08:00',
+      recordedAt: '2026-12-09T20:05:00+08:00',
+    },
+    corrections: [],
+    ...overrides,
+  };
+}
+
+function artifact(overrides = {}) {
+  return buildMonthlyArtifact(monthlyInput(overrides));
+}
+
+test('the monthly artifact carries exactly the nine required sections in order', () => {
+  const result = artifact();
+
+  assert.equal(result.cadence, 'monthly');
+  assert.deepEqual(result.month, MONTH);
+  assert.deepEqual(Object.keys(result.sections), REQUIRED_SECTIONS.monthly);
+  assert.deepEqual(Object.keys(result.sections), [
+    'Regime check',
+    'Trend and expectation view',
+    'Month-over-month comparison',
+    'Learning progress',
+    'Claims due next month',
+    'Proxy table',
+    'Transmission map',
+    'Practice exposure',
+    'Model revision',
+  ]);
+});
+
+test('the regime check compares policy stance, inflation, growth and credit with the previous month', () => {
+  const regime = artifact().sections['Regime check'];
+
+  assert.equal(regime.month, MONTH_KEY);
+  assert.deepEqual(
+    regime.entries.map((entry) => entry.dimension),
+    ['Policy stance', 'Inflation', 'Growth', 'Credit'],
+  );
+  const policy = regime.entries.find((entry) => entry.dimension === 'Policy stance');
+  assert.equal(policy.current, 4.5);
+  assert.equal(policy.previous, 4.75);
+  assert.equal(policy.change, -0.25);
+  assert.ok(policy.source.length > 0);
+  assert.ok(policy.asOf.length > 0);
+});
+
+test('the trend and expectation view is the FR-9 view for every domain', () => {
+  const trend = artifact().sections['Trend and expectation view'];
+
+  assert.equal(trend.month, MONTH_KEY);
+  assert.equal(trend.views.length, DOMAINS.length);
+});
+
+test('the month-over-month comparison carries the tape and its main drivers', () => {
+  const comparison = artifact().sections['Month-over-month comparison'];
+
+  assert.equal(comparison.month, MONTH_KEY);
+  assert.equal(comparison.rows.length, 2);
+  const sp500 = comparison.rows.find((row) => row.instrument === 'S&P 500');
+  assert.equal(sp500.previousValue, 5090.0);
+  assert.equal(sp500.currentValue, 5123.45);
+  assert.equal(sp500.direction, 'up');
+  assert.equal(sp500.driver, 'Policy rates and money');
+  assert.ok(comparison.drivers.includes('Commodity supply shocks'));
+});
+
+test('learning progress lists demonstrated concepts, open retries and deferred re-offers', () => {
+  const progress = artifact().sections['Learning progress'];
+
+  assert.deepEqual(progress.demonstrated, [1, 2]);
+  assert.deepEqual(progress.openRetries, [3]);
+  assert.deepEqual(progress.deferredReoffers, [
+    { order: 4, reason: 'The week was too busy to attempt it.' },
+  ]);
+});
+
+test('claims due next month name what would settle them', () => {
+  const due = artifact().sections['Claims due next month'];
+
+  assert.equal(due.count, 1);
+  assert.equal(due.entries.length, 1);
+  assert.equal(due.entries[0].claimId, 'claim-1');
+  assert.equal(due.entries[0].settlingSource, 'Example Central Bank decision statement');
+  assert.equal(due.entries[0].resolutionTime, '2027-01-15T09:00:00+08:00');
+});
+
+test('the proxy table and transmission map are the FR-26 content', () => {
+  const sections = artifact().sections;
+
+  assert.equal(sections['Proxy table'].rows.length, INDICES.length);
+  assert.deepEqual(
+    sections['Proxy table'].rows.map((row) => row.index),
+    INDICES.map((index) => index.name),
+  );
+  assert.equal(sections['Transmission map'].complete, true);
+  assert.equal(sections['Transmission map'].count, 12 * INDICES.length);
+});
+
+test('the practice-exposure figure counts explained items and attempts, never money', () => {
+  const section = artifact().sections['Practice exposure'];
+
+  assert.equal(section.explainedItemsRead, 2);
+  assert.equal(section.explanationsAttempted, 3);
+  assert.equal(section.exposure, 5);
+  assert.equal(section.money, false);
+  assert.match(section.statement, /never[^.]*money|money[^.]*never/i);
+});
+
+test('the model revision is the reader\'s and is stored as a model_revision record', () => {
+  const result = artifact();
+  const section = result.sections['Model revision'];
+
+  assert.equal(section.writtenBy, 'reader');
+  assert.equal(section.text, monthlyInput().modelRevision.text);
+  assert.equal(section.month, MONTH_KEY);
+  assert.ok(section.record, 'the section carries the stored record');
+  assert.equal(section.record.kind, 'model_revision');
+  assert.equal(section.record.state, 'written');
+  assert.equal(Object.isFrozen(section.record), true);
+  assert.equal(Object.isFrozen(section.record.content), true);
+  assert.equal(section.record.content.text, monthlyInput().modelRevision.text);
+  assert.equal(section.record.content.writtenBy, 'reader');
+  assert.equal(section.record.content.month, MONTH_KEY);
+  assert.ok(
+    result.records.some((record) => record.id === section.record.id),
+    'the model revision is among the artifact records the run stores',
+  );
+  const kind = getRecordKind('model_revision');
+  assert.deepEqual(kind.states, ['written']);
+  assert.deepEqual(kind.terminalStates, ['written']);
+});
+
+test('the renderer emits the monthly header, the nine headings in order and the monthly file names', () => {
+  const rendered = renderArtifact(artifact());
+
+  assert.match(rendered.markdown, /^- Cadence: monthly$/m);
+  assert.match(rendered.markdown, /^- Date: 2026-12-09$/m);
+  assert.match(rendered.markdown, /^- Time zone: Asia\/Shanghai$/m);
+  const headings = [...rendered.markdown.matchAll(/^##\s+(.+?)\s*$/gm)].map((match) => match[1]);
+  assert.deepEqual(headings.slice(0, 9), REQUIRED_SECTIONS.monthly);
+  for (const heading of REQUIRED_SECTIONS.monthly) {
+    assert.match(rendered.html, new RegExp(`<h2>${heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</h2>`));
+  }
+  assert.deepEqual(rendered.fileNames, {
+    markdown: '2026-12-09-monthly.md',
+    html: '2026-12-09-monthly.html',
+  });
+});
+
+test('the rendered monthly artifact passes the shared static gate', () => {
+  const rendered = renderArtifact(artifact());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-monthly-'));
+  const file = path.join(dir, '2026-12-09-monthly.md');
+  fs.writeFileSync(file, rendered.markdown, 'utf8');
+  try {
+    const result = spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+    assert.equal(
+      result.status,
+      0,
+      `the monthly artifact must pass the shared gate\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}`,
+    );
+    assert.match(result.stdout, /OK/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
