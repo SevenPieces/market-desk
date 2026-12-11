@@ -44,7 +44,7 @@ function checkHtml(text) {
   }
   if (/\burl\(\s*["']?\s*(?:https?:|\/\/)/i.test(text)) problems.push('external-asset');
 
-  const used = [...text.matchAll(/class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)]
+  const used = [...text.matchAll(/class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+))/gi)]
     .flatMap((match) => (match[1] ?? match[2] ?? match[3] ?? '').split(/\s+/))
     .filter((name) => /^status(?:-|$)/.test(name));
   for (const name of used) {

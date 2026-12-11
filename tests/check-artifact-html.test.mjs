@@ -236,3 +236,25 @@ test('the gate rejects a document missing the presentation tokens or panel struc
   assert.doesNotMatch(noPanels, /<header\b|<section\b/, 'the fixture no longer has header/section panels');
   assertFail(runGate([writeHtml(t, 'no-panels.html', noPanels)]), 'missing header/section panels');
 });
+
+test('an unquoted status class on a void or self-closing tag passes the gate, while an unknown one fails (Batch 5b)', (t) => {
+  const base = renderedHtmlByCadence().daily;
+
+  // Void/self-closing tags place no space before the closing slash, so the
+  // unquoted value must stop at the slash rather than absorb it.
+  const valid = base.replace(
+    '</main>',
+    '<br class=status-warn/><img class=status-ok alt="status marker"></main>',
+  );
+  assert.match(valid, /<br class=status-warn\/>/, 'the fixture carries an unquoted status on a void tag');
+  assertPass(
+    runGate([writeHtml(t, 'void-status-ok.html', valid)]),
+    'unquoted status classes on void/self-closing tags',
+  );
+
+  const unknown = base.replace('</main>', '<br class=status-danger/></main>');
+  assertFail(
+    runGate([writeHtml(t, 'void-status-danger.html', unknown)]),
+    'an unquoted unknown status class on a void tag',
+  );
+});
