@@ -54,16 +54,16 @@ Explanation gaps recorded in the covered week: 2.
 
 Covered week: 2026-12-07T00:00:00+08:00 to 2026-12-13T23:59:59+08:00; previous week: 2026-11-30T00:00:00+08:00 to 2026-12-06T23:59:59+08:00.
 
-| Instrument | Previous | Current | Change | Direction | Driver |
+| Instrument | Previous | Current | Change | Direction | Driver | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
 | --- | --- | --- | --- | --- | --- |
-| S&P 500 | 5090 | 5123.45 | 33.45 | up | Asset prices |
-| Nasdaq 100 | 17920 | 18000.25 | 80.25 | up | Earnings and valuation |
-| STOXX 600 | 508.8 | 512.3 | 3.5 | up | Currency |
-| Nikkei 225 | 39450 | 39100.5 | -349.5 | down | Currency |
-| US dollar index | 102.4 | 103.4 | 1 | up | Policy rates and money |
-| Brent | 78.1 | 76.4 | -1.7 | down | Commodity supply shocks |
-| gold | 2620 | 2650.4 | 30.4 | up | Commodity supply shocks |
-| copper | 4.2 | 4.25 | 0.05 | up | Commodity supply shocks |
+| S&P 500 | 5090 | 5123.45 | 33.45 | up | Asset prices | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| Nasdaq 100 | 17920 | 18000.25 | 80.25 | up | Earnings and valuation | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| STOXX 600 | 508.8 | 512.3 | 3.5 | up | Currency | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| Nikkei 225 | 39450 | 39100.5 | -349.5 | down | Currency | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| US dollar index | 102.4 | 103.4 | 1 | up | Policy rates and money | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| Brent | 78.1 | 76.4 | -1.7 | down | Commodity supply shocks | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| gold | 2620 | 2650.4 | 30.4 | up | Commodity supply shocks | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| copper | 4.2 | 4.25 | 0.05 | up | Commodity supply shocks | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
 
 Moved beyond normal range: S&P 500; Nikkei 225; US dollar index; Brent; gold (5 of 8).
 Drivers: Asset prices; Earnings and valuation; Currency; Policy rates and money; Commodity supply shocks.

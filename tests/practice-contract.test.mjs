@@ -431,3 +431,18 @@ test('the practice record holds no personal financial data and is never publishe
   has(document, /public event/i, 'that every claim field concerns a public event');
   has(document, /never publishes|does not publish|not publish|upload/i, 'the no-publish path');
 });
+
+
+test('practice-loop.md states the confidence probability and its whole-percent rendering', () => {
+  const document = read('../reference/practice-loop.md');
+  hasSentence(
+    document,
+    [/confidence/i, /probability/i, /(0\.95|95\s*per\s*cent)/i],
+    'the confidence is the stated probability from zero to 0.95',
+  );
+  has(
+    document,
+    /whole percent|whole percentage|rendered as an? (whole )?per ?cent|as a whole per ?cent/i,
+    'the confidence is rendered as a whole percent in artifacts',
+  );
+});

@@ -149,18 +149,12 @@ function recognisedDecisions(decisions, area) {
       decision !== null &&
       typeof decision === 'object' &&
       decision.area === area &&
-      Object.prototype.hasOwnProperty.call(ACTION_LABEL, decision.action) &&
-      // Tightening if the rate was raised, easing if cut (design 9.8). A raise
-      // or cut record is the action that assigns its label even when it also
-      // carries guidance: the guidance text is never read for a direction.
-      // A hold that carries guidance is a guidance statement and takes no part
-      // in assigning the label (RL-24's boundary, fixed by the designer tests).
-      !(
-        decision.action === 'hold' &&
-        decision.guidance !== undefined &&
-        decision.guidance !== null &&
-        String(decision.guidance).trim().length > 0
-      ),
+      Object.prototype.hasOwnProperty.call(ACTION_LABEL, decision.action),
+    // Tightening if the rate was raised, easing if cut, neutral otherwise
+    // (design 9.8): every recorded policy-rate decision, including a hold,
+    // assigns its label. Guidance text is never used for a direction, but a
+    // hold that carries guidance is still a decision — it makes the month
+    // neutral rather than letting the month inherit an earlier label.
   );
 }
 

@@ -136,6 +136,21 @@ function calendarSection(calendar) {
 }
 
 /** The week-over-week tape: values, rounded changes, drivers and the instruments beyond normal range. */
+function hasText(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** A rendered numeric figure carries its source, publication time and as-of time (FR-1). */
+function requireFigureAttribution(label, value) {
+  const missing = [];
+  if (!hasText(value.source)) missing.push('source');
+  if (!hasText(value.publicationTime)) missing.push('publicationTime');
+  if (!hasText(value.asOf)) missing.push('asOf');
+  if (missing.length > 0) {
+    throw new TypeError(`missing attribution for ${label} figure: ${missing.join(', ')}`);
+  }
+}
+
 function comparisonSection({ tape, week, previousWeek }) {
   const input = isObject(tape) ? tape : {};
   const current = (Array.isArray(input.current) ? input.current : []).filter((row) => isObject(row));
@@ -156,6 +171,9 @@ function comparisonSection({ tape, week, previousWeek }) {
     const normalRange = row.normalRange ?? null;
     const moved =
       Number.isFinite(change) && Number.isFinite(normalRange) && qualifies(change, normalRange);
+    if (Number.isFinite(currentValue) || Number.isFinite(previousValue)) {
+      requireFigureAttribution(`week-over-week ${row.instrument}`, row);
+    }
     return Object.freeze({
       instrument: row.instrument,
       previousValue,
@@ -165,6 +183,9 @@ function comparisonSection({ tape, week, previousWeek }) {
       driver: row.driver ?? null,
       normalRange,
       moved,
+      source: row.source ?? null,
+      publicationTime: row.publicationTime ?? null,
+      asOf: row.asOf ?? null,
     });
   });
   const drivers = [...new Set(rows.map((row) => row.driver).filter((driver) => driver !== null))];

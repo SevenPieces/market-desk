@@ -246,11 +246,11 @@ function weeklyInput(overrides = {}) {
     ],
     tape: {
       current: [
-        { instrument: 'S&P 500', value: 5123.45, driver: 'Asset prices', normalRange: 20 },
-        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks', normalRange: 20 },
-        { instrument: 'Nikkei 225', value: 39100.5, driver: 'Currency', normalRange: 200 },
-        { instrument: 'US dollar index', value: 103.4, driver: 'Policy rates and money', normalRange: 0.8 },
-        { instrument: 'copper', value: 4.25, driver: 'Commodity supply shocks', normalRange: 0.1 },
+        { instrument: 'S&P 500', value: 5123.45, driver: 'Asset prices', normalRange: 20, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks', normalRange: 20, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'Nikkei 225', value: 39100.5, driver: 'Currency', normalRange: 200, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'US dollar index', value: 103.4, driver: 'Policy rates and money', normalRange: 0.8, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'copper', value: 4.25, driver: 'Commodity supply shocks', normalRange: 0.1, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
       ],
       previous: [
         { instrument: 'S&P 500', value: 5090.0 },
@@ -478,7 +478,7 @@ test('when no tape instrument moved, the score is null and the account states so
   const section = artifact({
     tape: {
       current: [
-        { instrument: 'S&P 500', value: 5091, driver: 'Asset prices', normalRange: 20 },
+        { instrument: 'S&P 500', value: 5091, driver: 'Asset prices', normalRange: 20, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
       ],
       previous: [{ instrument: 'S&P 500', value: 5090 }],
     },
@@ -523,5 +523,114 @@ test('the rendered weekly artifact passes the shared static gate', () => {
     assert.match(result.stdout, /OK/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+function splitAttributionCells(line) {
+  const cells = [];
+  let current = '';
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (character === '\\' && index + 1 < line.length) {
+      current += line[index + 1];
+      index += 1;
+      continue;
+    }
+    if (character === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  cells.push(current.trim());
+  return cells.filter((cell, position, all) => !(cell === '' && (position === 0 || position === all.length - 1)));
+}
+
+function markdownTables(text) {
+  const tables = [];
+  let rows = [];
+  for (const line of text.split('\n')) {
+    if (line.trim().startsWith('|')) {
+      rows.push(line.trim());
+      continue;
+    }
+    if (rows.length >= 2) tables.push(rows);
+    rows = [];
+  }
+  if (rows.length >= 2) tables.push(rows);
+  return tables.map((block) => ({
+    header: splitAttributionCells(block[0]),
+    rows: block.slice(2).map(splitAttributionCells),
+  }));
+}
+
+function isNumericCell(cell) {
+  return /^[-+]?\d[\d,]*(?:\.\d+)?%?$/.test(String(cell).trim());
+}
+
+function attributionColumns(header) {
+  return {
+    source: header.findIndex((cell) => /source/i.test(cell)),
+    published: header.findIndex((cell) => /publish/i.test(cell)),
+    asOf: header.findIndex((cell) => /as[\s-]?of/i.test(cell)),
+  };
+}
+
+test('the week-over-week comparison attributes every numeric figure (A-2)', () => {
+  const rendered = renderArtifact(
+    artifact({
+      tape: {
+        current: [
+          {
+            instrument: 'S&P 500',
+            value: 5123.45,
+            driver: 'Asset prices',
+            normalRange: 20,
+            source: 'Example Market Data',
+            publicationTime: '2026-12-11T15:00:00+08:00',
+            asOf: '2026-12-11T15:00:00+08:00',
+          },
+          {
+            instrument: 'gold',
+            value: 2650.4,
+            driver: 'Commodity supply shocks',
+            normalRange: 20,
+            source: 'Example Market Data',
+            publicationTime: '2026-12-11T15:00:00+08:00',
+            asOf: '2026-12-11T15:00:00+08:00',
+          },
+        ],
+        previous: [
+          { instrument: 'S&P 500', value: 5090.0 },
+          { instrument: 'gold', value: 2620.0 },
+        ],
+      },
+    }),
+  );
+
+  const comparison = markdownTables(rendered.markdown).find(
+    (table) =>
+      table.header.some((cell) => /instrument/i.test(cell)) &&
+      table.header.some((cell) => /previous/i.test(cell)) &&
+      table.header.some((cell) => /current/i.test(cell)),
+  );
+  assert.ok(comparison, 'the week-over-week comparison table renders');
+
+  const columns = attributionColumns(comparison.header);
+  assert.ok(columns.source >= 0, 'the comparison carries a Source column');
+  assert.ok(columns.published >= 0, 'the comparison carries a Published column');
+  assert.ok(columns.asOf >= 0, 'the comparison carries an As of column');
+
+  for (const row of comparison.rows) {
+    for (const [column, name] of [
+      [columns.source, 'source'],
+      [columns.published, 'publication'],
+      [columns.asOf, 'as-of'],
+    ]) {
+      const value = String(row[column] ?? '').trim();
+      assert.ok(value.length > 0 && !/^[-—–]$/.test(value), `every numeric row carries its ${name} (got "${value}")`);
+    }
   }
 });

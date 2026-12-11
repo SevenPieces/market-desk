@@ -66,6 +66,23 @@ function nextMonthKey(month) {
   return monthIndex === 12 ? formatMonth(year + 1, 1) : formatMonth(year, monthIndex + 1);
 }
 
+function hasText(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** A rendered numeric figure carries its source, publication time and as-of time (FR-1). */
+function requireFigureAttribution(label, value) {
+  const missing = [];
+  if (!(typeof value.source === 'string' && value.source.trim().length > 0)) missing.push('source');
+  if (!(typeof value.publicationTime === 'string' && value.publicationTime.trim().length > 0)) {
+    missing.push('publicationTime');
+  }
+  if (!(typeof value.asOf === 'string' && value.asOf.trim().length > 0)) missing.push('asOf');
+  if (missing.length > 0) {
+    throw new TypeError(`missing attribution for ${label} figure: ${missing.join(', ')}`);
+  }
+}
+
 function regimeCheck({ regime, monthKey }) {
   const entries = REGIME_DIMENSIONS.map(({ dimension, key }) => {
     const value = regime !== null && typeof regime === 'object' ? regime[key] ?? {} : {};
@@ -73,12 +90,16 @@ function regimeCheck({ regime, monthKey }) {
     const previous = value.previous ?? null;
     const change =
       Number.isFinite(current) && Number.isFinite(previous) ? round(current - previous) : null;
+    if (Number.isFinite(current) || Number.isFinite(previous)) {
+      requireFigureAttribution(`regime ${dimension}`, value);
+    }
     return Object.freeze({
       dimension,
       current,
       previous,
       change,
       source: value.source ?? null,
+      publicationTime: value.publicationTime ?? null,
       asOf: value.asOf ?? null,
     });
   });
@@ -91,13 +112,29 @@ function regimeCheck({ regime, monthKey }) {
 
 function trendSection({ trend, monthKey }) {
   const input = trend !== null && typeof trend === 'object' ? trend : {};
-  return buildTrendView({
-    month: input.month ?? monthKey,
+  const month = input.month ?? monthKey;
+  const views = buildTrendView({
+    month,
     domains: input.domains ?? DOMAINS,
     items: input.items ?? [],
     history: input.history ?? [],
     decisions: input.decisions ?? [],
     expectations: input.expectations ?? [],
+  });
+  // The trend view is derived from recorded monthly series and policy-rate
+  // decisions; its figures carry that provenance and the covered-month as-of
+  // time. An explicit source/publicationTime/asOf on the input wins.
+  const monthStart = `${month}-01T00:00:00+08:00`;
+  const attribution = Object.freeze({
+    source: hasText(input.source)
+      ? input.source
+      : 'recorded monthly series and policy-rate decisions',
+    publicationTime: hasText(input.publicationTime) ? input.publicationTime : monthStart,
+    asOf: hasText(input.asOf) ? input.asOf : monthStart,
+  });
+  return Object.freeze({
+    ...views,
+    views: Object.freeze(views.views.map((view) => Object.freeze({ ...view, attribution }))),
   });
 }
 
@@ -120,6 +157,9 @@ function monthOverMonth({ tape, monthKey }) {
       change = round(row.value - previousValue);
       direction = change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
     }
+    if (Number.isFinite(row.value) || Number.isFinite(previousValue)) {
+      requireFigureAttribution(`month-over-month ${row.instrument}`, row);
+    }
     return Object.freeze({
       instrument: row.instrument,
       previousValue,
@@ -127,6 +167,9 @@ function monthOverMonth({ tape, monthKey }) {
       change,
       direction,
       driver: row.driver ?? null,
+      source: row.source ?? null,
+      publicationTime: row.publicationTime ?? null,
+      asOf: row.asOf ?? null,
     });
   });
   const drivers = [...new Set(rows.map((row) => row.driver).filter((driver) => driver !== null))];

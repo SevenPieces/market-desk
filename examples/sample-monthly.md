@@ -12,12 +12,12 @@ Decision support only, not advice. Uncertainty is stated; conflicting reports ar
 
 Covered month: 2026-12; compared with 2026-11.
 
-| Dimension | Current | Previous | Change | Source | As of |
+| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
 |---|---|---|---|---|---|
-| Policy stance | 4.50 | 4.75 | -0.25 | Example central-bank statement | 2026-12-09T09:00:00+08:00 |
-| Inflation | 2.8 | 3.0 | -0.2 | Example statistics release | 2026-12-09T09:00:00+08:00 |
-| Growth | 2.1 | 1.9 | 0.2 | Example statistics release | 2026-12-09T09:00:00+08:00 |
-| Credit | 5.2 | 5.4 | -0.2 | Example central-bank release | 2026-12-09T09:00:00+08:00 |
+| Policy stance | 4.50 | 4.75 | -0.25 | Example central-bank statement | 2026-12-09T08:00:00+08:00 | 2026-12-09T09:00:00+08:00 |
+| Inflation | 2.8 | 3.0 | -0.2 | Example statistics release | 2026-12-09T08:00:00+08:00 | 2026-12-09T09:00:00+08:00 |
+| Growth | 2.1 | 1.9 | 0.2 | Example statistics release | 2026-12-09T08:00:00+08:00 | 2026-12-09T09:00:00+08:00 |
+| Credit | 5.2 | 5.4 | -0.2 | Example central-bank release | 2026-12-09T08:00:00+08:00 | 2026-12-09T09:00:00+08:00 |
 
 ## Trend and expectation view
 
@@ -43,19 +43,19 @@ Each view states the regime label, the base rate and the observation that would 
 
 ### Global markets
 
-| Series | Direction | Regime label | Shifted | Base rate |
+| Series | Direction | Regime label | Shifted | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
 |---|---|---|---|---|
-| S&P 500 | up | neutral | no | cannot be computed (0 observations) |
-| Nasdaq 100 | up | neutral | no | cannot be computed (0 observations) |
-| STOXX 600 | up | neutral | no | cannot be computed (0 observations) |
-| Nikkei 225 | down | neutral | no | cannot be computed (0 observations) |
-| US 10-year yield | flat | neutral | no | cannot be computed (0 observations) |
-| US dollar index | down | neutral | no | cannot be computed (0 observations) |
-| Brent | down | neutral | no | cannot be computed (0 observations) |
-| gold | up | neutral | no | cannot be computed (0 observations) |
-| copper | up | neutral | no | cannot be computed (0 observations) |
-| German 10-year yield | flat | neutral | no | cannot be computed (0 observations) |
-| USD/JPY | up | neutral | no | cannot be computed (0 observations) |
+| S&P 500 | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| Nasdaq 100 | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| STOXX 600 | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| Nikkei 225 | down | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| US 10-year yield | flat | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| US dollar index | down | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| Brent | down | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| gold | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| copper | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| German 10-year yield | flat | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| USD/JPY | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
 
 - Uncertainty: one monthly direction per series is one observation, and the label is a policy stance rather than a forecast of prices.
 - What would change it: a completed month whose direction contradicts this one, or a recorded decision that shifts the USD or EUR label.
@@ -63,14 +63,14 @@ Each view states the regime label, the base rate and the observation that would 
 
 ### China markets
 
-| Series | Direction | Regime label | Shifted | Base rate |
+| Series | Direction | Regime label | Shifted | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
 |---|---|---|---|---|
-| CSI 300 | down | easing | no | cannot be computed (0 observations) |
-| Shanghai Composite | down | easing | no | cannot be computed (0 observations) |
-| Shenzhen Component | down | easing | no | cannot be computed (0 observations) |
-| Hang Seng | down | easing | no | cannot be computed (0 observations) |
-| China 10-year yield | flat | easing | no | cannot be computed (0 observations) |
-| USD/CNH | up | easing | no | cannot be computed (0 observations) |
+| CSI 300 | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| Shanghai Composite | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| Shenzhen Component | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| Hang Seng | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| China 10-year yield | flat | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
+| USD/CNH | up | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
 
 - Uncertainty: the China indices share one credit and property channel, so their directions are not independent observations.
 - What would change it: a recorded CNY decision that changes the easing label, or a reversal in the property and local-government credit impulse.
@@ -107,16 +107,16 @@ Each view states the regime label, the base rate and the observation that would 
 
 Covered month: 2026-12; previous month: 2026-11.
 
-| Instrument | Previous | Current | Change | Direction | Driver |
+| Instrument | Previous | Current | Change | Direction | Driver | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
 |---|---|---|---|---|---|
-| S&P 500 | 5090.00 | 5123.45 | 33.45 | up | Asset prices |
-| Nasdaq 100 | 17920.00 | 18000.25 | 80.25 | up | Earnings and valuation |
-| STOXX 600 | 508.80 | 512.30 | 3.5 | up | Currency |
-| Nikkei 225 | 39450.00 | 39100.50 | -349.5 | down | Currency |
-| CSI 300 | 4060.00 | 4012.60 | -47.4 | down | China credit and property |
-| Hang Seng | 20150.00 | 19850.75 | -299.25 | down | Liquidity and positioning |
-| Brent | 78.10 | 76.40 | -1.7 | down | Commodity supply shocks |
-| gold | 2605.00 | 2650.40 | 45.4 | up | Policy rates and money |
+| S&P 500 | 5090.00 | 5123.45 | 33.45 | up | Asset prices | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
+| Nasdaq 100 | 17920.00 | 18000.25 | 80.25 | up | Earnings and valuation | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
+| STOXX 600 | 508.80 | 512.30 | 3.5 | up | Currency | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
+| Nikkei 225 | 39450.00 | 39100.50 | -349.5 | down | Currency | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
+| CSI 300 | 4060.00 | 4012.60 | -47.4 | down | China credit and property | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
+| Hang Seng | 20150.00 | 19850.75 | -299.25 | down | Liquidity and positioning | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
+| Brent | 78.10 | 76.40 | -1.7 | down | Commodity supply shocks | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
+| gold | 2605.00 | 2650.40 | 45.4 | up | Policy rates and money | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
 
 Drivers: Asset prices; Earnings and valuation; Currency; China credit and property; Liquidity and positioning; Commodity supply shocks; Policy rates and money.
 

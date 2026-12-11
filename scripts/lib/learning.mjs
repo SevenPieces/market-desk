@@ -31,6 +31,19 @@ export const URGENT_EVENT_KINDS = Object.freeze([
 
 const INTRODUCED_STATES = Object.freeze(['admitted', 'demonstrated', 'deferred']);
 
+/**
+ * The spine is closed (FR-41): a concept order is an integer from 1 to the
+ * twelve mechanisms. An order outside it is refused with a descriptive error
+ * instead of being treated as a prerequisite-free or ungraded concept.
+ */
+function assertSpineOrder(order) {
+  if (!Number.isInteger(order) || order < 1 || order > SPINE.length) {
+    throw new TypeError(
+      `invalid spine concept order: ${String(order)}; the spine is closed at ${SPINE.length} (orders 1..${SPINE.length})`,
+    );
+  }
+}
+
 function zonedDate(ms) {
   return new Date(ms + ZONE_OFFSET_MS);
 }
@@ -283,6 +296,7 @@ export function admitConcept({
   weekAdmissions = [],
   diagnosticPending = false,
 }) {
+  assertSpineOrder(order);
   if (diagnosticPending) {
     return { ...baseAdmission(), reason: 'diagnostic_required' };
   }
@@ -339,6 +353,7 @@ export function admitConcept({
  * primary spine concept; no concept is attached before a required re-placement.
  */
 export function attachConcept({ item, order, concepts, diagnosticPending = false }) {
+  assertSpineOrder(order);
   if (diagnosticPending) {
     return { attached: false, reason: 'diagnostic_required' };
   }
@@ -521,6 +536,8 @@ export function diagnosticPlacement({ outcomes = [], priorConcepts = [] }) {
  * statement, tested once; a pass demonstrates, a failure schedules the retry.
  */
 export function priorKnowledgeTest({ claimedOrder, nextOrder, attempts = 0, passed, now }) {
+  assertSpineOrder(claimedOrder);
+  assertSpineOrder(nextOrder);
   const entry = SPINE[nextOrder - 1];
   const gradedAgainst = entry === undefined ? null : entry.statement;
 
@@ -560,6 +577,7 @@ export function priorKnowledgeTest({ claimedOrder, nextOrder, attempts = 0, pass
  * a deferral is not a demonstration and is re-offered monthly with its reason.
  */
 export function deferConcept({ order, concepts, reason }) {
+  assertSpineOrder(order);
   const trimmed = typeof reason === 'string' ? reason.trim() : '';
   if (trimmed === '') {
     return { deferred: false, reason: 'reason_required' };

@@ -1015,3 +1015,76 @@ test('a dependent becoming pending suspends an existing deferral and re-offers t
   assert.equal(result.concepts.find((concept) => concept.order === 1).state, 'demonstrated');
   assert.equal(result.concepts.find((concept) => concept.order === 2).state, 'demonstrated');
 });
+
+
+test('a spine concept order outside 1..12 is refused by every learning entry point (A-4)', () => {
+  const calls = (order) => ({
+    admit: () => LEARNING.admitConcept({ order, concepts: [] }),
+    attach: () =>
+      LEARNING.attachConcept({ order, item: {}, concepts: [{ order, state: 'admitted' }] }),
+    defer: () => LEARNING.deferConcept({ order, concepts: [], reason: 'not now' }),
+    priorKnowledge: () =>
+      LEARNING.priorKnowledgeTest({
+        claimedOrder: order,
+        nextOrder: order,
+        attempts: 0,
+        passed: true,
+        now: `${DAY}T10:00:00+08:00`,
+      }),
+  });
+
+  for (const order of [0, 13, 99, 1.5, '3']) {
+    for (const [name, call] of Object.entries(calls(order))) {
+      let result = null;
+      let error = null;
+      try {
+        result = call();
+      } catch (caught) {
+        error = caught;
+      }
+
+      if (error !== null) {
+        assert.ok(error instanceof TypeError, `${name} order ${String(order)} throws a TypeError`);
+        assert.match(String(error.message), /order|spine|1\.\.12|1-12/i, `${name} names the closed order range`);
+        continue;
+      }
+      const refused =
+        result.admitted === false ||
+        result.attached === false ||
+        result.deferred === false ||
+        result.accepted === false;
+      assert.ok(refused, `${name} refuses order ${String(order)}`);
+    }
+  }
+});
+
+test('every spine order 1..12 still works across admission, attachment, deferral and prior knowledge (A-4)', () => {
+  for (let order = 1; order <= SPINE.length; order += 1) {
+    const prerequisites = SPINE[order - 1].prerequisites.map((prerequisite) => ({
+      order: prerequisite,
+      state: 'demonstrated',
+    }));
+    const admitted = LEARNING.admitConcept({ order, concepts: prerequisites });
+    assert.equal(admitted.admitted, true, `order ${order} is admitted with its prerequisites demonstrated`);
+
+    const attached = LEARNING.attachConcept({
+      order,
+      item: {},
+      concepts: [{ order, state: 'admitted' }],
+    });
+    assert.equal(attached.attached, true, `order ${order} attaches to an item`);
+
+    const deferred = LEARNING.deferConcept({ order, concepts: [], reason: 'not now' });
+    assert.equal(deferred.deferred, true, `order ${order} can be deferred with a reason`);
+
+    const priorKnowledge = LEARNING.priorKnowledgeTest({
+      claimedOrder: order,
+      nextOrder: order,
+      attempts: 0,
+      passed: true,
+      now: `${DAY}T10:00:00+08:00`,
+    });
+    assert.equal(priorKnowledge.accepted, true, `order ${order} accepts a prior-knowledge test`);
+    assert.equal(priorKnowledge.demonstrated, true, `order ${order} demonstrates on a pass`);
+  }
+});

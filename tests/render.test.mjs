@@ -50,6 +50,7 @@ import assert from 'node:assert/strict';
 import { tapeRow } from '../scripts/lib/market.mjs';
 import { createFigure, createItem } from '../scripts/lib/contract.mjs';
 import { renderArtifact, renderArchive } from '../scripts/lib/render.mjs';
+import * as PRACTICE from '../scripts/lib/practice.mjs';
 
 const DATE = '2026-12-09';
 
@@ -633,4 +634,56 @@ test('a figure label containing a pipe stays one properly escaped table cell (NE
   );
   assert.equal(rowCells[0], 'CPI|core', 'the label is one cell');
   assert.deepEqual(rowCells.slice(1, 5), ['3.1', '%', 'Example Wire', '2026-12-09T06:00:00Z']);
+});
+
+
+test('a settled practice claim renders a whole-percent confidence and Settled: yes (A-1)', () => {
+  const claim = PRACTICE.assessClaim({
+    id: 'claim-rendered',
+    proposition: 'CPI below 3 per cent in March',
+    settlingSource: { name: 'US Bureau of Labor Statistics', consultable: true },
+    resolutionTime: '2026-12-01T00:00:00+08:00',
+    confidence: 0.7,
+    reasoning: 'Shelter disinflation slows the index.',
+    falsifier: 'A print at or above 3 per cent would show the channel absent.',
+    now: '2026-11-01T00:00:00+08:00',
+  }).claim;
+  const settled = PRACTICE.settleClaim({
+    claim,
+    now: '2026-12-11T21:00:00+08:00',
+    reading: { status: 'published', outcome: true, value: 'CPI 2.4 per cent' },
+  }).claim;
+  assert.equal(settled.state, 'settled');
+  assert.equal(settled.outcome, true);
+  assert.equal(settled.confidence, 0.7);
+
+  const settledLine = renderArtifact(
+    makeArtifact({ claimsSettled: [{ ...settled, lesson: 'Shelter disinflation was slower than expected.' }] }),
+  )
+    .markdown.split('\n')
+    .find((line) => line.startsWith('- Claim:') || /Claim:/.test(line));
+  assert.ok(settledLine, 'the settled claim line renders');
+  assert.match(settledLine, /Confidence: 70%/, 'a 0.7 probability renders as 70%');
+  assert.match(settledLine, /Settled: yes/, 'a settled claim renders as settled');
+  assert.doesNotMatch(settledLine, /Confidence:\s*(?:0?\.\d+|\d+\.\d+)%/, 'no raw fraction with a percent sign');
+
+  const activeLine = renderArtifact(
+    makeArtifact({ claimsSettled: [{ ...claim, lesson: 'not settled yet' }] }),
+  )
+    .markdown.split('\n')
+    .find((line) => /Claim:/.test(line));
+  assert.match(activeLine, /Confidence: 70%/, 'the active claim also renders 70%');
+  assert.match(activeLine, /Settled: no/, 'an unsettled claim renders as not settled');
+  assert.doesNotMatch(activeLine, /Confidence:\s*(?:0?\.\d+|\d+\.\d+)%/);
+
+  // A pre-projected whole-percent entry keeps its form.
+  const projectedLine = renderArtifact(
+    makeArtifact({
+      claimsSettled: [{ proposition: 'Payrolls below 150,000.', confidence: 70, settled: true, lesson: 'lesson' }],
+    }),
+  )
+    .markdown.split('\n')
+    .find((line) => /Claim:/.test(line));
+  assert.match(projectedLine, /Confidence: 70%/);
+  assert.match(projectedLine, /Settled: yes/);
 });

@@ -87,7 +87,7 @@ Every record and every artifact header uses the one declared time zone, Asia/Sha
 
 ## Regime labels
 
-Regime labels are per series: easing, neutral or tightening, assigned monthly from recorded policy-rate decisions of the series' home currency area. USD series use the Fed funds target, EUR the ECB deposit rate, CNY the PBoC seven-day reverse repo and JPY the BoJ policy rate; commodity series use the USD label, and Hong Kong series take the China label. Tightening if the rate was raised, easing if cut, neutral otherwise; a month without a decision inherits the previous label, and guidance language is not used. A series has shifted when its label differs from the previous month's.
+Regime labels are per series: easing, neutral or tightening, assigned monthly from recorded policy-rate decisions of the series' home currency area. USD series use the Fed funds target, EUR the ECB deposit rate, CNY the PBoC seven-day reverse repo and JPY the BoJ policy rate; commodity series use the USD label, and Hong Kong series take the China label. Tightening if the rate was raised, easing if cut, neutral otherwise; a hold is a decision and makes the month neutral, and a month without a decision inherits the previous label. Guidance language is not used as a direction, but it does not remove a recorded decision. A series has shifted when its label differs from the previous month's.
 
 ## Base-rate outcome
 

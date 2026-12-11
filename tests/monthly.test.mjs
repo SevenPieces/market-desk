@@ -111,24 +111,28 @@ function monthlyInput(overrides = {}) {
         current: 4.5,
         previous: 4.75,
         source: 'Example Central Bank statement',
+        publicationTime: '2026-12-01T09:00:00+08:00',
         asOf: '2026-12-09T09:00:00+08:00',
       },
       inflation: {
         current: 2.8,
         previous: 3.0,
         source: 'Example Statistics Office release',
+        publicationTime: '2026-12-01T09:00:00+08:00',
         asOf: '2026-12-09T09:00:00+08:00',
       },
       growth: {
         current: 2.1,
         previous: 1.9,
         source: 'Example Statistics Office release',
+        publicationTime: '2026-12-01T09:00:00+08:00',
         asOf: '2026-12-09T09:00:00+08:00',
       },
       credit: {
         current: 5.2,
         previous: 5.4,
         source: 'Example Central Bank release',
+        publicationTime: '2026-12-01T09:00:00+08:00',
         asOf: '2026-12-09T09:00:00+08:00',
       },
     },
@@ -142,8 +146,8 @@ function monthlyInput(overrides = {}) {
     },
     tape: {
       current: [
-        { instrument: 'S&P 500', value: 5123.45, driver: 'Policy rates and money' },
-        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks' },
+        { instrument: 'S&P 500', value: 5123.45, driver: 'Policy rates and money', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
       ],
       previous: [
         { instrument: 'S&P 500', value: 5090.0 },
@@ -353,5 +357,174 @@ test('the rendered monthly artifact passes the shared static gate', () => {
     assert.match(result.stdout, /OK/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+function splitMonthlyCells(line) {
+  const cells = [];
+  let current = '';
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (character === '\\' && index + 1 < line.length) {
+      current += line[index + 1];
+      index += 1;
+      continue;
+    }
+    if (character === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  cells.push(current.trim());
+  return cells.filter((cell, position, all) => !(cell === '' && (position === 0 || position === all.length - 1)));
+}
+
+function sectionTables(markdown) {
+  const sections = new Map();
+  let heading = null;
+  let buffer = [];
+  for (const line of markdown.split('\n')) {
+    const match = line.match(/^##\s+(.+?)\s*$/);
+    if (match) {
+      if (heading !== null) sections.set(heading, buffer);
+      heading = match[1].trim();
+      buffer = [];
+    } else if (heading !== null) {
+      buffer.push(line);
+    }
+  }
+  if (heading !== null) sections.set(heading, buffer);
+
+  const result = new Map();
+  for (const [name, lines] of sections) {
+    const tables = [];
+    let rows = [];
+    for (const line of lines) {
+      if (line.trim().startsWith('|')) {
+        rows.push(line.trim());
+        continue;
+      }
+      if (rows.length >= 2) tables.push(rows);
+      rows = [];
+    }
+    if (rows.length >= 2) tables.push(rows);
+    result.set(
+      name,
+      tables.map((block) => ({
+        header: splitMonthlyCells(block[0]),
+        rows: block.slice(2).map(splitMonthlyCells),
+      })),
+    );
+  }
+  return result;
+}
+
+function monthlyNumeric(cell) {
+  return /^[-+]?\d[\d,]*(?:\.\d+)?%?$/.test(String(cell).trim());
+}
+
+function assertMonthlySectionAttributed(markdown, heading, label) {
+  const tables = sectionTables(markdown).get(heading) ?? [];
+  assert.ok(tables.length > 0, `${label}: the ${heading} section renders a table`);
+  let numericTables = 0;
+  for (const table of tables) {
+    const numericRows = table.rows.filter((row) => row.some(monthlyNumeric));
+    if (numericRows.length === 0) continue;
+    numericTables += 1;
+    const sourceAt = table.header.findIndex((cell) => /source/i.test(cell));
+    const publishedAt = table.header.findIndex((cell) => /publish/i.test(cell));
+    const asOfAt = table.header.findIndex((cell) => /as[\s-]?of/i.test(cell));
+    assert.ok(sourceAt >= 0, `${label}: ${heading} carries a Source column`);
+    assert.ok(publishedAt >= 0, `${label}: ${heading} carries a Published column`);
+    assert.ok(asOfAt >= 0, `${label}: ${heading} carries an As of column`);
+    for (const row of numericRows) {
+      for (const [column, name] of [
+        [sourceAt, 'source'],
+        [publishedAt, 'publication'],
+        [asOfAt, 'as-of'],
+      ]) {
+        const value = String(row[column] ?? '').trim();
+        assert.ok(
+          value.length > 0 && !/^[-—–]$/.test(value),
+          `${label}: ${heading} numeric row carries its ${name} (got "${value}")`,
+        );
+      }
+    }
+  }
+  assert.ok(numericTables > 0, `${label}: ${heading} contains at least one numeric figure table`);
+}
+
+test('the monthly regime check and comparisons attribute every numeric figure (A-2)', () => {
+  const attributed = {
+    current: 5123.45,
+    driver: 'Asset prices',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+  };
+  const rendered = renderArtifact(
+    artifact({
+      regime: {
+        policyStance: {
+          current: 4.5,
+          previous: 4.75,
+          source: 'Example Central Bank statement',
+          publicationTime: '2026-12-01T09:00:00+08:00',
+          asOf: '2026-12-01T09:00:00+08:00',
+        },
+        inflation: {
+          current: 2.8,
+          previous: 3.0,
+          source: 'Example Statistics Office release',
+          publicationTime: '2026-12-01T09:00:00+08:00',
+          asOf: '2026-12-01T09:00:00+08:00',
+        },
+        growth: {
+          current: 2.1,
+          previous: 1.9,
+          source: 'Example Statistics Office release',
+          publicationTime: '2026-12-01T09:00:00+08:00',
+          asOf: '2026-12-01T09:00:00+08:00',
+        },
+        credit: {
+          current: 5.2,
+          previous: 5.4,
+          source: 'Example Central Bank release',
+          publicationTime: '2026-12-01T09:00:00+08:00',
+          asOf: '2026-12-01T09:00:00+08:00',
+        },
+      },
+      tape: {
+        current: [{ instrument: 'S&P 500', value: 5123.45, driver: 'Asset prices', ...attributed }],
+        previous: [{ instrument: 'S&P 500', value: 5090.0 }],
+      },
+      trend: {
+        month: MONTH_KEY,
+        domains: DOMAINS,
+        items: [],
+        history: [
+          { series: 'S&P 500', month: '2026-11', value: 5090.0 },
+          { series: 'S&P 500', month: MONTH_KEY, value: 5123.45 },
+        ],
+        decisions: [],
+        expectations: [],
+      },
+    }),
+  );
+
+  assertMonthlySectionAttributed(rendered.markdown, 'Regime check', 'monthly');
+  assertMonthlySectionAttributed(rendered.markdown, 'Month-over-month comparison', 'monthly');
+  // The trend and expectation view carries no numeric cells today; if it does,
+  // they must be attributed like any other figure.
+  const trendTables = sectionTables(rendered.markdown).get('Trend and expectation view') ?? [];
+  for (const table of trendTables) {
+    const numericRows = table.rows.filter((row) => row.some(monthlyNumeric));
+    if (numericRows.length === 0) continue;
+    assert.ok(table.header.some((cell) => /source/i.test(cell)), 'trend view: numeric rows carry a Source column');
+    assert.ok(table.header.some((cell) => /publish/i.test(cell)), 'trend view: numeric rows carry a Published column');
+    assert.ok(table.header.some((cell) => /as[\s-]?of/i.test(cell)), 'trend view: numeric rows carry an As of column');
   }
 });

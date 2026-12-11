@@ -12,7 +12,7 @@ The settling source is a named public source that can be consulted without break
 
 The resolution time is the moment by which that source is expected to publish the outcome (A.3).
 
-The confidence is the stated probability of the proposition, and it is a number from zero to 95 per cent inclusive (FR-21, 9.8).
+The confidence is the stated probability of the proposition, stored canonically as a probability from 0 to 0.95 inclusive and rendered as a whole percent in artifacts (0.7 renders as 70 per cent) (FR-21, 9.8, S-2).
 
 The reasoning is the reader's own written account at claim time, and it is recorded before the outcome is known (FR-21).
 

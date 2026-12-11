@@ -36,8 +36,18 @@ function showTime(value) {
  */
 function claimText(entry) {
   if (entry === null || typeof entry !== 'object') return String(entry);
-  const settled = entry.settled === true || entry.settled === 'yes' ? 'yes' : 'no';
-  return `Claim: ${entry.proposition ?? ''} · Confidence: ${entry.confidence}% · Settled: ${settled} · Lesson: ${entry.lesson ?? ''}`;
+  // Two shapes converge here. The projected daily entry carries a whole-percent
+  // confidence and a settled flag; a practice claim record carries the
+  // canonical stored confidence as a probability in [0, 0.95] plus its state.
+  // The artifact contract fixes the line as whole percent and yes|no (S-2).
+  const isClaimRecord = entry.state !== undefined || entry.kind === 'claim';
+  const confidence =
+    isClaimRecord && typeof entry.confidence === 'number'
+      ? Math.round(entry.confidence * 100)
+      : entry.confidence;
+  const settled =
+    entry.state === 'settled' || entry.settled === true || entry.settled === 'yes' ? 'yes' : 'no';
+  return `Claim: ${entry.proposition ?? ''} · Confidence: ${confidence}% · Settled: ${settled} · Lesson: ${entry.lesson ?? ''}`;
 }
 
 /** The family's green/amber state accents for a market status. */
@@ -114,7 +124,9 @@ function linkMarkdown(label, url) {
 
 function markdownTable(headers, rows) {
   const lines = [];
-  lines.push(`| ${headers.map((header) => tableText(header)).join(' | ')} |`);
+  // Headers are renderer-generated labels, not untrusted text; only the data
+  // cells need the inline/pipe escaping.
+  lines.push(`| ${headers.join(' | ')} |`);
   lines.push(`| ${headers.map(() => '---').join(' | ')} |`);
   for (const row of rows) lines.push(`| ${row.map((cell) => tableText(cell)).join(' | ')} |`);
   return lines.join('\n');
@@ -278,13 +290,14 @@ function monthlyRegimeLines(section) {
     `Covered month: ${inlineText(section.month)}; compared with ${inlineText(section.previousMonth)}.`,
     '',
     markdownTable(
-      ['Dimension', 'Current', 'Previous', 'Change', 'Source', 'As of'],
+      ['Dimension', 'Current', 'Previous', 'Change', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.entries.map((entry) => [
         entry.dimension,
         showValue(entry.current),
         showValue(entry.previous),
         showValue(entry.change),
         showValue(entry.source),
+        showTime(entry.publicationTime),
         showTime(entry.asOf),
       ]),
     ),
@@ -298,13 +311,16 @@ function monthlyTrendLines(section) {
     if (view.market) {
       lines.push(
         markdownTable(
-          ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate'],
+          ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
           view.series.map((entry) => [
             entry.series,
             showValue(entry.direction),
             entry.regimeLabel,
             entry.shifted ? 'yes' : 'no',
             baseRateCell(entry.baseRate),
+            showValue(view.attribution?.source),
+            showTime(view.attribution?.publicationTime),
+            showTime(view.attribution?.asOf),
           ]),
         ),
       );
@@ -336,7 +352,7 @@ function monthlyComparisonLines(section) {
     `Covered month: ${inlineText(section.month)}; previous month: ${inlineText(section.previousMonth)}.`,
     '',
     markdownTable(
-      ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver'],
+      ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.rows.map((row) => [
         row.instrument,
         showValue(row.previousValue),
@@ -344,6 +360,9 @@ function monthlyComparisonLines(section) {
         showValue(row.change),
         showValue(row.direction),
         showValue(row.driver),
+        showValue(row.source),
+        showTime(row.publicationTime),
+        showTime(row.asOf),
       ]),
     ),
     '',
@@ -487,13 +506,14 @@ function renderMonthlyArtifact(artifact) {
 
   const regimeSection = sections['Regime check'];
   const regimeHtml = `<p>Covered month: ${escapeHtml(regimeSection.month)}; compared with ${escapeHtml(regimeSection.previousMonth)}.</p>${htmlTable(
-    ['Dimension', 'Current', 'Previous', 'Change', 'Source', 'As of'],
+    ['Dimension', 'Current', 'Previous', 'Change', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     regimeSection.entries.map((entry) => [
       entry.dimension,
       showValue(entry.current),
       showValue(entry.previous),
       showValue(entry.change),
       showValue(entry.source),
+      showTime(entry.publicationTime),
       showTime(entry.asOf),
     ]),
   )}`;
@@ -505,13 +525,16 @@ function renderMonthlyArtifact(artifact) {
       if (view.market) {
         parts.push(
           htmlTable(
-            ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate'],
+            ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
             view.series.map((entry) => [
               entry.series,
               showValue(entry.direction),
               entry.regimeLabel,
               entry.shifted ? 'yes' : 'no',
               baseRateCell(entry.baseRate),
+              showValue(view.attribution?.source),
+              showTime(view.attribution?.publicationTime),
+              showTime(view.attribution?.asOf),
             ]),
           ),
         );
@@ -542,7 +565,7 @@ function renderMonthlyArtifact(artifact) {
 
   const comparisonSection = sections['Month-over-month comparison'];
   const comparisonHtml = `<p>Covered month: ${escapeHtml(comparisonSection.month)}; previous month: ${escapeHtml(comparisonSection.previousMonth)}.</p>${htmlTable(
-    ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver'],
+    ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     comparisonSection.rows.map((row) => [
       row.instrument,
       showValue(row.previousValue),
@@ -550,6 +573,9 @@ function renderMonthlyArtifact(artifact) {
       showValue(row.change),
       showValue(row.direction),
       showValue(row.driver),
+      showValue(row.source),
+      showTime(row.publicationTime),
+      showTime(row.asOf),
     ]),
   )}<p>Drivers: ${escapeHtml(
     comparisonSection.drivers.length === 0 ? 'none recorded' : comparisonSection.drivers.join('; '),
@@ -809,7 +835,7 @@ function weeklyComparisonLines(section) {
     `Covered week: ${inlineText(showValue(section.week?.start))} to ${inlineText(showValue(section.week?.end))}; previous week: ${inlineText(showValue(section.previousWeek?.start))} to ${inlineText(showValue(section.previousWeek?.end))}.`,
     '',
     markdownTable(
-      ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver'],
+      ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.rows.map((row) => [
         row.instrument,
         showValue(row.previousValue),
@@ -817,6 +843,9 @@ function weeklyComparisonLines(section) {
         showValue(row.change),
         showValue(row.direction),
         showValue(row.driver),
+        showValue(row.source),
+        showTime(row.publicationTime),
+        showTime(row.asOf),
       ]),
     ),
     '',
@@ -953,7 +982,7 @@ function weeklyComparisonHtml(section) {
       ? 'none'
       : `${section.moved.map(inlineText).join('; ')} (${section.movedCount} of ${section.rows.length})`;
   return `<p>Covered week: ${escapeHtml(showValue(section.week?.start))} to ${escapeHtml(showValue(section.week?.end))}; previous week: ${escapeHtml(showValue(section.previousWeek?.start))} to ${escapeHtml(showValue(section.previousWeek?.end))}.</p>${htmlTable(
-    ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver'],
+    ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     section.rows.map((row) => [
       row.instrument,
       showValue(row.previousValue),
@@ -961,6 +990,9 @@ function weeklyComparisonHtml(section) {
       showValue(row.change),
       showValue(row.direction),
       showValue(row.driver),
+      showValue(row.source),
+      showTime(row.publicationTime),
+      showTime(row.asOf),
     ]),
   )}<p>Moved beyond normal range: ${escapeHtml(movedText)}.</p><p>Drivers: ${escapeHtml(
     section.drivers.length === 0 ? 'none recorded' : section.drivers.join('; '),

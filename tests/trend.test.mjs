@@ -31,16 +31,15 @@
  *   }
  *     `month` is `YYYY-MM`; `decisions` are recorded policy-rate decisions
  *     `{ area, month, action: 'raise' | 'cut' | 'hold', guidance? }`. A raise
- *     is tightening, a cut easing, a hold neutral; a month without a decision
- *     inherits the previous month's label. A raise or cut assigns its label
- *     whether or not the record also carries guidance: the guidance text is
- *     never read for a direction, so it neither creates nor changes a label,
- *     and a record is not dropped merely because it carries guidance. A hold
- *     record that carries guidance is a guidance statement and takes no part
- *     in assigning the label; a decision record without a recognised action is
- *     ignored. `shifted` is true exactly when a decision month's label differs
- *     from the previous month's. `inherited` is true for a month with no
- *     decision of its own.
+ *     is tightening, a cut easing and a hold neutral; a month without a
+ *     decision inherits the previous month's label. A raise, cut or hold
+ *     assigns its label whether or not the record also carries guidance: the
+ *     guidance text is never read for a direction, so it neither creates nor
+ *     changes a label, and a hold record is a policy-rate decision (neutral),
+ *     never a decision to ignore (A-5). A decision record without a recognised
+ *     action is ignored. `shifted` is true exactly when a decision month's
+ *     label differs from the previous month's. `inherited` is true for a month
+ *     with no decision of its own.
  *
  *   regimeLabelForSeries({ decisions = [], series, month }) -> same, plus
  *     `series`; it resolves the series' area through regimeAreaForSeries.
@@ -269,16 +268,23 @@ test('a series has shifted when its label differs from the previous month', () =
 });
 
 test('guidance language neither creates nor changes a label', () => {
+  // A hold that carries guidance is still a recorded policy-rate decision: the
+  // month is neutral and is not inherited. The guidance direction is never
+  // read, and a record with guidance but no policy-rate action creates no
+  // label at all (the month inherits the previous one).
   const decisions = [
     decision({ area: 'USD', month: '2026-10', action: 'hold', guidance: 'expects to cut' }),
-    decision({ area: 'USD', month: '2026-11', guidance: 'will cut next meeting' }),
+    { area: 'USD', month: '2026-11', guidance: 'will cut next meeting' },
   ];
   const october = TREND.regimeLabel({ decisions, area: 'USD', month: '2026-10' });
   const november = TREND.regimeLabel({ decisions, area: 'USD', month: '2026-11' });
 
-  assert.equal(october.label, 'neutral');
-  assert.equal(november.label, 'neutral');
-  assert.equal(november.inherited, true);
+  assert.equal(october.label, 'neutral', 'a hold is neutral, not the guidance direction');
+  assert.equal(october.inherited, false, 'the hold month has its own decision');
+  assert.equal(october.decision.action, 'hold');
+
+  assert.equal(november.label, 'neutral', 'a guidance-only record creates no label');
+  assert.equal(november.inherited, true, 'the month inherits the previous neutral label');
   assert.equal(november.decision, null);
 });
 
@@ -324,11 +330,10 @@ test('a cut carrying guidance still shifts the label under a differing prior lab
   assert.equal(october.decision.action, 'cut');
 });
 
-test('a hold carrying guidance leaves the label inherited and unchanged', () => {
-  // The existing guidance case, made explicit under a differing prior label:
-  // the guidance text alone never creates a label, so a guidance-bearing hold
-  // inherits the prior label rather than becoming a neutral decision of its
-  // own. This guards the ruling RL-24 boundary the correction must preserve.
+test('a hold carrying guidance is a neutral decision under a differing prior label (A-5)', () => {
+  // A hold is a policy-rate decision: 9.8 assigns neutral to it whether or not
+  // it carries guidance. The guidance text is never read for a direction, but
+  // it does not make the hold record disappear from the sequence.
   const decisions = [
     decision({ area: 'USD', month: '2026-09', action: 'raise' }),
     decision({
@@ -340,11 +345,11 @@ test('a hold carrying guidance leaves the label inherited and unchanged', () => 
   ];
   const october = TREND.regimeLabel({ decisions, area: 'USD', month: '2026-10' });
 
-  assert.equal(october.label, 'tightening');
+  assert.equal(october.label, 'neutral');
   assert.equal(october.previousLabel, 'tightening');
-  assert.equal(october.shifted, false);
-  assert.equal(october.inherited, true);
-  assert.equal(october.decision, null);
+  assert.equal(october.shifted, true);
+  assert.equal(october.inherited, false);
+  assert.equal(october.decision.action, 'hold');
 });
 
 test('each series maps to its home currency area, with China for Hong Kong and USD for commodities', () => {
@@ -765,4 +770,24 @@ test('a flat current month keeps its flat wording and does not blame a missing p
   assert.match(cause, /flat/i);
   assert.doesNotMatch(cause, /previous[\s-]month/i);
   assert.doesNotMatch(result.statement, LOW_COUNT_CLAIM);
+});
+
+
+test('a September cut and an October hold carrying guidance is a neutral shift (A-5)', () => {
+  const decisions = [
+    decision({ area: 'USD', month: '2026-09', action: 'cut' }),
+    decision({
+      area: 'USD',
+      month: '2026-10',
+      action: 'hold',
+      guidance: 'The committee expects to ease later this year.',
+    }),
+  ];
+  const october = TREND.regimeLabel({ decisions, area: 'USD', month: '2026-10' });
+
+  assert.equal(october.label, 'neutral', 'the hold month is neutral');
+  assert.equal(october.previousLabel, 'easing', 'September was easing');
+  assert.equal(october.shifted, true, 'the label shifted from easing to neutral');
+  assert.equal(october.inherited, false, 'the month has its own hold decision');
+  assert.equal(october.decision.action, 'hold');
 });

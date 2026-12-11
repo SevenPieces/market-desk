@@ -43,12 +43,31 @@ const IMPERATIVE_ACTION =
 const SETTLED_FACT_PHRASES =
   /\b(?:has been confirmed|is confirmed|confirmed that|settled fact|settled that)\b/i;
 
-// Adapted from the family renderer's cell splitter; see reuse.md (same splitting keeps table checks consistent).
+// Escape-aware cell splitter: the renderer escapes a literal pipe inside a cell
+// as `\|`, so split only on unescaped pipes and unescape the value. A raw split
+// would let a pipe in one cell shift the columns and hide a bare figure.
 function cellsOf(line) {
   let text = line.trim();
   if (text.startsWith('|')) text = text.slice(1);
-  if (text.endsWith('|')) text = text.slice(0, -1);
-  return text.split('|').map((cell) => cell.trim());
+  if (text.endsWith('|') && !text.endsWith('\\|')) text = text.slice(0, -1);
+  const cells = [];
+  let current = '';
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '\\' && text[index + 1] === '|') {
+      current += '|';
+      index += 1;
+      continue;
+    }
+    if (character === '|') {
+      cells.push(current);
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  cells.push(current);
+  return cells.map((cell) => cell.trim());
 }
 
 function tableBlocks(lines) {
@@ -174,23 +193,37 @@ function checkCorrections(correctionDue, sections) {
   return [];
 }
 
+/**
+ * The figure tables: any table that measures market series or regime data
+ * (instrument/series/dimension columns, or the market summary's Value column).
+ * A derived-statistics table (calibration counts, hit rates) is not a figure
+ * table and needs no attribution.
+ */
+function isFigureTable(header) {
+  return header.some(
+    (cell) => /\b(?:instrument|series|dimension)\b/i.test(cell) || /^value$/i.test(cell.trim()),
+  );
+}
+
 /** Every numeric figure row carries its source, publication and as-of cells. */
 function checkFigures(lines) {
   const problems = [];
   for (const block of tableBlocks(lines)) {
     if (block.length < 2) continue;
     const header = cellsOf(block[0]);
-    const valueAt = headerIndex(header, 'value');
-    if (valueAt < 0) continue;
+    if (!isFigureTable(header)) continue;
     const statusAt = headerIndex(header, 'status');
     const sourceAt = headerIndex(header, 'source');
     const publishedAt = headerIndex(header, 'published');
     const asOfAt = headerIndex(header, 'as of');
+    if (sourceAt < 0 || publishedAt < 0 || asOfAt < 0) {
+      problems.push('bare-figure (missing-attribution-columns)');
+      continue;
+    }
     for (const line of block.slice(2)) {
       const cells = cellsOf(line);
       if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
-      const value = cells[valueAt] ?? '';
-      if (!isNumericCell(value)) continue;
+      if (!cells.some((cell) => isNumericCell(cell))) continue;
       const status = statusAt >= 0 ? (cells[statusAt] ?? '').trim().toLowerCase() : '';
       if (status === 'unavailable') continue;
       for (const [index, name] of [
@@ -198,7 +231,7 @@ function checkFigures(lines) {
         [publishedAt, 'published'],
         [asOfAt, 'as of'],
       ]) {
-        if (index < 0 || isBlankAttribution(cells[index] ?? '')) {
+        if (isBlankAttribution(cells[index] ?? '')) {
           problems.push(`bare-figure (${name})`);
           break;
         }

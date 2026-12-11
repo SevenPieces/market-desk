@@ -335,3 +335,41 @@ test('spaced "sell off" and a post-positive "carried forward: none" are not fals
     'an affirmative carried-forward item still fails',
   );
 });
+
+
+test('the validator rejects a numeric figure table with missing or blank attribution (A-2)', () => {
+  const noColumns = `${dailySample()}\n| Instrument | Previous | Current | Change |\n|---|---|---|---|\n| S&P 500 | 98 | 100 | 2 |\n`;
+  assertRejected(runCheck(noColumns), 'a numeric comparison table with no attribution columns');
+
+  const blankColumns = `${dailySample()}\n| Instrument | Previous | Current | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| S&P 500 | 98 | 100 | 2 | — | — | — |\n`;
+  assertRejected(runCheck(blankColumns), 'a numeric comparison table with blank attribution cells');
+
+  const attributed = `${dailySample()}\n| Instrument | Previous | Current | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| S&P 500 | 98 | 100 | 2 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |\n`;
+  assertAccepted(runCheck(attributed), 'a numeric comparison table with attribution');
+});
+
+test('the six shipped example artifacts still pass the attribution gate (A-2)', () => {
+  const examplesDir = fileURLToPath(new URL('../examples/', import.meta.url));
+  const files = [
+    'sample-bilingual.md',
+    'sample-daily.md',
+    'sample-monthly.md',
+    'sample-quarterly.md',
+    'sample-weekly.md',
+    'sample-yearly.md',
+  ].map((name) => path.join(examplesDir, name));
+  const result = spawnSync(process.execPath, [CLI_PATH, '--check', ...files], { encoding: 'utf8' });
+  assert.equal(result.status, 0, `the updated examples must pass: ${result.stdout}${result.stderr}`);
+  assert.equal((result.stdout.match(/^OK /gm) ?? []).length, 6);
+});
+
+test('an escaped pipe cannot hide a bare figure from the attribution check (A-3)', () => {
+  const header = '| Figure | Value | Unit | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|';
+  const bare = `${dailySample()}\n${header}\n| CPI | 2.4 | percent \\| core \\| headline \\| trimmed | — | — | — |\n`;
+  const rejected = runCheck(bare);
+  assertRejected(rejected, 'an escaped-pipe unit with a bare figure');
+  assert.match(rejected.stdout, /bare-figure/, 'the problem names the bare figure');
+
+  const attributed = `${dailySample()}\n${header}\n| CPI | 2.4 | percent \\| core | Example Statistics Office | 2026-12-09 07:00 | 2026-12-09 07:00 |\n`;
+  assertAccepted(runCheck(attributed), 'a valid escaped-pipe row with attribution');
+});
