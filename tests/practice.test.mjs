@@ -1292,3 +1292,109 @@ test('a rehearsal answer cannot bypass the two-claims-a-week limit (H-25)', () =
   assert.equal(second.becameClaim, true, 'the second claim in the week is accepted');
   assert.equal(second.claim.state, 'active');
 });
+
+test('a non-scalar revision is refused on every settlement path (NEW-26)', () => {
+  for (const revisedFrom of [{ figure: '3.1' }, [3.1], false]) {
+    const label = JSON.stringify(revisedFrom);
+
+    const settled = PRACTICE.settleClaim({
+      claim: acceptedClaim({ id: 'claim-re' }),
+      now: RUN_START,
+      reading: published(),
+    }).claim;
+
+    const re = PRACTICE.reSettleClaim({
+      claim: settled,
+      revisionReported: true,
+      now: addDays(RUN_START, 2),
+      reading: published({ value: '3.2 per cent', revisedFrom }),
+    });
+    assert.equal(re.resettled, false, `reSettleClaim refuses ${label}`);
+    assert.equal(re.reason, 'revision_not_scalar');
+    assert.equal((re.amendments ?? []).length, 0, `reSettleClaim writes no amendment for ${label}`);
+    assert.equal(re.claim.state, 'settled', 'the settled claim is unchanged');
+
+    const opened = PRACTICE.settleClaim({
+      claim: acceptedClaim({ id: 'claim-open' }),
+      now: RUN_START,
+      reading: { status: 'ambiguous', reason: 'two figures' },
+    }).claim;
+    const resolvedOpen = PRACTICE.resolveOpenOutcome({
+      claim: opened,
+      confirmed: true,
+      now: addDays(RUN_START, 2),
+      reading: published({ revisedFrom }),
+    });
+    assert.equal(resolvedOpen.resolved, false, `resolveOpenOutcome refuses ${label}`);
+    assert.equal(resolvedOpen.reason, 'revision_not_scalar');
+    assert.equal(resolvedOpen.claim.state, 'open outcome', 'the open outcome is unchanged');
+    assert.equal(resolvedOpen.claim.amendments.length, 0, `resolveOpenOutcome writes no amendment for ${label}`);
+
+    const disputed = PRACTICE.disputeClaim({
+      claim: settled,
+      evidence: { ...EVIDENCE },
+      now: addDays(RUN_START, 1),
+    }).claim;
+    const resolvedDispute = PRACTICE.resolveDispute({
+      claim: disputed,
+      sourceConfirms: true,
+      now: addDays(RUN_START, 2),
+      reading: published({ revisedFrom }),
+    });
+    assert.equal(resolvedDispute.resolved, false, `resolveDispute refuses ${label}`);
+    assert.equal(resolvedDispute.reason, 'revision_not_scalar');
+    assert.equal(resolvedDispute.claim.state, 'disputed', 'the disputed claim is unchanged');
+    assert.equal(resolvedDispute.claim.amendments.length, 0, `resolveDispute writes no amendment for ${label}`);
+  }
+});
+
+test('numeric and string revisions still settle on every settlement path with one amendment (NEW-26)', () => {
+  for (const revisedFrom of [3.1, '3.1']) {
+    const label = String(revisedFrom);
+
+    const settled = PRACTICE.settleClaim({
+      claim: acceptedClaim({ id: `claim-re-${label}` }),
+      now: RUN_START,
+      reading: published(),
+    }).claim;
+    const re = PRACTICE.reSettleClaim({
+      claim: settled,
+      revisionReported: true,
+      now: addDays(RUN_START, 2),
+      reading: published({ value: '3.2 per cent', revisedFrom }),
+    });
+    assert.equal(re.resettled, true, `reSettleClaim settles the ${label} revision`);
+    assert.equal(re.amendments.length, 1, `reSettleClaim records one amendment for ${label}`);
+    assert.equal(String(re.amendments[0].previousVersion), '3.1');
+
+    const opened = PRACTICE.settleClaim({
+      claim: acceptedClaim({ id: `claim-open-${label}` }),
+      now: RUN_START,
+      reading: { status: 'ambiguous', reason: 'two figures' },
+    }).claim;
+    const resolvedOpen = PRACTICE.resolveOpenOutcome({
+      claim: opened,
+      confirmed: true,
+      now: addDays(RUN_START, 2),
+      reading: published({ revisedFrom }),
+    });
+    assert.equal(resolvedOpen.resolved, true, `resolveOpenOutcome settles the ${label} revision`);
+    assert.equal(resolvedOpen.claim.state, 'settled');
+    assert.equal(resolvedOpen.claim.amendments.length, 1, `resolveOpenOutcome records one amendment for ${label}`);
+
+    const disputed = PRACTICE.disputeClaim({
+      claim: settled,
+      evidence: { ...EVIDENCE },
+      now: addDays(RUN_START, 1),
+    }).claim;
+    const resolvedDispute = PRACTICE.resolveDispute({
+      claim: disputed,
+      sourceConfirms: true,
+      now: addDays(RUN_START, 2),
+      reading: published({ revisedFrom }),
+    });
+    assert.equal(resolvedDispute.resolved, true, `resolveDispute settles the ${label} revision`);
+    assert.equal(resolvedDispute.claim.state, 'settled');
+    assert.equal(resolvedDispute.claim.amendments.length, 1, `resolveDispute records one amendment for ${label}`);
+  }
+});

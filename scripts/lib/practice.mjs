@@ -103,6 +103,13 @@ function isRevisionFigure(value) {
   return hasText(value) || (typeof value === 'number' && Number.isFinite(value));
 }
 
+/** The refusal reason for a non-scalar revised figure, or null when it is fine. */
+function revisionProblem(reading) {
+  const revisedFrom = reading?.revisedFrom;
+  if (revisedFrom === undefined || revisedFrom === null) return null;
+  return isRevisionFigure(revisedFrom) ? null : 'revision_not_scalar';
+}
+
 function isPresentSource(source) {
   return source !== null && typeof source === 'object' && hasText(source.name);
 }
@@ -518,9 +525,8 @@ export function settleClaim({ claim, now, reading } = {}) {
   }
 
   if (read.status === 'published') {
-    if (read.revisedFrom !== undefined && read.revisedFrom !== null && !isRevisionFigure(read.revisedFrom)) {
-      return result(claim, 'refused', 'revision_not_scalar');
-    }
+    const problem = revisionProblem(read);
+    if (problem !== null) return result(claim, 'refused', problem);
     const version = isRevisionFigure(read.revisedFrom) ? 2 : 1;
     const applied = appliedSettlement(claim, read, now, version);
     return result(applied.claim, 'settled', null, {
@@ -576,6 +582,10 @@ export function resolveOpenOutcome({ claim, reading, confirmed = false, now } = 
     });
   }
   const version = (claim.settlement?.version ?? 0) + 1;
+  const problem = revisionProblem(read);
+  if (problem !== null) {
+    return Object.freeze({ resolved: false, claim, reason: problem });
+  }
   const applied = appliedSettlement(claim, read, now, version);
   return Object.freeze({
     resolved: true,
@@ -625,6 +635,15 @@ export function resolveDispute({ claim, sourceConfirms, reading = null, now } = 
 
   const read = frozenReading(reading);
   if (sourceConfirms === true && read.status === 'published') {
+    const problem = revisionProblem(read);
+    if (problem !== null) {
+      return Object.freeze({
+        resolved: false,
+        claim,
+        status: claim.state,
+        reason: problem,
+      });
+    }
     const version = (claim.settlement?.version ?? 1) + 1;
     const applied = appliedSettlement(claim, read, now, version);
     return Object.freeze({
@@ -680,6 +699,18 @@ export function reSettleClaim({ claim, reading, revisionReported = false, now } 
       amendments: claim.amendments ?? Object.freeze([]),
       originalKept: true,
       reason: 'reading_not_published',
+    });
+  }
+
+  const problem = revisionProblem(read);
+  if (problem !== null) {
+    return Object.freeze({
+      resettled: false,
+      claim,
+      settlement: claim.settlement ?? null,
+      amendments: claim.amendments ?? Object.freeze([]),
+      originalKept: true,
+      reason: problem,
     });
   }
 

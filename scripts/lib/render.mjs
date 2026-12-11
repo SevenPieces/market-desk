@@ -50,11 +50,69 @@ function statusClass(status) {
   return 'status status-dim';
 }
 
+/**
+ * A link target that is safe to place in an `href` (FR-1, S-3): an absolute
+ * `http:`/`https:` URL or a relative/path value only. A `javascript:`, `data:`,
+ * `file:`, `vbscript:` or any other scheme is not a link and renders as text.
+ */
+function safeHref(value) {
+  const url = String(value ?? '').trim();
+  if (url === '') return null;
+  if (/[\u0000-\u0020]/u.test(url)) return null;
+  if (/^https?:\/\//i.test(url)) return url;
+  if (/^(?:\/|\.\/|\.\.\/|#)/.test(url)) return url;
+  if (/^[a-zA-Z0-9._~][a-zA-Z0-9._~/-]*$/u.test(url) && !url.includes(':')) return url;
+  return null;
+}
+
+/** An HTML anchor when the target is safe, otherwise the plain outlet name. */
+function anchorHtml(label, url) {
+  const href = safeHref(url);
+  if (href === null) return escapeHtml(label);
+  return `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
+}
+
+/**
+ * Untrusted inline text for the Markdown artifact: one line only, with angle
+ * brackets escaped so source-controlled text cannot open raw HTML or start a
+ * heading/structure line (FR-28, NFR-2).
+ */
+function inlineText(value) {
+  return String(value ?? '')
+    .replace(/\r\n|\r|\n/g, ' ')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/** Untrusted text inside a Markdown table cell: pipes are escaped too. */
+function tableText(value) {
+  return inlineText(value).replace(/\|/g, '\\|');
+}
+
+/** Untrusted block prose (a blockquote): angle brackets escaped, newlines kept. */
+function blockText(value) {
+  return String(value ?? '')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/** A Markdown link when the target is safe, otherwise the plain label text. */
+function markdownLink(label, url) {
+  const href = safeHref(url);
+  return href === null ? inlineText(label) : `[${inlineText(label)}](${href})`;
+}
+
+function linkMarkdown(label, url) {
+  return url === null || url === undefined || String(url).trim() === ''
+    ? inlineText(label)
+    : `${inlineText(label)} — ${inlineText(url)}`;
+}
+
 function markdownTable(headers, rows) {
   const lines = [];
-  lines.push(`| ${headers.join(' | ')} |`);
+  lines.push(`| ${headers.map((header) => tableText(header)).join(' | ')} |`);
   lines.push(`| ${headers.map(() => '---').join(' | ')} |`);
-  for (const row of rows) lines.push(`| ${row.join(' | ')} |`);
+  for (const row of rows) lines.push(`| ${row.map((cell) => tableText(cell)).join(' | ')} |`);
   return lines.join('\n');
 }
 
@@ -79,24 +137,24 @@ function marketRows(artifact) {
 
 function listOrNone(values, format = (value) => String(value)) {
   if (!Array.isArray(values) || values.length === 0) return ['- none due'];
-  return values.map((value) => `- ${format(value)}`);
+  return values.map((value) => `- ${inlineText(format(value))}`);
 }
 
 function itemMarkdown(item, index) {
   const mark = item.mark === 'follow_up' ? 'Follow-up' : 'New';
-  const lines = [`### ${index + 1}. ${item.headline} — ${mark}`, ''];
-  lines.push(`- Domain: ${item.domain}`);
+  const lines = [`### ${index + 1}. ${inlineText(item.headline)} — ${mark}`, ''];
+  lines.push(`- Domain: ${inlineText(item.domain)}`);
   lines.push(`- Mark: ${mark}`);
-  if (item.followsUp) lines.push(`- Follows up: ${item.followsUp}`);
-  lines.push(`- Published: ${showTime(item.publicationTime)} (Asia/Shanghai)`);
-  lines.push(`- As of: ${showTime(item.asOf)} (Asia/Shanghai)`);
+  if (item.followsUp) lines.push(`- Follows up: ${inlineText(item.followsUp)}`);
+  lines.push(`- Published: ${inlineText(showTime(item.publicationTime))} (Asia/Shanghai)`);
+  lines.push(`- As of: ${inlineText(showTime(item.asOf))} (Asia/Shanghai)`);
   if (item.primary) {
-    lines.push(`- Source: ${item.primary.outlet} — ${item.primary.url}`);
+    lines.push(`- Source: ${linkMarkdown(item.primary.outlet, item.primary.url)}`);
   }
   if (item.corroboration && item.corroboration.length > 0) {
     lines.push(
       `- Corroboration: ${item.corroboration
-        .map((report) => `${report.outlet} — ${report.url}`)
+        .map((report) => linkMarkdown(report.outlet, report.url))
         .join('; ')}`,
     );
   }
@@ -108,7 +166,7 @@ function itemMarkdown(item, index) {
     ['status', 'Status'],
     ['spineConcept', 'Spine concept'],
   ]) {
-    if (item[field]) lines.push(`- ${label}: ${item[field]}`);
+    if (item[field]) lines.push(`- ${label}: ${inlineText(item[field])}`);
   }
   lines.push('- Explanation: withheld until attempted');
   if (item.figures && item.figures.length > 0) {
@@ -117,12 +175,12 @@ function itemMarkdown(item, index) {
       markdownTable(
         ['Figure', 'Value', 'Unit', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
         item.figures.map((figure) => [
-          figure.label,
-          showValue(figure.value),
-          showValue(figure.unit),
-          figure.source,
-          showTime(figure.publicationTime),
-          showTime(figure.asOf),
+          tableText(figure.label),
+          tableText(showValue(figure.value)),
+          tableText(showValue(figure.unit)),
+          tableText(figure.source),
+          tableText(showTime(figure.publicationTime)),
+          tableText(showTime(figure.asOf)),
         ]),
       ),
     );
@@ -146,17 +204,12 @@ function itemHtml(item, index) {
   );
   if (item.primary) {
     fields.push(
-      `<li><strong>Source:</strong> <a href="${escapeHtml(item.primary.url)}">${escapeHtml(
-        item.primary.outlet,
-      )}</a></li>`,
+      `<li><strong>Source:</strong> ${anchorHtml(item.primary.outlet, item.primary.url)}</li>`,
     );
   }
   if (item.corroboration && item.corroboration.length > 0) {
     const links = item.corroboration
-      .map(
-        (report) =>
-          `<a href="${escapeHtml(report.url)}">${escapeHtml(report.outlet)}</a>`,
-      )
+      .map((report) => anchorHtml(report.outlet, report.url))
       .join('; ');
     fields.push(`<li><strong>Corroboration:</strong> ${links}</li>`);
   }
@@ -194,7 +247,7 @@ function itemHtml(item, index) {
 
 function correctionsMarkdown(corrections) {
   if (!Array.isArray(corrections) || corrections.length === 0) return [];
-  return ['', '## Corrections', '', ...corrections.map((entry) => `- ${entry}`)];
+  return ['', '## Corrections', '', ...corrections.map((entry) => `- ${inlineText(entry)}`)];
 }
 
 function correctionsHtml(corrections) {
@@ -218,7 +271,7 @@ function expectationLine(entry) {
 
 function monthlyRegimeLines(section) {
   return [
-    `Covered month: ${section.month}; compared with ${section.previousMonth}.`,
+    `Covered month: ${inlineText(section.month)}; compared with ${inlineText(section.previousMonth)}.`,
     '',
     markdownTable(
       ['Dimension', 'Current', 'Previous', 'Change', 'Source', 'As of'],
@@ -237,7 +290,7 @@ function monthlyRegimeLines(section) {
 function monthlyTrendLines(section) {
   const lines = [];
   for (const view of section.views) {
-    lines.push(`### ${view.domain}`, '');
+    lines.push(`### ${inlineText(view.domain)}`, '');
     if (view.market) {
       lines.push(
         markdownTable(
@@ -254,20 +307,20 @@ function monthlyTrendLines(section) {
     } else {
       const [entry] = view.series;
       lines.push(
-        `- Item count this month: ${showValue(entry.count)}; direction: ${showValue(entry.direction)}.`,
-        `- Regime label: ${entry.regimeLabel}; previous: ${entry.previousLabel}; shifted: ${entry.shifted ? 'yes' : 'no'}.`,
-        `- Base rate: ${entry.baseRate.statement}`,
+        `- Item count this month: ${inlineText(showValue(entry.count))}; direction: ${inlineText(showValue(entry.direction))}.`,
+        `- Regime label: ${inlineText(entry.regimeLabel)}; previous: ${inlineText(entry.previousLabel)}; shifted: ${entry.shifted ? 'yes' : 'no'}.`,
+        `- Base rate: ${inlineText(entry.baseRate.statement)}`,
       );
     }
     lines.push(
       '',
-      `- Uncertainty: ${view.uncertainty}`,
-      `- What would change it: ${view.whatWouldChangeIt}`,
+      `- Uncertainty: ${inlineText(view.uncertainty)}`,
+      `- What would change it: ${inlineText(view.whatWouldChangeIt)}`,
     );
     if (view.expectations.recorded === 0) {
       lines.push('- None was available for this domain.');
     } else {
-      for (const entry of view.expectations.entries) lines.push(expectationLine(entry));
+      for (const entry of view.expectations.entries) lines.push(inlineText(expectationLine(entry)));
     }
     lines.push('');
   }
@@ -276,7 +329,7 @@ function monthlyTrendLines(section) {
 
 function monthlyComparisonLines(section) {
   return [
-    `Covered month: ${section.month}; previous month: ${section.previousMonth}.`,
+    `Covered month: ${inlineText(section.month)}; previous month: ${inlineText(section.previousMonth)}.`,
     '',
     markdownTable(
       ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver'],
@@ -290,7 +343,7 @@ function monthlyComparisonLines(section) {
       ]),
     ),
     '',
-    `Drivers: ${section.drivers.length === 0 ? 'none recorded' : section.drivers.join('; ')}.`,
+    `Drivers: ${section.drivers.length === 0 ? 'none recorded' : section.drivers.map(inlineText).join('; ')}.`,
   ];
 }
 
@@ -304,7 +357,7 @@ function monthlyLearningLines(section) {
       section.deferredReoffers.length === 0
         ? 'none'
         : section.deferredReoffers
-            .map((entry) => `order ${entry.order} — ${entry.reason || 'reason not recorded'}`)
+            .map((entry) => `order ${entry.order} — ${inlineText(entry.reason || 'reason not recorded')}`)
             .join('; ')
     }.`,
   ];
@@ -317,7 +370,7 @@ function monthlyClaimsLines(section) {
   } else {
     for (const entry of section.entries) {
       lines.push(
-        `- ${entry.claimId} — ${showValue(entry.proposition)} — resolves ${showValue(entry.resolutionTime)} — settled by ${showValue(entry.settlingSource)}.`,
+        `- ${inlineText(entry.claimId)} — ${inlineText(showValue(entry.proposition))} — resolves ${inlineText(showValue(entry.resolutionTime))} — settled by ${inlineText(showValue(entry.settlingSource))}.`,
       );
     }
   }
@@ -353,15 +406,15 @@ function monthlyTransmissionLines(section) {
 
 function monthlyPracticeLines(section) {
   return [
-    `${section.statement} Tape instruments explained: ${section.tapeInstrumentsExplained}.`,
+    `${inlineText(section.statement)} Tape instruments explained: ${inlineText(section.tapeInstrumentsExplained)}.`,
   ];
 }
 
 function monthlyRevisionLines(section) {
   return [
-    `The reader wrote this model revision on ${showTime(section.asOf)}; it is stored as the ${section.record.kind} record, in state ${section.record.state}.`,
+    `The reader wrote this model revision on ${inlineText(showTime(section.asOf))}; it is stored as the ${inlineText(section.record.kind)} record, in state ${inlineText(section.record.state)}.`,
     '',
-    `> ${section.text}`,
+    `> ${blockText(section.text).split('\n').join('\n> ')}`,
   ];
 }
 
@@ -412,13 +465,13 @@ function renderMonthlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Monthly — ${date}`,
+    `# Market Desk — Monthly — ${inlineText(date)}`,
     '',
     '- Cadence: monthly',
-    `- Date: ${date}`,
-    `- Time zone: ${timeZone}`,
-    `- Generated: ${artifact.generatedAt ?? '—'}`,
-    `- Correction due: ${correctionDue}`,
+    `- Date: ${inlineText(date)}`,
+    `- Time zone: ${inlineText(timeZone)}`,
+    `- Generated: ${inlineText(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${inlineText(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -667,7 +720,7 @@ function weeklyClaimsLines(section) {
   } else {
     for (const entry of section.entries) {
       lines.push(
-        `- ${entry.claimId} — ${showValue(entry.proposition)} — outcome: ${outcomeWord(entry.outcome)} — lesson: ${entry.lessonEmpty ? 'none recorded' : entry.lesson}`,
+        `- ${inlineText(entry.claimId)} — ${inlineText(showValue(entry.proposition))} — outcome: ${outcomeWord(entry.outcome)} — lesson: ${inlineText(entry.lessonEmpty ? 'none recorded' : entry.lesson)}`,
       );
     }
   }
@@ -676,22 +729,22 @@ function weeklyClaimsLines(section) {
 
 function weeklyDeepTreatmentLines(section) {
   const lines = [
-    `Mechanism: ${showValue(section.mechanism)}`,
-    `Origin: ${showValue(section.origin)}`,
-    `Transmission: ${showValue(section.transmission)}`,
-    `Historical parallel: ${showValue(section.historicalParallel.period)} — ${showValue(section.historicalParallel.source)}`,
-    `Historical parallel detail: ${showValue(section.historicalParallel.description)}`,
-    `What would refute it: ${showValue(section.falsifier)}`,
+    `Mechanism: ${inlineText(showValue(section.mechanism))}`,
+    `Origin: ${inlineText(showValue(section.origin))}`,
+    `Transmission: ${inlineText(showValue(section.transmission))}`,
+    `Historical parallel: ${inlineText(showValue(section.historicalParallel.period))} — ${inlineText(showValue(section.historicalParallel.source))}`,
+    `Historical parallel detail: ${inlineText(showValue(section.historicalParallel.description))}`,
+    `What would refute it: ${inlineText(showValue(section.falsifier))}`,
     `Complete: ${section.complete ? 'yes' : 'no'}`,
   ];
   if (section.missing.length > 0) {
-    lines.push(`Missing parts: ${section.missing.join(', ')}.`);
+    lines.push(`Missing parts: ${section.missing.map(inlineText).join(', ')}.`);
   }
   return lines;
 }
 
 function weeklyCalendarLines(section) {
-  if (!section.retrieved) return [section.statement];
+  if (!section.retrieved) return [inlineText(section.statement)];
   const lines = ["The coming week's calendar was retrieved from the 9.8 bodies.", ''];
   if (section.releases.length > 0) {
     lines.push(
@@ -728,9 +781,9 @@ function weeklyCalendarLines(section) {
 
 function weeklyGapText(entry) {
   if ('instrument' in entry) {
-    return `${entry.instrument} — missing ${entry.missing} — source: ${entry.source} — recorded as ${entry.record.kind} ${entry.record.id} in state ${entry.record.state}.`;
+    return `${inlineText(entry.instrument)} — missing ${inlineText(entry.missing)} — source: ${inlineText(entry.source)} — recorded as ${inlineText(entry.record.kind)} ${inlineText(entry.record.id)} in state ${inlineText(entry.record.state)}.`;
   }
-  return `${showValue(entry.itemId)} — missing ${entry.missing}${entry.linkId ? ` (link ${entry.linkId})` : ''}${entry.quote ? ` — quote: "${entry.quote}"` : '.'}`;
+  return `${inlineText(showValue(entry.itemId))} — missing ${inlineText(entry.missing)}${entry.linkId ? ` (link ${inlineText(entry.linkId)})` : ''}${entry.quote ? ` — quote: "${inlineText(entry.quote)}"` : '.'}`;
 }
 
 function weeklyGapLines(section) {
@@ -738,7 +791,7 @@ function weeklyGapLines(section) {
   if (section.count === 0) {
     lines.push('- None was recorded.');
   } else {
-    for (const entry of section.entries) lines.push(`- ${weeklyGapText(entry)}`);
+    for (const entry of section.entries) lines.push(`- ${inlineText(weeklyGapText(entry))}`);
   }
   return lines;
 }
@@ -747,9 +800,9 @@ function weeklyComparisonLines(section) {
   const movedText =
     section.moved.length === 0
       ? 'none'
-      : `${section.moved.join('; ')} (${section.movedCount} of ${section.rows.length})`;
+      : `${section.moved.map(inlineText).join('; ')} (${section.movedCount} of ${section.rows.length})`;
   return [
-    `Covered week: ${showValue(section.week?.start)} to ${showValue(section.week?.end)}; previous week: ${showValue(section.previousWeek?.start)} to ${showValue(section.previousWeek?.end)}.`,
+    `Covered week: ${inlineText(showValue(section.week?.start))} to ${inlineText(showValue(section.week?.end))}; previous week: ${inlineText(showValue(section.previousWeek?.start))} to ${inlineText(showValue(section.previousWeek?.end))}.`,
     '',
     markdownTable(
       ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver'],
@@ -764,23 +817,23 @@ function weeklyComparisonLines(section) {
     ),
     '',
     `Moved beyond normal range: ${movedText}.`,
-    `Drivers: ${section.drivers.length === 0 ? 'none recorded' : section.drivers.join('; ')}.`,
+    `Drivers: ${section.drivers.length === 0 ? 'none recorded' : section.drivers.map(inlineText).join('; ')}.`,
   ];
 }
 
 function weeklyAccountLines(section) {
   const lines = [
     `Written without reference to the week's artifacts: ${section.writtenWithoutArtifacts ? 'yes' : 'no'}.`,
-    section.scoreStatement,
+    inlineText(section.scoreStatement),
     '',
-    `Instruments addressed: ${section.addressed.length === 0 ? 'none' : section.addressed.join('; ')}.`,
-    `Instruments that moved beyond normal range: ${section.moved.length === 0 ? 'none' : section.moved.join('; ')}.`,
+    `Instruments addressed: ${section.addressed.length === 0 ? 'none' : section.addressed.map(inlineText).join('; ')}.`,
+    `Instruments that moved beyond normal range: ${section.moved.length === 0 ? 'none' : section.moved.map(inlineText).join('; ')}.`,
     `Addressed and moved: ${section.addressedMoved} of ${section.movedCount}; score: ${showValue(section.score)}.`,
     '',
     `Unread bar items: ${section.unreadBarItems.length}.`,
   ];
   for (const item of section.unreadBarItems) {
-    lines.push(`- ${item.itemId} — ${item.headline} — ${item.domain}.`);
+    lines.push(`- ${inlineText(item.itemId)} — ${inlineText(item.headline)} — ${inlineText(item.domain)}.`);
   }
   lines.push(
     '',
@@ -789,15 +842,15 @@ function weeklyAccountLines(section) {
   for (const entry of section.mechanismCoverage.domains) {
     lines.push(
       entry.itemId === null
-        ? `- ${entry.domain} — no mechanism was named.`
-        : `- ${entry.domain} — ${entry.itemId} — ${entry.mechanism}.`,
+        ? `- ${inlineText(entry.domain)} — no mechanism was named.`
+        : `- ${inlineText(entry.domain)} — ${inlineText(entry.itemId)} — ${inlineText(entry.mechanism)}.`,
     );
   }
   if (section.gaps.length > 0) {
     lines.push('', 'Missing links from the account:');
     for (const entry of section.gaps) lines.push(`- ${weeklyGapText(entry)}`);
   }
-  lines.push('', `What would change my mind: ${showValue(section.whatWouldChangeMyMind)}`);
+  lines.push('', `What would change my mind: ${inlineText(showValue(section.whatWouldChangeMyMind))}`);
   return lines;
 }
 
@@ -894,7 +947,7 @@ function weeklyComparisonHtml(section) {
   const movedText =
     section.moved.length === 0
       ? 'none'
-      : `${section.moved.join('; ')} (${section.movedCount} of ${section.rows.length})`;
+      : `${section.moved.map(inlineText).join('; ')} (${section.movedCount} of ${section.rows.length})`;
   return `<p>Covered week: ${escapeHtml(showValue(section.week?.start))} to ${escapeHtml(showValue(section.week?.end))}; previous week: ${escapeHtml(showValue(section.previousWeek?.start))} to ${escapeHtml(showValue(section.previousWeek?.end))}.</p>${htmlTable(
     ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver'],
     section.rows.map((row) => [
@@ -980,13 +1033,13 @@ function renderWeeklyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Weekly — ${date}`,
+    `# Market Desk — Weekly — ${inlineText(date)}`,
     '',
     '- Cadence: weekly',
-    `- Date: ${date}`,
-    `- Time zone: ${timeZone}`,
-    `- Generated: ${artifact.generatedAt ?? '—'}`,
-    `- Correction due: ${correctionDue}`,
+    `- Date: ${inlineText(date)}`,
+    `- Time zone: ${inlineText(timeZone)}`,
+    `- Generated: ${inlineText(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${inlineText(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -1041,14 +1094,14 @@ ${correctionsHtml(artifact.corrections)}
 }
 
 function yearlyDiffLines(section) {
-  const addedText = section.added.length === 0 ? 'none' : section.added.map((entry) => entry.id).join('; ');
+  const addedText = section.added.length === 0 ? 'none' : section.added.map((entry) => inlineText(entry.id)).join('; ');
   const removedText =
-    section.removed.length === 0 ? 'none' : section.removed.map((entry) => entry.id).join('; ');
+    section.removed.length === 0 ? 'none' : section.removed.map((entry) => inlineText(entry.id)).join('; ');
   const changedText =
-    section.changed.length === 0 ? 'none' : section.changed.map((entry) => entry.id).join('; ');
-  const unchangedText = section.unchanged.length === 0 ? 'none' : section.unchanged.join('; ');
+    section.changed.length === 0 ? 'none' : section.changed.map((entry) => inlineText(entry.id)).join('; ');
+  const unchangedText = section.unchanged.length === 0 ? 'none' : section.unchanged.map(inlineText).join('; ');
   const lines = [
-    `From ${showValue(section.fromVersion)} to ${showValue(section.toVersion)}.`,
+    `From ${inlineText(showValue(section.fromVersion))} to ${inlineText(showValue(section.toVersion))}.`,
     '',
     `Added (${section.counts.added}): ${addedText}.`,
     `Removed (${section.counts.removed}): ${removedText}.`,
@@ -1080,27 +1133,27 @@ function readerExpectationLine(entry) {
 }
 
 function yearlyCalibrationLines(section) {
-  const lines = [section.statement, ''];
-  for (const entry of section.systemExpectations.entries) lines.push(`- ${systemExpectationLine(entry)}`);
-  for (const entry of section.readerClaims.entries) lines.push(`- ${readerExpectationLine(entry)}`);
+  const lines = [inlineText(section.statement), ''];
+  for (const entry of section.systemExpectations.entries) lines.push(`- ${inlineText(systemExpectationLine(entry))}`);
+  for (const entry of section.readerClaims.entries) lines.push(`- ${inlineText(readerExpectationLine(entry))}`);
   return lines;
 }
 
 function yearlySpineLines(section) {
   return [
-    section.statement,
+    inlineText(section.statement),
     '',
-    ...section.mechanisms.map((mechanism, index) => `${index + 1}. ${mechanism}`),
+    ...section.mechanisms.map((mechanism, index) => `${index + 1}. ${inlineText(mechanism)}`),
   ];
 }
 
 function yearlyLetterLines(section) {
   return [
-    `To: ${section.to}. Written by: ${section.writtenBy}.`,
+    `To: ${inlineText(section.to)}. Written by: ${inlineText(section.writtenBy)}.`,
     '',
-    `> ${section.text}`,
+    `> ${blockText(section.text).split('\n').join('\n> ')}`,
     '',
-    `Next year's focus: ${section.nextYearFocus}`,
+    `Next year's focus: ${inlineText(section.nextYearFocus)}`,
   ];
 }
 
@@ -1114,8 +1167,8 @@ function yearlySectionLines(heading, section, artifact) {
       if (version && version.record) {
         lines.push(
           '',
-          `Recorded as ${version.record.kind} ${version.record.id} in state ${version.record.state}; version ${version.version} succeeds ${version.previousVersion}.`,
-          `What changed, in the reader's words: ${showValue(version.whatChanged)}`,
+          `Recorded as ${inlineText(version.record.kind)} ${inlineText(version.record.id)} in state ${inlineText(version.record.state)}; version ${inlineText(version.version)} succeeds ${inlineText(version.previousVersion)}.`,
+          `What changed, in the reader's words: ${inlineText(showValue(version.whatChanged))}`,
         );
       }
       return lines;
@@ -1209,13 +1262,13 @@ function renderYearlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Yearly — ${date}`,
+    `# Market Desk — Yearly — ${inlineText(date)}`,
     '',
     '- Cadence: yearly',
-    `- Date: ${date}`,
-    `- Time zone: ${timeZone}`,
-    `- Generated: ${artifact.generatedAt ?? '—'}`,
-    `- Correction due: ${correctionDue}`,
+    `- Date: ${inlineText(date)}`,
+    `- Time zone: ${inlineText(timeZone)}`,
+    `- Generated: ${inlineText(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${inlineText(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -1337,7 +1390,7 @@ function quarterlyClaimsLines(entries) {
   lines.push('');
   for (const entry of entries) {
     lines.push(
-      `- ${entry.claimId} — ${showValue(entry.proposition)} — outcome: ${outcomeWord(entry.outcome)} — lesson: ${entry.lessonEmpty ? 'none recorded' : entry.lesson}`,
+      `- ${inlineText(entry.claimId)} — ${inlineText(showValue(entry.proposition))} — outcome: ${outcomeWord(entry.outcome)} — lesson: ${inlineText(entry.lessonEmpty ? 'none recorded' : entry.lesson)}`,
     );
   }
   return lines;
@@ -1349,7 +1402,7 @@ function quarterlyAuditLines(entries) {
   lines.push('');
   for (const entry of entries) {
     lines.push(
-      `- ${entry.claimId} — channel named: ${entry.channelNamed ? 'yes' : 'no'}; falsifier consistent: ${entry.falsifierConsistent ? 'yes' : 'no'}; adequate: ${entry.adequate ? 'yes' : 'no'}; paid: ${entry.paid ? 'yes' : 'no'}.`,
+      `- ${inlineText(entry.claimId)} — channel named: ${entry.channelNamed ? 'yes' : 'no'}; falsifier consistent: ${entry.falsifierConsistent ? 'yes' : 'no'}; adequate: ${entry.adequate ? 'yes' : 'no'}; paid: ${entry.paid ? 'yes' : 'no'}.`,
     );
   }
   return lines;
@@ -1370,18 +1423,18 @@ function quarterlySubscriptionLines(section) {
   } else {
     for (const entry of section.entries) {
       lines.push(
-        `- ${showValue(entry.name)} — requirement: ${entry.requirement || 'not recorded'} — monthly spend: ${showValue(entry.monthlyUsd)} USD — keep: ${entry.keep ? 'yes' : 'no'}.`,
+        `- ${inlineText(showValue(entry.name))} — requirement: ${inlineText(entry.requirement || 'not recorded')} — monthly spend: ${inlineText(showValue(entry.monthlyUsd))} USD — keep: ${entry.keep ? 'yes' : 'no'}.`,
       );
     }
   }
   lines.push(
     '',
-    `Total monthly spend: ${showValue(section.totalMonthlyUsd)} USD.`,
-    section.ceilingStatement,
+    `Total monthly spend: ${inlineText(showValue(section.totalMonthlyUsd))} USD.`,
+    inlineText(section.ceilingStatement),
   );
   if (section.missingRequirement.length > 0) {
     lines.push(
-      `Not kept for want of a named requirement: ${section.missingRequirement.join('; ')}.`,
+      `Not kept for want of a named requirement: ${section.missingRequirement.map(inlineText).join('; ')}.`,
     );
   }
   return lines;
@@ -1391,12 +1444,12 @@ function quarterlyBiasLines(section) {
   if (section === undefined || typeof section.statement !== 'string') {
     return ['- The bias note was not recorded.'];
   }
-  return [section.statement];
+  return [inlineText(section.statement)];
 }
 
 function quarterlyClaimRecordLines(section) {
   return [
-    `- Recorded: ${showValue(section.recorded)}; accepted: ${showValue(section.accepted)}; self-selected: ${section.selfSelected ? 'yes' : 'no'}.`,
+    `- Recorded: ${inlineText(showValue(section.recorded))}; accepted: ${inlineText(showValue(section.accepted))}; self-selected: ${section.selfSelected ? 'yes' : 'no'}.`,
   ];
 }
 
@@ -1414,7 +1467,7 @@ function quarterlyExpectationLines(section) {
   lines.push('');
   for (const entry of section.entries) {
     lines.push(
-      `- ${quarterlyExpectationLabel(entry.holder)} — holder: ${showValue(entry.holder)}; basis: ${showValue(entry.basis)}; as of: ${showTime(entry.asOf)}; recorded: ${showTime(entry.recordedAt)}; expected: ${showValue(entry.expected)}; outcome: ${showValue(entry.outcome)}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.`,
+      `- ${quarterlyExpectationLabel(entry.holder)} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${inlineText(showTime(entry.asOf))}; recorded: ${inlineText(showTime(entry.recordedAt))}; expected: ${inlineText(showValue(entry.expected))}; outcome: ${inlineText(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.`,
     );
   }
   return lines;
@@ -1558,13 +1611,13 @@ function renderQuarterlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Quarterly — ${date}`,
+    `# Market Desk — Quarterly — ${inlineText(date)}`,
     '',
     '- Cadence: quarterly',
-    `- Date: ${date}`,
-    `- Time zone: ${timeZone}`,
-    `- Generated: ${artifact.generatedAt ?? '—'}`,
-    `- Correction due: ${correctionDue}`,
+    `- Date: ${inlineText(date)}`,
+    `- Time zone: ${inlineText(timeZone)}`,
+    `- Generated: ${inlineText(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${inlineText(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -1644,19 +1697,19 @@ export function renderArtifact(artifact = {}) {
   const measures = artifact.marketSummary.map((row) => row.instrument);
 
   const markdownLines = [
-    `# Market Desk — Daily — ${date}`,
+    `# Market Desk — Daily — ${inlineText(date)}`,
     '',
     '- Cadence: daily',
-    `- Date: ${date}`,
-    `- Time zone: ${timeZone}`,
-    `- Generated: ${artifact.generatedAt ?? '—'}`,
-    `- Correction due: ${Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none'}`,
+    `- Date: ${inlineText(date)}`,
+    `- Time zone: ${inlineText(timeZone)}`,
+    `- Generated: ${inlineText(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? inlineText(date) : 'none'}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
     '',
     '## Market summary',
     '',
-    `Cleared the bar: ${artifact.clearedBarCount}.`,
+    `Cleared the bar: ${inlineText(artifact.clearedBarCount)}.`,
     '',
     markdownTable(
       [
@@ -1669,16 +1722,24 @@ export function renderArtifact(artifact = {}) {
       ],
       marketRows(artifact),
     ),
+    '',
   ];
-  if (artifact.carry) {
-    markdownLines.push(
-      '',
-      `Carry queue: ${artifact.carry.count} item(s) carried from this run (cap five); further qualifying items are deferred to a later run.`,
-      ...artifact.carry.items.map((id) => `- ${id}`),
-    );
+  const carryCount = artifact.carry?.count ?? 0;
+  const carryItems = Array.isArray(artifact.carry?.items) ? artifact.carry.items : [];
+  markdownLines.push(
+    'This artifact is not trimmed to meet a reading-time target; a heavy day may run longer.',
+    '',
+    `Carry queue: ${inlineText(carryCount)} item(s) carried from this run (cap five); ${
+      carryCount === 0
+        ? 'nothing was deferred.'
+        : 'further qualifying items are deferred to a later run.'
+    }`,
+  );
+  if (carryItems.length > 0) {
+    markdownLines.push(...carryItems.map((id) => `- ${inlineText(id)}`));
   }
   if (artifact.expectationNote) {
-    markdownLines.push('', artifact.expectationNote);
+    markdownLines.push('', inlineText(artifact.expectationNote));
   }
   markdownLines.push('', '## Selected items', '');
   markdownLines.push(
@@ -1693,7 +1754,7 @@ export function renderArtifact(artifact = {}) {
   markdownLines.push(...listOrNone([...(artifact.retries ?? []), ...(artifact.rehearsals ?? [])]));
   markdownLines.push('', '## Claims settled since the previous run', '');
   markdownLines.push(...listOrNone(artifact.claimsSettled, claimText));
-  markdownLines.push('', '## Claim invitation', '', artifact.claimInvitation ?? '—');
+  markdownLines.push('', '## Claim invitation', '', inlineText(artifact.claimInvitation ?? '—'));
   markdownLines.push(...correctionsMarkdown(artifact.corrections));
 
   const markdown = `${markdownLines.join('\n')}\n`;
@@ -1709,9 +1770,9 @@ export function renderArtifact(artifact = {}) {
     )
     .join('');
 
-  const carryHtml = artifact.carry
-    ? `<p><strong>Carry queue:</strong> ${artifact.carry.count} item(s) carried from this run (cap five); further qualifying items are deferred to a later run.</p>`
-    : '';
+  const carryHtml = `<p><strong>Carry queue:</strong> ${escapeHtml(carryCount)} item(s) carried from this run (cap five); ${
+    carryCount === 0 ? 'nothing was deferred.' : 'further qualifying items are deferred to a later run.'
+  }</p>`;
   const expectationHtml = artifact.expectationNote
     ? `<p>${escapeHtml(artifact.expectationNote)}</p>`
     : '';
@@ -1766,6 +1827,7 @@ li { margin: 0.25rem 0; }
 <section>
 <h2>Market summary</h2>
 <p>Cleared the bar: ${escapeHtml(artifact.clearedBarCount)}.</p>
+<p>This artifact is not trimmed to meet a reading-time target; a heavy day may run longer.</p>
 <table><thead><tr><th>Instrument</th><th>Status</th><th>Value</th><th>Source</th><th>Published (Asia/Shanghai)</th><th>As of (Asia/Shanghai)</th></tr></thead><tbody>${summaryRows}</tbody></table>
 ${carryHtml}${expectationHtml}
 </section>
@@ -1814,9 +1876,16 @@ ${correctionsHtml(artifact.corrections)}
 function archiveEntryAnchor(entry, defaultOpen) {
   const id = `artifact-${entry.date}-${entry.cadence}`;
   const defaultAttr = defaultOpen ? ' data-default-open="true"' : '';
-  return `<li><a id="${escapeHtml(id)}" href="${escapeHtml(entry.htmlPath)}"${defaultAttr}>${escapeHtml(
-    entry.title,
-  )}</a> — <a href="${escapeHtml(entry.markdownPath)}">Markdown</a></li>`;
+  const htmlHref = safeHref(entry.htmlPath);
+  const mdHref = safeHref(entry.markdownPath);
+  const title = escapeHtml(entry.title);
+  const htmlLink = htmlHref === null
+    ? `<span id="${escapeHtml(id)}"${defaultAttr}>${title}</span>`
+    : `<a id="${escapeHtml(id)}" href="${escapeHtml(htmlHref)}"${defaultAttr}>${title}</a>`;
+  const mdLink = mdHref === null
+    ? 'Markdown'
+    : `<a href="${escapeHtml(mdHref)}">Markdown</a>`;
+  return `<li>${htmlLink} — ${mdLink}</li>`;
 }
 
 /**
@@ -1839,11 +1908,14 @@ export function renderArchive({ entries } = {}) {
   for (const entry of [...sorted].reverse()) {
     const opened = openEntry !== null && entry === openEntry ? ' (opens by default)' : '';
     markdownLines.push(
-      `- ${entry.date} — ${entry.title} — [Markdown](${entry.markdownPath}) — [HTML](${entry.htmlPath})${opened}`,
+      `- ${inlineText(entry.date)} — ${inlineText(entry.title)} — ${markdownLink(
+        'Markdown',
+        entry.markdownPath,
+      )} — ${markdownLink('HTML', entry.htmlPath)}${opened}`,
     );
   }
   if (openEntry !== null) {
-    markdownLines.push('', `The archive opens on the most recent daily, ${openEntry.date}.`);
+    markdownLines.push('', `The archive opens on the most recent daily, ${inlineText(openEntry.date)}.`);
   }
   const markdown = `${markdownLines.join('\n')}\n`;
 
@@ -1871,7 +1943,13 @@ li { margin: 0.25rem 0; }
 <h1>Market Desk — Archive</h1>
 ${
   openEntry !== null
-    ? `<p><a data-default-open="true" href="${escapeHtml(openEntry.htmlPath)}">Open the most recent daily (${escapeHtml(openEntry.date)})</a></p>`
+    ? (() => {
+        const href = safeHref(openEntry.htmlPath);
+        const label = `Open the most recent daily (${escapeHtml(openEntry.date)})`;
+        return href === null
+          ? `<p>${label}</p>`
+          : `<p><a data-default-open="true" href="${escapeHtml(href)}">${label}</a></p>`;
+      })()
     : ''
 }
 <ul>

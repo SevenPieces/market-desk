@@ -376,3 +376,130 @@ test('the archive HTML carries the family visual tokens and stays self-contained
     );
   }
 });
+
+
+function urlItem(url, overrides = {}) {
+  return {
+    id: 'dev-url',
+    headline: 'Indexes rise on a policy signal',
+    domain: 'Global markets',
+    mark: 'new',
+    publicationTime: '2026-12-09T06:00:00Z',
+    asOf: '2026-12-09T06:30:00Z',
+    primary: { outlet: 'Example Wire', url },
+    corroboration: [{ outlet: 'Second Wire', url: 'https://example.com/c' }],
+    figures: [],
+    ...overrides,
+  };
+}
+
+test('untrusted URL schemes are plain text, never hrefs or Markdown links (H-10)', () => {
+  const BAD_SCHEMES = [
+    'javascript:alert(1)',
+    'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==',
+    'file:///etc/passwd',
+    'vbscript:msgbox(1)',
+  ];
+  const HREF_BAD = /href\s*=\s*["']\s*(?:javascript|data|file|vbscript):/i;
+
+  for (const url of BAD_SCHEMES) {
+    const rendered = renderArtifact(makeArtifact({ items: [urlItem(url)] }));
+    assert.doesNotMatch(rendered.html, HREF_BAD, `${url} must not be an href`);
+    assert.doesNotMatch(
+      rendered.markdown,
+      /\]\(\s*(?:javascript|data|file|vbscript):/i,
+      `${url} must not be a Markdown link target`,
+    );
+    assert.ok(rendered.html.includes('Example Wire'), 'the outlet stays visible as text');
+  }
+
+  const corroboration = renderArtifact(
+    makeArtifact({
+      items: [
+        urlItem('https://example.com/a', {
+          corroboration: [{ outlet: 'Second Wire', url: 'javascript:alert(1)' }],
+        }),
+      ],
+    }),
+  );
+  assert.doesNotMatch(corroboration.html, HREF_BAD, 'a corroboration scheme is rejected too');
+
+  // http/https and relative hrefs are kept.
+  const https = renderArtifact(makeArtifact({ items: [urlItem('https://example.com/a')] }));
+  assert.match(https.html, /href="https:\/\/example\.com\/a"/, 'https href kept');
+  const relative = renderArtifact(
+    makeArtifact({ items: [urlItem('./2026-12-09-daily.html')] }),
+  );
+  assert.match(relative.html, /href="\.\/2026-12-09-daily\.html"/, 'relative href kept');
+
+  // Archive paths follow the same rule.
+  const archive = renderArchive({
+    entries: [
+      {
+        date: '2026-12-09',
+        cadence: 'daily',
+        title: 'Daily',
+        htmlPath: 'javascript:alert(1)',
+        markdownPath: 'data:text/plain,hidden',
+      },
+      {
+        date: '2026-12-10',
+        cadence: 'daily',
+        title: 'Daily',
+        htmlPath: 'https://example.com/2026-12-10-daily.html',
+        markdownPath: 'archive/2026-12-10-daily.md',
+      },
+    ],
+  });
+  assert.doesNotMatch(archive.html, HREF_BAD, 'an archive scheme is rejected');
+  assert.match(archive.html, /href="https:\/\/example\.com\/2026-12-10-daily\.html"/);
+  assert.match(archive.html, /href="archive\/2026-12-10-daily\.md"/);
+});
+
+test('untrusted item text cannot inject Markdown structure or raw HTML (H-11)', () => {
+  const injected = renderArtifact(
+    makeArtifact({
+      items: [
+        urlItem('https://example.com/a', {
+          headline: 'Oil jumps\n\n## Forged section\n\nForged body.',
+        }),
+      ],
+    }),
+  );
+  const headings = [...injected.markdown.matchAll(/^##\s+(.+)$/gm)].map((match) => match[1].trim());
+  assert.deepEqual(headings, [
+    'Market summary',
+    'Selected items',
+    'Due retries and rehearsal prompts',
+    'Claims settled since the previous run',
+    'Claim invitation',
+  ]);
+  assert.doesNotMatch(injected.markdown, /^##\s+Forged section/m);
+
+  const tags = renderArtifact(
+    makeArtifact({
+      items: [
+        urlItem('https://example.com/a', {
+          headline: 'Markets <script>alert(1)</script> and <img src=x onerror=alert(1)>',
+        }),
+      ],
+    }),
+  );
+  assert.doesNotMatch(tags.markdown, /<script\b|<img\b/i, 'raw HTML tags are escaped in the Markdown');
+  assert.doesNotMatch(tags.html, /<script\b|<img\b/i, 'raw HTML tags are escaped in the HTML');
+});
+
+test('a renderer-only daily still states the carry queue and the not-trimmed rule (H-18)', () => {
+  const artifact = makeArtifact();
+  delete artifact.carry;
+  delete artifact.expectationNote;
+
+  const rendered = renderArtifact(artifact);
+  assert.match(rendered.markdown, /not trimmed/i, 'Markdown states it is not trimmed');
+  assert.match(rendered.markdown, /carry queue/i, 'Markdown states the carry queue');
+  assert.match(rendered.markdown, /deferred|overflow/i, 'Markdown states the deferred overflow');
+
+  assert.match(rendered.html, /not trimmed/i, 'HTML states it is not trimmed');
+  assert.match(rendered.html, /carry queue/i, 'HTML states the carry queue');
+  assert.match(rendered.html, /deferred|overflow/i, 'HTML states the deferred overflow');
+});

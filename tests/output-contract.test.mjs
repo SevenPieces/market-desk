@@ -273,3 +273,29 @@ test('output-contract.md states the explanation rule for price-consistent mechan
     'price-consistency is the direction of the implied move matching the measured move',
   );
 });
+
+
+test('output-contract.md states the HTML presentation contract (F-2)', () => {
+  const text = normalize(readOutputContract());
+
+  assert.match(text, /self-contained/i, 'the HTML is self-contained');
+  assert.match(
+    text,
+    /inline\s+(?:CSS|style|stylesheet)|CSS\s+inline/i,
+    'CSS is inline in the document',
+  );
+  assert.match(
+    text,
+    /(no|without|never|zero)[^.]{0,100}external\s+(?:asset|assets|stylesheet|script|resource|font|image)/i,
+    'no external asset is referenced',
+  );
+  assert.match(text, /status-ok/, 'the ok status class is named');
+  assert.match(text, /status-warn/, 'the warn status class is named');
+  assert.match(text, /status-dim/, 'the dim status class is named');
+  assert.match(text, /panel/i, 'the panel presentation is named');
+  assert.match(
+    text,
+    /(?:header|section)[^.]{0,140}panel|panel[^.]{0,140}(?:header|section)/i,
+    'the header/section panel structure is stated',
+  );
+});

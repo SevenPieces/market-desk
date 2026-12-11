@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 
 import { REQUIRED_SECTIONS } from './lib/contract.mjs';
-import { isTimestamp } from './lib/time.mjs';
+import { isTimestamp, toMillis } from './lib/time.mjs';
 
 const DAILY_SECTIONS = REQUIRED_SECTIONS.daily;
 const MONTHLY_SECTIONS = REQUIRED_SECTIONS.monthly;
@@ -34,7 +34,7 @@ const EXPECTATION_LABELS =
 const ISO_8601_DATE_TIME =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const ACTION_PHRASES =
-  /\b(?:recommend|recommendation|buy|sell|go long|go short|you should|increase your position|reduce your position)\b/i;
+  /\b(?:recommend|recommendation|buy(?![-\w])|sell(?![-\w])|go long|go short|you should|increase your position|reduce your position)\b/i;
 const SETTLED_FACT_PHRASES =
   /\b(?:has been confirmed|is confirmed|confirmed that|settled fact|settled that)\b/i;
 
@@ -139,6 +139,28 @@ function checkSections(lines, requiredSections) {
   return { problems, sections };
 }
 
+/** The set of `##` headings is exactly the cadence's sections, in order. */
+function checkHeadingSet(lines, requiredSections, correctionDue) {
+  const problems = [];
+  const actual = [];
+  for (const line of lines) {
+    const match = line.match(/^##\s+(.+?)\s*$/);
+    if (match) actual.push(match[1].trim());
+  }
+  const allowed = new Set([
+    ...requiredSections,
+    ...(correctionDue !== 'none' ? ['Corrections'] : []),
+  ]);
+  for (const heading of actual) {
+    if (!allowed.has(heading)) problems.push(`unexpected-section (${heading})`);
+  }
+  const requiredSeen = actual.filter((heading) => requiredSections.includes(heading));
+  if (requiredSeen.join('\u0000') !== requiredSections.join('\u0000')) {
+    problems.push('section-order');
+  }
+  return problems;
+}
+
 function checkCorrections(correctionDue, sections) {
   if (correctionDue === 'none') return [];
   const content = sections.get('Corrections');
@@ -207,6 +229,19 @@ function checkExpectations(lines, cadence) {
       problems.push(`unlabelled-expectation (line ${index + 1})`);
       continue;
     }
+    // An expectation recorded after the event it concerns is not a forecast
+    // recorded before the event (FR-8); checked whenever both times parse.
+    const asOfMatch = line.match(/as of:\s*([^;]*)/i);
+    const recordedMatch = line.match(/recorded:\s*([^;]*)/i);
+    const asOfValue = asOfMatch ? asOfMatch[1].trim() : '';
+    const recordedValue = recordedMatch ? recordedMatch[1].trim() : '';
+    if (
+      isTimestamp(asOfValue) &&
+      isTimestamp(recordedValue) &&
+      toMillis(recordedValue) > toMillis(asOfValue)
+    ) {
+      problems.push(`expectation-recorded-after-event (line ${index + 1})`);
+    }
     // Only the quarterly cadence constrains the recorded time to ISO-8601; the
     // daily, monthly, weekly and yearly artifacts keep their display-form times.
     if (cadence !== 'quarterly') continue;
@@ -257,7 +292,7 @@ function checkUnconfirmed(text) {
   return problems;
 }
 
-/** A quiet day lowers no bar and carries no item forward. */
+/** A quiet day lowers no bar and carries no item forward (affirmative only). */
 function checkQuietDay(text) {
   const quiet = /Cleared the bar:\s*0\b/i.test(text) || /no item cleared the bar/i.test(text);
   if (!quiet) return [];
@@ -265,8 +300,14 @@ function checkQuietDay(text) {
   if (/bar was lowered|lowered the bar|threshold was lowered/i.test(text)) {
     problems.push('quiet-day-lowered-bar');
   }
-  if (/Carried forward|carried over|carry-forward/i.test(text)) {
+  const carried = /\b(?:carried forward|carried over|carry-forward|carries forward)\b/i;
+  for (const line of text.split('\n')) {
+    const match = carried.exec(line);
+    if (match === null) continue;
+    const before = line.slice(0, match.index);
+    if (/\b(?:no|not|never|nothing|none)\b/i.test(before)) continue;
     problems.push('quiet-day-carried-forward');
+    break;
   }
   return problems;
 }
@@ -279,6 +320,7 @@ function checkArtifact(text) {
   return [
     ...headerProblems,
     ...sectionProblems,
+    ...checkHeadingSet(lines, requiredSections, correctionDue),
     ...checkCorrections(correctionDue, sections),
     ...checkFigures(lines),
     ...checkActionLanguage(lines),

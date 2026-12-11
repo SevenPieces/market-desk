@@ -37,7 +37,8 @@ function describe(value, limit = 40) {
 }
 
 function invalid(label, value) {
-  return new TypeError(`invalid ${label} timestamp: ${describe(value)}`);
+  const subject = label ? `${label} timestamp` : 'timestamp';
+  return new TypeError(`invalid ${subject}: ${describe(value)}`);
 }
 
 /**
@@ -46,7 +47,7 @@ function invalid(label, value) {
  * non-string, a non-ISO string, an impossible calendar value or an
  * out-of-range time/offset throws a TypeError naming the field.
  */
-export function toMillis(value, label = 'timestamp') {
+export function toMillis(value, label = '') {
   if (typeof value !== 'string') throw invalid(label, value);
 
   const text = value.trim();

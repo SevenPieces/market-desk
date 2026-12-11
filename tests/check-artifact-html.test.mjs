@@ -1,0 +1,200 @@
+/**
+ * F-2 — durable contract for `scripts/check-artifact-html.mjs`, the static
+ * presentation gate for a rendered HTML artifact (design NFR-8, NFR-10, C-4;
+ * FR-28, reference/output-contract.md).
+ *
+ * CLI
+ *   node scripts/check-artifact-html.mjs --check <file...>
+ *   reads each HTML artifact, prints `OK <path>` or `FAIL <path>: <rule>[;...]`
+ *   and exits 0 when every file conforms and 1 when any file fails. A usage
+ *   error exits 2 and is never a pass.
+ *
+ * The presentation contract the gate enforces
+ *   - one self-contained document: `<!doctype html>`, exactly one inline
+ *     `<style>`, no `<link>`, no `<script>`, no `@import`, and no remote asset
+ *     through `url(...)` or a remote `src`;
+ *   - a paneled header/section structure (a `<header>` and one `<section>` per
+ *     required block);
+ *   - the only status classes are `status-ok`, `status-warn` and `status-dim`;
+ *     any other `status-*` class is a failure.
+ *
+ * RED: the gate does not exist yet.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import { tapeRow } from '../scripts/lib/market.mjs';
+import { renderArtifact } from '../scripts/lib/render.mjs';
+import { buildWeeklyArtifact } from '../scripts/lib/weekly.mjs';
+import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
+import { buildQuarterlyArtifact } from '../scripts/lib/quarterly.mjs';
+import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
+
+const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact-html.mjs', import.meta.url));
+const EXAMPLES = fileURLToPath(new URL('../examples/', import.meta.url));
+const DATE = '2026-12-11';
+
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-html-gate-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function writeHtml(t, name, content) {
+  const dir = tempDir(t);
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, content, 'utf8');
+  return file;
+}
+
+function runGate(files) {
+  return spawnSync(process.execPath, [CLI_PATH, '--check', ...files], { encoding: 'utf8' });
+}
+
+function assertPass(result, label) {
+  assert.equal(
+    result.status,
+    0,
+    `${label}: expected exit 0, got ${result.status}\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}`,
+  );
+  assert.match(result.stdout, /OK/);
+}
+
+function assertFail(result, label) {
+  assert.equal(
+    result.status,
+    1,
+    `${label}: expected exit 1, got ${result.status}\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}`,
+  );
+  assert.match(result.stdout, /FAIL/);
+}
+
+function renderedHtmlByCadence() {
+  const daily = {
+    cadence: 'daily',
+    date: DATE,
+    timeZone: 'Asia/Shanghai',
+    generatedAt: `${DATE}T09:00:00+08:00`,
+    marketSummary: [
+      tapeRow({
+        instrument: 'S&P 500',
+        status: 'open',
+        value: 5123.45,
+        source: 'Example Market Data',
+        publicationTime: `${DATE}T15:00:00+08:00`,
+        asOf: `${DATE}T15:00:00+08:00`,
+      }),
+      tapeRow({ instrument: 'copper', status: 'unavailable' }),
+    ],
+    clearedBarCount: 1,
+    items: [],
+    carry: { count: 0, items: [] },
+    retries: [],
+    rehearsals: ['none due'],
+    claimsSettled: [],
+    claimInvitation: 'About one or two claims a week, chosen by the reader.',
+    corrections: null,
+  };
+
+  const weekly = buildWeeklyArtifact({
+    date: DATE,
+    week: { start: '2026-12-04T00:00:00+08:00', end: '2026-12-10T23:59:00+08:00' },
+    previousWeek: { start: '2026-11-27T00:00:00+08:00', end: '2026-12-03T23:59:00+08:00' },
+    recordedAt: `${DATE}T09:00:00+08:00`,
+    claims: [],
+    deepTreatment: null,
+    calendar: { retrieved: false, statement: 'The calendar could not be retrieved.' },
+    gaps: [],
+    items: [],
+    tape: { current: [], previous: [] },
+    account: { writtenWithoutArtifacts: true, explained: [], attempted: [] },
+  });
+
+  const monthly = buildMonthlyArtifact({
+    date: DATE,
+    month: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+  });
+
+  const quarterly = buildQuarterlyArtifact({
+    quarter: { start: '2026-10-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+  });
+
+  const yearly = buildYearlyArtifact({
+    date: DATE,
+    year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    recordedAt: `${DATE}T09:00:00+08:00`,
+  });
+
+  return {
+    daily: renderArtifact(daily).html,
+    weekly: renderArtifact({ ...weekly, cadence: 'weekly' }).html,
+    monthly: renderArtifact({ ...monthly, cadence: 'monthly' }).html,
+    quarterly: renderArtifact({ ...quarterly, cadence: 'quarterly' }).html,
+    yearly: renderArtifact({ ...yearly, cadence: 'yearly' }).html,
+  };
+}
+
+test('the HTML presentation gate CLI exists and a usage error exits 2', () => {
+  assert.ok(fs.existsSync(CLI_PATH), 'scripts/check-artifact-html.mjs must exist');
+  const usage = spawnSync(process.execPath, [CLI_PATH], { encoding: 'utf8' });
+  assert.equal(usage.status, 2, 'a usage error is a refusal, never a pass');
+});
+
+test('the six shipped example HTML files pass the presentation gate', () => {
+  const files = [
+    'sample-bilingual.html',
+    'sample-daily.html',
+    'sample-monthly.html',
+    'sample-quarterly.html',
+    'sample-weekly.html',
+    'sample-yearly.html',
+  ].map((name) => path.join(EXAMPLES, name));
+  const result = runGate(files);
+  assertPass(result, 'the shipped example HTML files');
+  assert.equal((result.stdout.match(/^OK /gm) ?? []).length, 6);
+});
+
+test('rendered HTML from all five cadences passes the presentation gate', (t) => {
+  const rendered = renderedHtmlByCadence();
+  const files = Object.entries(rendered).map(([cadence, html]) =>
+    writeHtml(t, `${cadence}.html`, html),
+  );
+  const result = runGate(files);
+  assertPass(result, 'rendered daily/weekly/monthly/quarterly/yearly HTML');
+  assert.equal((result.stdout.match(/^OK /gm) ?? []).length, 5);
+});
+
+test('the gate rejects external assets, scripts, CSS imports, remote urls and unknown status classes', (t) => {
+  const base = renderedHtmlByCadence().daily;
+  assert.match(base, /class="status status-ok"/, 'the daily fixture carries a defined status class');
+
+  const fixtures = [
+    [
+      'external stylesheet',
+      base.replace('</head>', '<link rel="stylesheet" href="https://example.com/site.css"></head>'),
+    ],
+    ['script', base.replace('</head>', '<script>alert(1)</script></head>')],
+    [
+      'CSS import',
+      base.replace('</style>', '@import url("https://example.com/site.css");</style>'),
+    ],
+    [
+      'remote CSS url()',
+      base.replace('</style>', 'body { background: url(https://example.com/pixel.png); }</style>'),
+    ],
+    [
+      'unknown status class',
+      base.replace(/class="status status-ok"/, 'class="status status-critical"'),
+    ],
+  ];
+
+  for (const [label, html] of fixtures) {
+    const file = writeHtml(t, `${label.replace(/[^a-z0-9]+/gi, '-')}.html`, html);
+    assertFail(runGate([file]), label);
+  }
+});

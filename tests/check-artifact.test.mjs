@@ -237,3 +237,79 @@ test('the validator rejects a missing corrections section when a correction is d
   const missing = dailySample({ correctionDue: true }).replace(/## Corrections[\s\S]*$/, '');
   assertRejected(runCheck(missing), 'missing corrections section');
 });
+
+
+test('the validator rejects an extra top-level heading an item could forge (H-11)', () => {
+  const forged = `${dailySample()}\n## Forged section\n\nForged body.\n`;
+  const result = runCheck(forged);
+  assertRejected(result, 'an extra top-level heading');
+  assert.match(result.stdout, /unexpected-section/, 'the problem names the unexpected section');
+});
+
+test('the six shipped example artifacts still pass the validator', () => {
+  const examplesDir = fileURLToPath(new URL('../examples/', import.meta.url));
+  const files = [
+    'sample-bilingual.md',
+    'sample-daily.md',
+    'sample-monthly.md',
+    'sample-quarterly.md',
+    'sample-weekly.md',
+    'sample-yearly.md',
+  ].map((name) => path.join(examplesDir, name));
+  const result = spawnSync(process.execPath, [CLI_PATH, '--check', ...files], {
+    encoding: 'utf8',
+  });
+  assert.equal(
+    result.status,
+    0,
+    `the shipped examples must pass: ${result.stdout}${result.stderr}`,
+  );
+  assert.equal((result.stdout.match(/^OK /gm) ?? []).length, 6);
+});
+
+test('a sell-off description and a negated carry-forward sentence are not false positives (H-21)', () => {
+  const sellOff = `${dailySample()}\nThe session's sell-off was orderly and reversed by the close.\n`;
+  assertAccepted(runCheck(sellOff), 'sell-off is a market description, not a recommendation');
+
+  const quiet = `${dailySample().replace('Cleared the bar: 6.', 'Cleared the bar: 0.')}\nNo item was carried forward.\n`;
+  assertAccepted(runCheck(quiet), 'a negated carry-forward statement is not a carried item');
+
+  // The true advice and the true carried item still fail.
+  assertRejected(
+    runCheck(`${dailySample()}\nRecommendation: buy the index now.\n`),
+    'a real recommendation still fails',
+  );
+  assertRejected(
+    runCheck(
+      `${dailySample().replace('Cleared the bar: 6.', 'Cleared the bar: 0.')}\n- Carried forward: 2 items from the previous run.\n`,
+    ),
+    'a real carried item still fails',
+  );
+});
+
+test('an expectation recorded after its as-of time is rejected (H-23)', () => {
+  const example = fs.readFileSync(
+    fileURLToPath(new URL('../examples/sample-quarterly.md', import.meta.url)),
+    'utf8',
+  );
+  const line = example
+    .split('\n')
+    .find((candidate) => /recorded:/i.test(candidate) && /as of:/i.test(candidate));
+  assert.ok(line, 'the quarterly example carries an expectation with recorded and as-of times');
+
+  const asOf = line.match(/as of:\s*([0-9T:.+\-]+)/)[1];
+  const recorded = line.match(/recorded:\s*([0-9T:.+\-]+)/)[1];
+  assert.ok(Date.parse(recorded) <= Date.parse(asOf), 'the shipped example records before the event');
+
+  // Before (as shipped) and equal pass.
+  assertAccepted(runCheck(example), 'recorded before the event passes');
+  const equal = example.replace(line, line.replace(/recorded:\s*[^;]+/, `recorded: ${asOf}`));
+  assertAccepted(runCheck(equal), 'recorded equal to the as-of time passes');
+
+  // Recorded after the event is rejected.
+  const after = new Date(Date.parse(asOf) + 86_400_000).toISOString();
+  const late = example.replace(line, line.replace(/recorded:\s*[^;]+/, `recorded: ${after}`));
+  const rejected = runCheck(late);
+  assertRejected(rejected, 'recorded after the event');
+  assert.match(rejected.stdout, /expectation-recorded-after-event/);
+});

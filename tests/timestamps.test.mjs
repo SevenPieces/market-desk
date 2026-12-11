@@ -365,3 +365,25 @@ test('contract.toDeclaredZone carries no unreachable NaN guard after the shared 
     (caught) => caught instanceof TypeError && /invalid|timestamp/i.test(String(caught.message)),
   );
 });
+
+
+test('the unlabelled timestamp error does not repeat the word "timestamp" (NEW-25)', () => {
+  let unlabelled = null;
+  try {
+    toMillis('nope');
+  } catch (caught) {
+    unlabelled = caught;
+  }
+  assert.ok(unlabelled instanceof TypeError);
+  const message = String(unlabelled.message);
+  assert.match(message, /^invalid timestamp:/);
+  assert.doesNotMatch(message, /timestamp\s+timestamp/i);
+
+  let labelled = null;
+  try {
+    toMillis('nope', 'marker');
+  } catch (caught) {
+    labelled = caught;
+  }
+  assert.match(String(labelled.message), /^invalid marker timestamp:/, 'a labelled call keeps the field');
+});

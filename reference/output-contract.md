@@ -70,6 +70,14 @@ On a quiet day the artifact reports the tape and states that no item cleared the
 
 Artifacts are decision support only and not advice. They state their uncertainty and contain no recommendation or imperative action language.
 
+## Presentation
+
+An artifact's HTML sibling is one self-contained HTML document with inline `<style>` only. It carries no external asset of any kind: no `<link>`, no `<script>`, no `@import`, no remote `url(...)`, no `<iframe>` and no remote `<img>`. It has a title and a paneled presentation: the header and each required section sit in a bordered panel over a dark background, using the shipped renderer's style tokens `--bg`, `--panel`, `--fg`, `--dim`, `--ok` and `--warn`.
+
+Market-summary status cells use the `status-ok`, `status-warn` and `status-dim` classes for open, warn and dim states. Any `class="status..."` used must have all three status classes defined in the inline CSS, and no `status-*` class outside those three is emitted.
+
+The HTML sibling is produced by the shipped renderer or must conform to this presentation contract. `scripts/check-artifact-html.mjs --check <file...>` checks it and `scripts/check-artifact.mjs --check <file...>` checks the Markdown source.
+
 ## Explanation rule
 
 Each selected item states what changed, the channel through which it changed, and which actors respond. When two named sources give different mechanisms, every explanation supported by a named source and consistent with observed prices is presented in full; price consistency means that the direction of the move the explanation implies matches the sign of the measured move. One explanation is named leading and the others are named alternatives. The leading explanation is the one supported by the most recent named source, and when two sources are equally recent the primary source's version leads. An explanation that no named source supports, or whose implied direction contradicts the measured move, is not presented as an explanation.
