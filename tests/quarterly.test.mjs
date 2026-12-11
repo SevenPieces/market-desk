@@ -727,3 +727,42 @@ test('an exact-value instrument claim uses the threshold figure, not the index-n
     'the same-side weaker control stays inconsistent',
   );
 });
+
+
+test('a time or date after "at" is not the claim threshold for falsifier consistency (G-2)', () => {
+  const audit = (proposition, falsifier) =>
+    QUARTERLY.judgementAudit({
+      claims: [
+        {
+          id: 'claim-g2',
+          kind: 'claim',
+          state: 'settled',
+          proposition,
+          falsifier,
+          reasoning: 'Policy rates are the channel: a cut lowers the front end.',
+          outcome: true,
+        },
+      ],
+    })[0].falsifierConsistent;
+
+  assert.equal(
+    audit('The Fed will cut at 14:00 to 3.0', 'The Fed will cut above 3.1'),
+    true,
+    'the 14:00 clock time is not the claim threshold; 3.0 is',
+  );
+  assert.equal(
+    audit('The Fed will cut at 2pm to 3.0', 'The Fed will cut above 3.1'),
+    true,
+    'the "2pm" time form does not become the threshold',
+  );
+  assert.equal(
+    audit('The Fed will cut at the March meeting to 3.0', 'The Fed will cut above 3.1'),
+    true,
+    'the March-meeting control stays consistent',
+  );
+  assert.equal(
+    audit('The CPI closed at 3.0', 'The CPI closed below 2.9'),
+    true,
+    'the CPI exact-value control is unchanged',
+  );
+});

@@ -78,6 +78,10 @@ Market-summary status cells use the `status-ok`, `status-warn` and `status-dim` 
 
 The HTML sibling is produced by the shipped renderer or must conform to this presentation contract. `scripts/check-artifact-html.mjs --check <file...>` checks it and `scripts/check-artifact.mjs --check <file...>` checks the Markdown source.
 
+### Static-validator scope and limits
+
+`check-artifact.mjs` and `check-artifact-html.mjs` are safety-net heuristics over a documented set of patterns: advice language, expectation labels, quiet-day phrasing, figure attribution, derived-table detection and the judgement audit's falsifier heuristic. They are not exhaustive natural-language classifiers; the normative rules (FR-8, FR-36, FR-14, FR-1) remain the run and agent's responsibility. A phrase outside the documented patterns is a known limitation of the check, not a licence to violate the rule.
+
 ## Explanation rule
 
 Each selected item states what changed, the channel through which it changed, and which actors respond. When two named sources give different mechanisms, every explanation supported by a named source and consistent with observed prices is presented in full; price consistency means that the direction of the move the explanation implies matches the sign of the measured move. One explanation is named leading and the others are named alternatives. The leading explanation is the one supported by the most recent named source, and when two sources are equally recent the primary source's version leads. An explanation that no named source supports, or whose implied direction contradicts the measured move, is not presented as an explanation.

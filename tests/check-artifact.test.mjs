@@ -840,3 +840,59 @@ test('derived Statistic/Value tables with Log loss or Accuracy pass; a quoted ma
   const quoted = `${dailySample()}\n| Statistic | Value |\n|---|---|\n| S&P 500 | 5123.45 |\n`;
   assertRejected(runCheck(quoted), 'a quoted market statistic without attribution');
 });
+
+
+test('company/adjective financial objects are advice while corporate divisions and licence objects pass (G-1)', () => {
+  for (const statement of [
+    'It makes sense to buy Apple shares.',
+    'Consider buying tech stocks.',
+    'It makes sense to add to positions.',
+  ]) {
+    assertRejected(runCheck(`${dailySample()}\n${statement}\n`), `financial advice phrasing: ${statement}`);
+  }
+
+  for (const statement of [
+    'It makes sense to buy the oil division.',
+    'It makes sense to sell the position.',
+    'It makes sense to buy a licence.',
+    'Hedge funds add to positions in tech.',
+  ]) {
+    assertAccepted(runCheck(`${dailySample()}\n${statement}\n`), `corporate/descriptive phrasing: ${statement}`);
+  }
+});
+
+test('derived Sharpe/Volatility and Result/Value tables pass while quoted market tables fail (G-3)', () => {
+  const sharpe = `${dailySample()}\n| Statistic | Value |\n|---|---|\n| Sharpe ratio | 0.82 |\n`;
+  assertAccepted(runCheck(sharpe), 'a derived Sharpe-ratio statistic table');
+
+  const volatility = `${dailySample()}\n| Statistic | Value |\n|---|---|\n| Volatility | 12% |\n`;
+  assertAccepted(runCheck(volatility), 'a derived volatility statistic table');
+
+  const resultBrier = `${dailySample()}\n| Result | Value |\n|---|---|\n| Brier | 0.12 |\n`;
+  assertAccepted(runCheck(resultBrier), 'a derived Result/Value Brier table');
+
+  const quotedStatistic = `${dailySample()}\n| Statistic | Value |\n|---|---|\n| S&P 500 | 5123.45 |\n`;
+  assertRejected(runCheck(quotedStatistic), 'a quoted market Statistic/Value table without attribution');
+
+  const quotedRate = `${dailySample()}\n| Rate | Value |\n|---|---|\n| Fed funds target | 4.50 |\n`;
+  assertRejected(runCheck(quotedRate), 'a quoted Rate/Value table without attribution');
+});
+
+test('add-to financial-object variants are advice while licence/division controls pass (NEW-39)', () => {
+  for (const statement of [
+    'It might be worth adding to my holdings.',
+    'It makes sense to add to our portfolio.',
+    'It may be worth adding to the portfolio.',
+    'It makes sense to add to my positions.',
+    'It makes sense to add to your positions.',
+  ]) {
+    assertRejected(runCheck(`${dailySample()}\n${statement}\n`), `financial add advice: ${statement}`);
+  }
+
+  for (const statement of [
+    'It makes sense to buy a licence.',
+    'It makes sense to buy the oil division.',
+  ]) {
+    assertAccepted(runCheck(`${dailySample()}\n${statement}\n`), `non-financial control: ${statement}`);
+  }
+});

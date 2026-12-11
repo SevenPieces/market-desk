@@ -58,13 +58,21 @@ function derivesChannelNamed(reasoning) {
  */
 function thresholdFigure(text) {
   const value = String(text ?? '');
-  const figures = [...value.matchAll(/-?\d+(?:[.,]\d+)?/g)].map((match) => ({
+  // Times and dates are not claim levels: a "cut at 14:00 to 3.0" claims 3.0,
+  // not 14 (G-2). Mask them to equal-length spaces so indexes stay aligned.
+  const masked = value
+    .replace(/\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?(?:Z|[+-]\d{2}:?\d{2})?\b/g, (match) =>
+      ' '.repeat(match.length),
+    )
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, (match) => ' '.repeat(match.length))
+    .replace(/\b\d{1,2}\s*(?:am|pm)\b/gi, (match) => ' '.repeat(match.length));
+  const figures = [...masked.matchAll(/-?\d+(?:[.,]\d+)?/g)].map((match) => ({
     value: Number(match[0].replace(',', '.')),
     index: match.index ?? 0,
   }));
   if (figures.length === 0) return null;
   const comparator = /\b(?:below|under|less\s+than|at\s+or\s+below|above|over|more\s+than|at\s+or\s+above|at|exactly|equal(?:s|\s+to)?)\b/i.exec(
-    value,
+    masked,
   );
   if (comparator !== null) {
     const after = figures.find((figure) => figure.index >= (comparator.index ?? 0) + comparator[0].length);

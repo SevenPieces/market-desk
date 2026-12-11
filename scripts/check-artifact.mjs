@@ -44,7 +44,7 @@ const IMPERATIVE_ACTION =
 // Ordinary recommendation phrasings that are advice even when they are not a
 // bare imperative at a sentence start (FR-6, NG-1).
 const FINANCIAL_OBJECT =
-  '(?:to\\s+(?:your\\s+)?(?:positions?|holdings?|exposure|portfolio)|(?:(?:your|my|our|the|more)\\s+)?(?:shares?|stock|equit(?:y|ies)|bonds?|gold|oil|holdings?|positions?|portfolio|dip|market))';
+  '(?:to\\s+(?:(?:your|my|our|the)\\s+)?(?:positions?|holdings?|exposure|portfolio)|(?:(?:[A-Za-z][A-Za-z0-9&.\'-]*)\\s+){0,2}(?:shares?|stocks?|equit(?:y|ies)|bonds?|gold|holdings?|portfolio|dip|market))';
 const ADVICE_PHRASES = new RegExp(
   [
     '\\b(?:should|must|ought to)\\s+(?:consider\\s+)?(?:buy|sell|buying|selling|add(?:ing)?\\s+to)\\b',
@@ -257,9 +257,9 @@ function isFigureTable(header, rows = []) {
   // source attribution. A market-figure table named Rate/Result/Score is not a
   // derived table and still needs attribution (E-3).
   if (['note', 'notes', 'band', 'count'].includes(first)) return false;
-  if (['statistic', 'statistics'].includes(first)) {
+  if (['statistic', 'statistics', 'result', 'score'].includes(first)) {
     const derivedLabel =
-      /^(?:brier(?:\s+score)?|log(?:\s+)?(?:loss|score)|accuracy|calibration|rmse|mse|mae|count|hit\s*rate|proper\s+score|observations?|sample(?:\s+size)?|total|excluded|unscored|drafts?|superseded|open[- ]outcome|voided|disputed|active|score|frequency|mean|median|variance|standard\s+deviation|.*\bscore\b|\d+)$/i;
+      /^(?:brier(?:\s+score)?|log(?:\s+)?(?:loss|score)|accuracy|calibration|rmse|mse|mae|sharpe(?:\s+ratio)?|sortino(?:\s+ratio)?|volatility|(?:max(?:imum)?\s+)?drawdown|turnover|tracking\s+error|information\s+ratio|alpha|beta|correlation|count|hit\s*rate|proper\s+score|observations?|sample(?:\s+size)?|total|excluded|unscored|drafts?|superseded|open[- ]outcome|voided|disputed|active|score|frequency|mean|median|variance|standard\s+deviation|.*\bscore\b|\d+)$/i;
     const labels = rows.map((line) => (cellsOf(line)[0] ?? '').trim()).filter(Boolean);
     return !labels.every((label) => derivedLabel.test(label));
   }
