@@ -503,3 +503,134 @@ test('a renderer-only daily still states the carry queue and the not-trimmed rul
   assert.match(rendered.html, /carry queue/i, 'HTML states the carry queue');
   assert.match(rendered.html, /deferred|overflow/i, 'HTML states the deferred overflow');
 });
+
+
+test('Markdown link syntax in untrusted text cannot carry an unsafe scheme (NEW-27)', () => {
+  const injected = renderArtifact(
+    makeArtifact({
+      items: [
+        urlItem('https://example.com/a', {
+          headline: '[click me](javascript:alert(1))',
+          whatChanged: '[open](data:text/html,y)',
+          figures: [
+            {
+              label: '[passwd](file:///etc/passwd)',
+              value: 1,
+              unit: 'x',
+              source: 'Wire',
+              publicationTime: '2026-12-09T06:00:00Z',
+              asOf: '2026-12-09T06:00:00Z',
+            },
+          ],
+        }),
+      ],
+    }),
+  );
+
+  assert.doesNotMatch(
+    injected.markdown,
+    /\]\(\s*(?:javascript|data|file|vbscript):/i,
+    'no unsafe Markdown link target from untrusted text',
+  );
+  assert.doesNotMatch(
+    injected.html,
+    /href\s*=\s*["']\s*(?:javascript|data|file|vbscript):/i,
+    'no unsafe href from untrusted text',
+  );
+
+  // A renderer-generated safe link still renders.
+  assert.match(injected.html, /href="https:\/\/example\.com\/a"/, 'the safe https link renders');
+  const archive = renderArchive({
+    entries: [
+      {
+        date: '2026-12-09',
+        cadence: 'daily',
+        title: 'Daily',
+        htmlPath: 'archive/2026-12-09-daily.html',
+        markdownPath: 'archive/2026-12-09-daily.md',
+      },
+    ],
+  });
+  assert.match(archive.markdown, /\]\(archive\/2026-12-09-daily\.md\)/, 'a safe Markdown link renders');
+
+  // A protocol-relative URL is not emitted as an href or a Markdown target.
+  const protocolRelative = renderArtifact(makeArtifact({ items: [urlItem('//evil.example/a')] }));
+  assert.doesNotMatch(protocolRelative.html, /href\s*=\s*["']\/\//, 'no protocol-relative href');
+  const relativeArchive = renderArchive({
+    entries: [
+      {
+        date: '2026-12-09',
+        cadence: 'daily',
+        title: 'Daily',
+        htmlPath: '//evil.example/a.html',
+        markdownPath: '//evil.example/a.md',
+      },
+    ],
+  });
+  assert.doesNotMatch(relativeArchive.html, /href\s*=\s*["']\/\//, 'no protocol-relative archive href');
+  assert.doesNotMatch(
+    relativeArchive.markdown,
+    /\]\(\s*\/\//,
+    'no protocol-relative Markdown link target',
+  );
+});
+
+function splitTableCells(line) {
+  const cells = [];
+  let current = '';
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (character === '\\' && index + 1 < line.length) {
+      current += line[index + 1];
+      index += 1;
+      continue;
+    }
+    if (character === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  cells.push(current.trim());
+  return cells.filter((cell, position, all) => !(cell === '' && (position === 0 || position === all.length - 1)));
+}
+
+test('a figure label containing a pipe stays one properly escaped table cell (NEW-31)', () => {
+  const rendered = renderArtifact(
+    makeArtifact({
+      items: [
+        urlItem('https://example.com/a', {
+          figures: [
+            {
+              label: 'CPI|core',
+              value: 3.1,
+              unit: '%',
+              source: 'Example Wire',
+              publicationTime: '2026-12-09T06:00:00Z',
+              asOf: '2026-12-09T06:00:00Z',
+            },
+          ],
+        }),
+      ],
+    }),
+  );
+
+  const lines = rendered.markdown.split('\n');
+  const header = lines.find((line) => /^\| Figure \| Value \|/.test(line));
+  assert.ok(header, 'the figures table header is rendered');
+  const row = lines.find((line) => line.includes('CPI'));
+  assert.ok(row, 'the figure row is rendered');
+
+  assert.doesNotMatch(row, /\\\\/, 'the pipe is escaped with a single backslash, not doubled');
+
+  const headerCells = splitTableCells(header);
+  const rowCells = splitTableCells(row);
+  assert.equal(
+    rowCells.length,
+    headerCells.length,
+    `the row keeps the header's ${headerCells.length} columns (got ${rowCells.length})`,
+  );
+  assert.equal(rowCells[0], 'CPI|core', 'the label is one cell');
+  assert.deepEqual(rowCells.slice(1, 5), ['3.1', '%', 'Example Wire', '2026-12-09T06:00:00Z']);
+});

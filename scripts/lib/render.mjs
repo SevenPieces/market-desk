@@ -60,7 +60,9 @@ function safeHref(value) {
   if (url === '') return null;
   if (/[\u0000-\u0020]/u.test(url)) return null;
   if (/^https?:\/\//i.test(url)) return url;
-  if (/^(?:\/|\.\/|\.\.\/|#)/.test(url)) return url;
+  // A single leading slash is a local path; a protocol-relative //host is a
+  // network-path reference and is not an accepted relative path.
+  if (/^\/(?!\/)/.test(url) || /^(?:\.\/|\.\.\/|#)/.test(url)) return url;
   if (/^[a-zA-Z0-9._~][a-zA-Z0-9._~/-]*$/u.test(url) && !url.includes(':')) return url;
   return null;
 }
@@ -81,7 +83,8 @@ function inlineText(value) {
   return String(value ?? '')
     .replace(/\r\n|\r|\n/g, ' ')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/([\[\]()!])/g, '\\$1');
 }
 
 /** Untrusted text inside a Markdown table cell: pipes are escaped too. */
@@ -93,7 +96,8 @@ function tableText(value) {
 function blockText(value) {
   return String(value ?? '')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/([\[\]()!])/g, '\\$1');
 }
 
 /** A Markdown link when the target is safe, otherwise the plain label text. */
@@ -175,12 +179,12 @@ function itemMarkdown(item, index) {
       markdownTable(
         ['Figure', 'Value', 'Unit', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
         item.figures.map((figure) => [
-          tableText(figure.label),
-          tableText(showValue(figure.value)),
-          tableText(showValue(figure.unit)),
-          tableText(figure.source),
-          tableText(showTime(figure.publicationTime)),
-          tableText(showTime(figure.asOf)),
+          figure.label,
+          showValue(figure.value),
+          showValue(figure.unit),
+          figure.source,
+          showTime(figure.publicationTime),
+          showTime(figure.asOf),
         ]),
       ),
     );

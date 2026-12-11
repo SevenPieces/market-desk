@@ -11,9 +11,13 @@
  * error. A refusal is never a pass.
  *
  * It asserts the presentation contract only: one self-contained HTML document
- * with inline CSS, no external asset or script, a title, and — when a
- * `status...` class is used — the three status colours defined in the inline
- * CSS. Content is the Markdown gate's concern.
+ * with an inline `<style>` and no external asset or script, a non-empty title,
+ * a `<header>` and at least one `<section>` panel, the six presentation tokens
+ * the output contract names (`--bg`, `--panel`, `--fg`, `--dim`, `--ok`,
+ * `--warn`) defined in the inline CSS, and — when a `status...` class is used
+ * in any attribute quoting style — that only the three allowed status classes
+ * appear and all three are defined in the inline CSS. Content is the Markdown
+ * gate's concern.
  */
 import fs from 'node:fs';
 
@@ -40,8 +44,8 @@ function checkHtml(text) {
   }
   if (/\burl\(\s*["']?\s*(?:https?:|\/\/)/i.test(text)) problems.push('external-asset');
 
-  const used = [...text.matchAll(/class\s*=\s*"([^"]*)"/gi)]
-    .flatMap((match) => match[1].split(/\s+/))
+  const used = [...text.matchAll(/class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)]
+    .flatMap((match) => (match[1] ?? match[2] ?? match[3] ?? '').split(/\s+/))
     .filter((name) => /^status(?:-|$)/.test(name));
   for (const name of used) {
     if (!ALLOWED_STATUS_CLASSES.has(name)) problems.push(`unknown-status-class (${name})`);
@@ -52,6 +56,10 @@ function checkHtml(text) {
         problems.push(`status-class-undefined (${required})`);
       }
     }
+  }
+
+  for (const token of ['--bg', '--panel', '--fg', '--dim', '--ok', '--warn']) {
+    if (!new RegExp(`${token}\\s*:`).test(text)) problems.push(`missing-token (${token})`);
   }
 
   return problems;

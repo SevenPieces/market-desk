@@ -39,6 +39,10 @@
  *     valid, size, spansGlobal, spansChina, problems: string[]
  *   }
  *     Valid exactly at 5 to 7 unique public indices that span both markets.
+ *     The indices are public indices and need not be on the 9.8 tape: FR-26
+ *     allows a reader-adjusted set such as FTSE 100 or ChiNext (H-13). Only
+ *     the count, uniqueness, market span and `kind: 'public_index'` are
+ *     constrained.
  *
  *   transmissionMap({ indices }) -> {
  *     complete: true, count, mechanisms: [{
@@ -276,4 +280,73 @@ test('practice exposure counts explained items and attempts and never money', ()
     JSON.stringify(exposure),
     /holdings|balances|positions|cost basis|net worth/i,
   );
+});
+
+
+test('a five-to-seven public-index set spanning global and China may include non-tape indices (H-13)', () => {
+  const nonTapeFive = [
+    { name: 'S&P 500', market: 'global', kind: 'public_index' },
+    { name: 'FTSE 100', market: 'global', kind: 'public_index' },
+    { name: 'DAX', market: 'global', kind: 'public_index' },
+    { name: 'CSI 300', market: 'china', kind: 'public_index' },
+    { name: 'ChiNext', market: 'china', kind: 'public_index' },
+  ];
+  const five = PROXY.validateProxySet({ indices: nonTapeFive });
+  assert.equal(five.valid, true, `a five-index set with non-tape indices is valid: ${five.problems}`);
+  assert.deepEqual(five.problems, []);
+  assert.equal(five.size, 5);
+  assert.equal(five.spansGlobal, true);
+  assert.equal(five.spansChina, true);
+
+  const nonTapeSeven = [
+    ...nonTapeFive,
+    { name: 'STOXX 600', market: 'global', kind: 'public_index' },
+    { name: 'Hang Seng', market: 'china', kind: 'public_index' },
+  ];
+  const seven = PROXY.validateProxySet({ indices: nonTapeSeven });
+  assert.equal(seven.valid, true, `a seven-index set with non-tape indices is valid: ${seven.problems}`);
+  assert.equal(seven.size, 7);
+});
+
+test('the proxy set still rejects the size, duplicate, single-market and kind violations (H-13)', () => {
+  const base = [
+    { name: 'S&P 500', market: 'global', kind: 'public_index' },
+    { name: 'FTSE 100', market: 'global', kind: 'public_index' },
+    { name: 'DAX', market: 'global', kind: 'public_index' },
+    { name: 'CSI 300', market: 'china', kind: 'public_index' },
+    { name: 'ChiNext', market: 'china', kind: 'public_index' },
+  ];
+
+  const tooFew = PROXY.validateProxySet({ indices: base.slice(0, 4) });
+  assert.equal(tooFew.valid, false, 'fewer than five is invalid');
+
+  const tooMany = PROXY.validateProxySet({
+    indices: [
+      ...base,
+      { name: 'STOXX 600', market: 'global', kind: 'public_index' },
+      { name: 'Hang Seng', market: 'china', kind: 'public_index' },
+      { name: 'Nikkei 225', market: 'global', kind: 'public_index' },
+    ],
+  });
+  assert.equal(tooMany.valid, false, 'more than seven is invalid');
+
+  const duplicate = PROXY.validateProxySet({
+    indices: [...base.slice(0, 4), { ...base[0] }],
+  });
+  assert.equal(duplicate.valid, false, 'duplicate names are invalid');
+  assert.ok(duplicate.problems.some((problem) => /duplicate/i.test(problem)));
+
+  const globalOnly = PROXY.validateProxySet({
+    indices: base.map((index) => ({ ...index, market: 'global' })),
+  });
+  assert.equal(globalOnly.valid, false, 'a single-market set is invalid');
+  assert.equal(globalOnly.spansChina, false);
+
+  const wrongKind = PROXY.validateProxySet({
+    indices: base.map((index, position) =>
+      position === 1 ? { ...index, kind: 'future' } : index,
+    ),
+  });
+  assert.equal(wrongKind.valid, false, 'a non-public-index kind is invalid');
+  assert.ok(wrongKind.problems.some((problem) => /not-a-public-index/i.test(problem)));
 });

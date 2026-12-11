@@ -60,6 +60,8 @@
  *     Refusals: outcomeAnnounced -> 'outcome_already_announced';
  *     confidence > 0.95 -> 'probability_above_95_per_cent' (confidence 0.95
  *     itself is accepted); acceptedThisWeek >= 2 -> 'weekly_claim_limit'.
+ *     When no id is supplied a unique id is generated, so two accepted claims
+ *     never collide (H-14).
  *     Refused claims return claim: null and are not records. An incomplete
  *     claim is a draft: status 'draft', reason 'incomplete', missing lists the
  *     absent field ids, scored false and calibrationEligible false.
@@ -97,7 +99,8 @@
  *   }
  *     Settlement happens at the start of every run (FR-22, 9.2). `readings`
  *     maps a claim id to the reading of its named source; a due claim with no
- *     reading is read as { status: 'not_published' }. At run start an open
+ *     reading is read as { status: 'not_published' }, and a reading settles
+ *     only the claim whose id keys it (H-14). At run start an open
  *     outcome past thirty days from `openedAt` and a disputed claim past thirty
  *     days from `disputedAt` are voided with their stated reasons kept and
  *     `scored: false` (H-5).
@@ -1397,4 +1400,46 @@ test('numeric and string revisions still settle on every settlement path with on
     assert.equal(resolvedDispute.claim.state, 'settled');
     assert.equal(resolvedDispute.claim.amendments.length, 1, `resolveDispute records one amendment for ${label}`);
   }
+});
+
+
+test('two accepted claims without an explicit id get distinct generated ids (H-14)', () => {
+  const first = PRACTICE.assessClaim(claimInput({ id: undefined })).claim;
+  const second = PRACTICE.assessClaim(claimInput({ id: undefined })).claim;
+
+  assert.ok(first.id, 'the first claim carries an id');
+  assert.ok(second.id, 'the second claim carries an id');
+  assert.equal(typeof first.id, 'string');
+  assert.notEqual(first.id, second.id, 'claims created without an id do not collide');
+});
+
+test('a reading keyed to one claim settles only that claim (H-14)', () => {
+  const first = PRACTICE.assessClaim(
+    claimInput({ id: undefined, proposition: 'US CPI prints at or above 3.0 per cent.' }),
+  ).claim;
+  const second = PRACTICE.assessClaim(
+    claimInput({ id: undefined, proposition: 'Payrolls print below 150,000.' }),
+  ).claim;
+  assert.notEqual(first.id, second.id);
+
+  const batch = PRACTICE.settleDueClaims({
+    claims: [first, second],
+    now: RUN_START,
+    readings: { [first.id]: published() },
+  });
+
+  assert.deepEqual(batch.settled, [first.id], 'only the keyed claim settles');
+  assert.equal(
+    batch.claims.find((claim) => claim.id === first.id).state,
+    'settled',
+  );
+  assert.equal(
+    batch.claims.find((claim) => claim.id === second.id).state,
+    'active',
+    'the unkeyed claim is not settled by the other reading',
+  );
+  assert.equal(
+    batch.claims.find((claim) => claim.id === second.id).settlement,
+    undefined,
+  );
 });

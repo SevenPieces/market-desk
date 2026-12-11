@@ -198,3 +198,41 @@ test('the gate rejects external assets, scripts, CSS imports, remote urls and un
     assertFail(runGate([file]), label);
   }
 });
+
+
+test('the gate detects single-quoted and unquoted unknown status classes (NEW-28)', (t) => {
+  const base = renderedHtmlByCadence().daily;
+  assert.match(base, /class="status status-ok"/, 'the daily fixture carries a defined status class');
+
+  const variants = [
+    ['single-quoted', base.replace(/class="status status-ok"/, "class='status-danger'")],
+    ['unquoted', base.replace(/class="status status-ok"/, 'class=status-danger')],
+    ['double-quoted', base.replace(/class="status status-ok"/, 'class="status status-danger"')],
+  ];
+  for (const [label, html] of variants) {
+    const file = writeHtml(t, `unknown-${label}.html`, html);
+    assertFail(runGate([file]), `unknown status class, ${label}`);
+  }
+});
+
+test('the gate rejects a document missing the presentation tokens or panel structure (NEW-30)', (t) => {
+  const base = renderedHtmlByCadence().daily;
+
+  // Remove the presentation token declarations from the inline CSS.
+  const tokenNames = ['--bg', '--panel2', '--panel', '--fg', '--dim', '--line', '--acc', '--ok', '--warn'];
+  let noTokens = base;
+  for (const token of tokenNames) {
+    noTokens = noTokens.replace(new RegExp(`${token.replace(/-/g, '\\-')}\\s*:[^;]*;`, 'g'), '');
+  }
+  assert.doesNotMatch(noTokens, /--bg\s*:/, 'the fixture no longer declares --bg');
+  assertFail(runGate([writeHtml(t, 'no-tokens.html', noTokens)]), 'missing presentation tokens');
+
+  // Keep the tokens but remove the header/section panels.
+  const noPanels = base
+    .replace(/<header>/g, '<div>')
+    .replace(/<\/header>/g, '</div>')
+    .replace(/<section>/g, '<div>')
+    .replace(/<\/section>/g, '</div>');
+  assert.doesNotMatch(noPanels, /<header\b|<section\b/, 'the fixture no longer has header/section panels');
+  assertFail(runGate([writeHtml(t, 'no-panels.html', noPanels)]), 'missing header/section panels');
+});

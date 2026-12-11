@@ -14,6 +14,7 @@
  * personal financial data: the practice record holds claims about public events
  * only (NG-2, P-3).
  */
+import { randomUUID } from 'node:crypto';
 import { CLAIM_LIMITS as FIXED_CLAIM_LIMITS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { normalizeClaimState } from './records.mjs';
 import { toMillis } from './time.mjs';
@@ -273,7 +274,7 @@ export function assessClaim({
   }
 
   const claim = Object.freeze({
-    id,
+    id: hasText(id) ? id : `claim-${randomUUID()}`,
     kind: 'claim',
     state: 'active',
     createdAt: now,

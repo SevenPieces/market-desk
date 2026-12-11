@@ -9,7 +9,7 @@
  * the practice-exposure figure. Exposure is the markets the set covers, never
  * the reader's holdings, and practice exposure is never money.
  */
-import { SPINE, TAPE_INSTRUMENTS } from './parameters.mjs';
+import { SPINE } from './parameters.mjs';
 
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object') return value;
@@ -85,9 +85,6 @@ function assess(indices) {
       problems.push(`unknown-market (${index.name})`);
     }
     if (index.kind !== 'public_index') problems.push(`not-a-public-index (${index.name})`);
-    if (!TAPE_INSTRUMENTS.includes(index.name)) {
-      problems.push(`not-a-tape-index (${index.name})`);
-    }
   }
   const spansGlobal = list.some((index) => index?.market === 'global');
   const spansChina = list.some((index) => index?.market === 'china');
@@ -103,8 +100,10 @@ function assess(indices) {
 }
 
 /**
- * Validate a proxy set: valid exactly at five to seven unique public indices
- * that span both global and China markets.
+ * Validate a proxy set (FR-26): valid exactly at five to seven unique public
+ * indices that span both global and China markets. The indices are public
+ * proxies, not necessarily the 9.8 tape instruments; a public index outside the
+ * tape (for example FTSE 100 or ChiNext) is accepted.
  */
 export function validateProxySet({ indices } = {}) {
   const result = assess(indices);

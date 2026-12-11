@@ -34,7 +34,12 @@ const EXPECTATION_LABELS =
 const ISO_8601_DATE_TIME =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const ACTION_PHRASES =
-  /\b(?:recommend|recommendation|buy(?![-\w])|sell(?![-\w])|go long|go short|you should|increase your position|reduce your position)\b/i;
+  /\b(?:recommend|recommendation|go long|go short|you should|increase your position|reduce your position)\b/i;
+// A bare buy/sell is recommendation language only as an imperative: at the
+// start of a line, after a sentence end, or after a bullet. A descriptive
+// "stocks sell off" and the compound "sell-off" are not advice.
+const IMPERATIVE_ACTION =
+  /(?:^|[.!?]\s+|[-*]\s+)(?:buy|sell)(?![\w-])/im;
 const SETTLED_FACT_PHRASES =
   /\b(?:has been confirmed|is confirmed|confirmed that|settled fact|settled that)\b/i;
 
@@ -207,8 +212,8 @@ function checkFigures(lines) {
 function checkActionLanguage(lines) {
   const problems = [];
   for (const [index, line] of lines.entries()) {
-    const match = line.match(ACTION_PHRASES);
-    if (match) problems.push(`recommendation-language (line ${index + 1}: "${match[0]}")`);
+    const match = line.match(ACTION_PHRASES) ?? line.match(IMPERATIVE_ACTION);
+    if (match) problems.push(`recommendation-language (line ${index + 1}: "${match[0].trim()}")`);
   }
   return problems;
 }
@@ -305,7 +310,11 @@ function checkQuietDay(text) {
     const match = carried.exec(line);
     if (match === null) continue;
     const before = line.slice(0, match.index);
-    if (/\b(?:no|not|never|nothing|none)\b/i.test(before)) continue;
+    const after = line.slice(match.index + match[0].length);
+    const negated =
+      /\b(?:no|not|never|nothing|none)\b/i.test(before) ||
+      /^\s*[:\-—]?\s*(?:none|nothing|no)\b/i.test(after);
+    if (negated) continue;
     problems.push('quiet-day-carried-forward');
     break;
   }

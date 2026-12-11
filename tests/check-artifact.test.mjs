@@ -313,3 +313,25 @@ test('an expectation recorded after its as-of time is rejected (H-23)', () => {
   assertRejected(rejected, 'recorded after the event');
   assert.match(rejected.stdout, /expectation-recorded-after-event/);
 });
+
+
+test('spaced "sell off" and a post-positive "carried forward: none" are not false positives (NEW-29)', () => {
+  assertAccepted(
+    runCheck(`${dailySample()}\nStocks sell off into the close.\n`),
+    'the spaced verb phrase "sell off" is descriptive',
+  );
+  assertRejected(
+    runCheck(`${dailySample()}\nSell the position now.\n`),
+    'an imperative "Sell" still fails',
+  );
+
+  const quietBase = dailySample().replace('Cleared the bar: 6.', 'Cleared the bar: 0.');
+  assertAccepted(
+    runCheck(`${quietBase}\nCarried forward: none.\n`),
+    'a post-positive "carried forward: none" is a negation',
+  );
+  assertRejected(
+    runCheck(`${quietBase}\nTwo items were carried forward.\n`),
+    'an affirmative carried-forward item still fails',
+  );
+});
