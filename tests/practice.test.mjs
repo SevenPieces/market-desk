@@ -23,7 +23,10 @@
  *                  'resolutionTime', 'confidence', 'reasoning', 'falsifier'],
  *                  the FR-21 acceptance fields in order.
  *   CLAIM_STATES : frozen string[7] = ['draft', 'active', 'superseded',
- *                  'open_outcome', 'settled', 'voided', 'disputed'] (9.10).
+ *                  'open outcome', 'settled', 'voided', 'disputed'] (9.10).
+ *                  'open outcome' is the one canonical persisted spelling; the
+ *                  legacy machine spelling 'open_outcome' is an accepted input
+ *                  alias and normalises to it (H-7).
  *   CLAIM_LIMITS : frozen { maxStatedProbability: 0.95, maxAcceptedPerWeek: 2 }.
  *   CLAIM_INVITATION : frozen { minimum: 1, maximum: 2, chosenBy: 'reader',
  *                  pressForMore: false } (FR-39).
@@ -48,7 +51,8 @@
  *     `consultable` is whether the source can be consulted without breaking
  *     access terms (default true); a non-consultable source is refused with
  *     reason 'source_not_consultable'. `confidence` is the stated probability
- *     of the proposition, a number in (0, 0.95]. `direction` is optional
+ *     of the proposition, a number in [0, 0.95]; zero is a stated probability
+ *     and 0.96 is refused (H-19). `direction` is optional
  *     'up' | 'down' and `subject` is an optional public-event key used to pair
  *     contradictory claims. An accepted claim is a record { id, kind: 'claim',
  *     state: 'active', createdAt: now, ...the six fields, direction, subject,
@@ -93,7 +97,10 @@
  *   }
  *     Settlement happens at the start of every run (FR-22, 9.2). `readings`
  *     maps a claim id to the reading of its named source; a due claim with no
- *     reading is read as { status: 'not_published' }.
+ *     reading is read as { status: 'not_published' }. At run start an open
+ *     outcome past thirty days from `openedAt` and a disputed claim past thirty
+ *     days from `disputedAt` are voided with their stated reasons kept and
+ *     `scored: false` (H-5).
  *
  *   settleClaim({ claim, now, reading }) -> {
  *     claim, status: 'settled' | 'voided' | 'open_outcome' | 'still_active' |
@@ -106,17 +113,21 @@
  *     and settles the claim with the evidence retained on the claim and in the
  *     settlement. A settlement is { source, value, outcome, settledAt, version,
  *     evidence, scored }; `source` is the named settling source. A revisedFrom
- *     value settles on the revised figure and records an amendment
- *     { kind: 'amendment', versionUsed, previousVersion, recordedAt }. A claim
- *     read before its resolution time is 'not_due' and stays active.
+ *     value (a string or a finite number) settles on the revised figure at
+ *     version 2 and records exactly one amendment { kind: 'amendment',
+ *     versionUsed, previousVersion, recordedAt }; a non-scalar revision is
+ *     refused without settling (H-9). A claim read before its resolution time
+ *     is 'not_due' and stays active.
  *     'not_published', 'unavailable' and 'unreadable' stay active until thirty
  *     days past the resolution time, then void with `voidReason`
  *     'source_not_published' | 'source_unavailable' | 'source_unreadable'
  *     (FR-22, 9.8 claim voiding). A voided claim is scored false and
  *     calibrationEligible false.
- *     'ambiguous' or 'conflicting' opens an open outcome: state
- *     'open_outcome', openOutcomeReason the reading's stated reason, openedAt
- *     now, scored false, calibrationEligible false, resolved false. It is
+ *     'ambiguous' or 'conflicting' opens an open outcome: persisted state
+ *     'open outcome' (the legacy machine spelling 'open_outcome' is accepted as
+ *     an input alias and normalised to it), openOutcomeReason the reading's
+ *     stated reason, openedAt now, scored false, calibrationEligible false,
+ *     resolved false. It is
  *     never silently resolved. A call on an already-open outcome preserves
  *     openedAt; thirty days after openedAt the claim is voided with reason
  *     'open_outcome_unresolved' and its original reason kept.
@@ -182,12 +193,16 @@
  *     The offer presents the situation, the information available at the time
  *     and a forced choice; it is not offered when any of the three is absent.
  *
- *   rehearsalOutcome({ rehearsal, accepted, answer = null, now }) -> {
- *     state: 'declined' | 'answered', becameClaim, claim, record, reason
+ *   rehearsalOutcome({ rehearsal, accepted, answer = null, now,
+ *                     acceptedThisWeek = 0 }) -> {
+ *     state: 'declined' | 'answered', becameClaim, claim, record, gapRecord,
+ *     reason
  *   }
- *     A declined rehearsal is recorded as a rehearsal and becomes no claim.
- *     An accepted answer becomes a claim only when it satisfies FR-21;
- *     otherwise it is recorded as an answered rehearsal.
+ *     A declined rehearsal is recorded as a rehearsal and becomes no claim,
+ *     and yields an open 9.10 `gap_record` referencing the rehearsal (H-12).
+ *     An accepted answer becomes a claim only when it satisfies FR-21 and the
+ *     week's two-claim limit (`acceptedThisWeek`); otherwise it is recorded as
+ *     an answered rehearsal (H-25).
  *
  * No claim field is personal financial data: a claim carries no holdings,
  * balances, positions, cost basis, account references, net worth, currency,
@@ -198,6 +213,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import * as PRACTICE from '../scripts/lib/practice.mjs';
+import * as CALIBRATION from '../scripts/lib/calibration.mjs';
 
 const RESOLUTION = '2026-12-05T09:00:00+08:00';
 const RUN_START = '2026-12-10T08:00:00+08:00';
@@ -269,7 +285,7 @@ test('CLAIM_FIELDS names the six FR-21 acceptance fields in order', () => {
     'draft',
     'active',
     'superseded',
-    'open_outcome',
+    'open outcome',
     'settled',
     'voided',
     'disputed',
@@ -657,7 +673,7 @@ test('ambiguity becomes an open outcome with a stated reason, excluded and not s
   });
 
   assert.equal(opened.status, 'open_outcome');
-  assert.equal(opened.claim.state, 'open_outcome');
+  assert.equal(opened.claim.state, 'open outcome');
   assert.equal(opened.claim.openOutcomeReason, reason);
   assert.equal(opened.claim.openedAt, RUN_START);
   assert.equal(opened.claim.resolved, false);
@@ -669,7 +685,7 @@ test('ambiguity becomes an open outcome with a stated reason, excluded and not s
     now: '2026-12-15T08:00:00+08:00',
     reading: { status: 'ambiguous', reason },
   });
-  assert.equal(again.claim.state, 'open_outcome');
+  assert.equal(again.claim.state, 'open outcome');
   assert.equal(again.claim.openedAt, RUN_START);
   assert.equal(again.claim.resolved, false);
 });
@@ -690,7 +706,7 @@ test('an open outcome is resolved only by explicit confirmation', () => {
   });
   assert.equal(unconfirmed.resolved, false);
   assert.equal(unconfirmed.reason, 'confirmation_required');
-  assert.equal(unconfirmed.claim.state, 'open_outcome');
+  assert.equal(unconfirmed.claim.state, 'open outcome');
 
   const confirmed = PRACTICE.resolveOpenOutcome({
     claim: opened.claim,
@@ -715,7 +731,7 @@ test('conflicting sources become an open outcome with the stated conflict', () =
   });
 
   assert.equal(result.status, 'open_outcome');
-  assert.equal(result.claim.state, 'open_outcome');
+  assert.equal(result.claim.state, 'open outcome');
   assert.match(result.claim.openOutcomeReason, /different figures/i);
   assert.equal(result.claim.scored, false);
 });
@@ -735,7 +751,7 @@ test('an unresolved open outcome voids 30 days after it opened, with the reason'
     now: new Date(openedMillis + 29 * DAY_MS).toISOString(),
     reading: { status: 'ambiguous', reason: 'The source has not clarified.' },
   });
-  assert.equal(before.claim.state, 'open_outcome');
+  assert.equal(before.claim.state, 'open outcome');
 
   const atBoundary = PRACTICE.settleClaim({
     claim: opened.claim,
@@ -986,6 +1002,15 @@ test('a declined rehearsal is recorded as a rehearsal and becomes no claim', () 
   assert.equal(outcome.claim, null);
   assert.equal(outcome.record.kind, 'rehearsal');
   assert.equal(outcome.record.state, 'declined');
+
+  // 9.10 clarification: a declined rehearsal is recorded as a gap (H-12).
+  const gap =
+    outcome.gapRecord ??
+    (Array.isArray(outcome.records) ? outcome.records.find((record) => record.kind === 'gap_record') : undefined);
+  assert.ok(gap, 'a declined rehearsal yields an open gap_record');
+  assert.equal(gap.kind, 'gap_record');
+  assert.equal(gap.state, 'open');
+  assert.match(JSON.stringify(gap), /rehearsal/i, 'the gap references the declined rehearsal');
 });
 
 test('an accepted rehearsal becomes a claim only when it satisfies FR-21', () => {
@@ -1058,4 +1083,212 @@ test('a claim carries no personal financial data', () => {
   for (const field of PRACTICE.CLAIM_FIELDS) {
     assert.ok(claim[field] !== undefined, `the public-event field ${field} is present`);
   }
+});
+
+
+test('run-start settlement voids an open outcome at exactly thirty days, keeping the reason (H-5)', () => {
+  const active = acceptedClaim({ id: 'claim-open-outcome' });
+  const opened = PRACTICE.settleClaim({
+    claim: active,
+    now: RUN_START,
+    reading: { status: 'ambiguous', reason: 'two figures' },
+  });
+  assert.equal(opened.claim.state, 'open outcome');
+  assert.equal(opened.claim.openedAt, RUN_START);
+
+  const before = PRACTICE.settleDueClaims({
+    claims: [opened.claim],
+    now: addDays(RUN_START, 29),
+  });
+  assert.equal(before.claims[0].state, 'open outcome', 'it stays open before thirty days');
+  assert.deepEqual(before.voided, []);
+
+  const atBoundary = PRACTICE.settleDueClaims({
+    claims: [opened.claim],
+    now: addDays(RUN_START, 30),
+  });
+  assert.deepEqual(atBoundary.voided, ['claim-open-outcome']);
+  const voided = atBoundary.claims[0];
+  assert.equal(voided.state, 'voided');
+  assert.equal(voided.voidReason, 'open_outcome_unresolved');
+  assert.equal(voided.voidedAt, addDays(RUN_START, 30));
+  assert.equal(voided.openOutcomeReason, 'two figures', 'the stated reason is kept');
+  assert.equal(voided.scored, false);
+  assert.equal(voided.calibrationEligible, false);
+});
+
+test('run-start settlement voids an unresolved dispute at exactly thirty days (H-5)', () => {
+  const settled = PRACTICE.settleClaim({
+    claim: acceptedClaim({ id: 'claim-disputed' }),
+    now: RUN_START,
+    reading: published(),
+  }).claim;
+  const disputed = PRACTICE.disputeClaim({
+    claim: settled,
+    evidence: { ...EVIDENCE },
+    now: RUN_START,
+  });
+  assert.equal(disputed.claim.state, 'disputed');
+  assert.equal(disputed.claim.disputedAt, RUN_START);
+
+  const before = PRACTICE.settleDueClaims({
+    claims: [disputed.claim],
+    now: addDays(RUN_START, 29),
+  });
+  assert.equal(before.claims[0].state, 'disputed', 'it stays disputed before thirty days');
+  assert.deepEqual(before.voided, []);
+
+  const atBoundary = PRACTICE.settleDueClaims({
+    claims: [disputed.claim],
+    now: addDays(RUN_START, 30),
+  });
+  assert.deepEqual(atBoundary.voided, ['claim-disputed']);
+  assert.equal(atBoundary.claims[0].state, 'voided');
+  assert.equal(atBoundary.claims[0].voidReason, 'dispute_not_confirmed');
+  assert.equal(atBoundary.claims[0].scored, false);
+  assert.equal(atBoundary.claims[0].calibrationEligible, false);
+});
+
+test('the open-outcome state has one canonical spelling and the legacy alias behaves identically (H-7)', () => {
+  assert.ok(PRACTICE.CLAIM_STATES.includes('open outcome'), 'open outcome is the canonical claim state');
+  assert.equal(
+    PRACTICE.CLAIM_STATES.includes('open_outcome'),
+    false,
+    'the legacy machine spelling is not a second persisted state',
+  );
+
+  // One claim is opened into an open outcome by an ambiguous reading.
+  const opened = PRACTICE.settleClaim({
+    claim: acceptedClaim({ id: 'claim-canonical' }),
+    now: RUN_START,
+    reading: { status: 'ambiguous', reason: 'two figures' },
+  }).claim;
+  assert.equal(opened.state, 'open outcome');
+  assert.equal(opened.openedAt, RUN_START);
+
+  // The same record persisted under the legacy machine spelling.
+  const legacy = Object.freeze({ ...opened, id: 'claim-legacy', state: 'open_outcome' });
+
+  // Both transition back to the one canonical spelling before the deadline.
+  const canonicalBefore = PRACTICE.settleClaim({
+    claim: opened,
+    now: addDays(RUN_START, 1),
+    reading: { status: 'ambiguous', reason: 'two figures' },
+  });
+  const legacyBefore = PRACTICE.settleClaim({
+    claim: legacy,
+    now: addDays(RUN_START, 1),
+    reading: { status: 'ambiguous', reason: 'two figures' },
+  });
+  assert.equal(canonicalBefore.claim.state, 'open outcome');
+  assert.equal(legacyBefore.claim.state, 'open outcome', 'the alias transitions to the canonical state');
+  assert.equal(legacyBefore.claim.openedAt, RUN_START, 'the alias keeps the opened instant');
+
+  // Both void identically at thirty days, keeping the same reason.
+  const canonicalLater = PRACTICE.settleClaim({
+    claim: opened,
+    now: addDays(RUN_START, 30),
+    reading: { status: 'ambiguous' },
+  });
+  const legacyLater = PRACTICE.settleClaim({
+    claim: legacy,
+    now: addDays(RUN_START, 30),
+    reading: { status: 'ambiguous' },
+  });
+  assert.equal(canonicalLater.status, 'voided');
+  assert.equal(legacyLater.status, 'voided');
+  assert.equal(legacyLater.claim.state, 'voided');
+  assert.equal(legacyLater.claim.voidReason, canonicalLater.claim.voidReason);
+
+  // Calibration buckets both the canonical state and a persisted legacy
+  // 'open_outcome' as an open outcome.
+  const report = CALIBRATION.calibrationReport({ claims: [opened, legacy] });
+  assert.equal(report.excluded.openOutcomes, 2, 'both spellings bucket as openOutcomes');
+});
+
+test('a numeric revisedFrom settles at version 2 with exactly one amendment, as a string does (H-9)', () => {
+  for (const revisedFrom of [2.9, '2.9']) {
+    const result = PRACTICE.settleClaim({
+      claim: acceptedClaim({ id: `claim-revised-${String(revisedFrom)}` }),
+      now: RUN_START,
+      reading: published({ value: '3.1 per cent', revisedFrom }),
+    });
+    assert.equal(result.status, 'settled');
+    assert.equal(result.claim.settlement.version, 2, `version 2 for ${String(revisedFrom)}`);
+    assert.equal(result.claim.amendments.length, 1, `one claim amendment for ${String(revisedFrom)}`);
+    assert.equal(result.amendments.length, 1, `one result amendment for ${String(revisedFrom)}`);
+    assert.equal(String(result.claim.amendments[0].previousVersion), '2.9');
+    assert.equal(result.claim.amendments[0].kind, 'amendment');
+  }
+});
+
+test('a non-scalar revisedFrom is refused without settling or recording an amendment (H-9)', () => {
+  let outcome = null;
+  let error = null;
+  try {
+    outcome = PRACTICE.settleClaim({
+      claim: acceptedClaim({ id: 'claim-bad-revision' }),
+      now: RUN_START,
+      reading: published({ revisedFrom: { amount: 2.9 } }),
+    });
+  } catch (caught) {
+    error = caught;
+  }
+
+  if (error !== null) {
+    assert.ok(error instanceof TypeError, 'a non-scalar revision is a TypeError');
+    assert.match(String(error.message), /revis|invalid|scalar/i);
+    return;
+  }
+  assert.notEqual(outcome.status, 'settled', 'a non-scalar revision does not settle');
+  assert.equal(outcome.claim.state, 'active');
+  assert.equal((outcome.claim.amendments ?? []).length, 0, 'no claim amendment is recorded');
+  assert.equal((outcome.amendments ?? []).length, 0, 'no result amendment is recorded');
+});
+
+test('a stated confidence of zero is accepted; 0.95 is accepted and 0.96 is refused (H-19)', () => {
+  const zero = PRACTICE.assessClaim(claimInput({ confidence: 0 }));
+  assert.equal(zero.accepted, true, 'zero is a stated probability');
+  assert.equal(zero.status, 'active');
+  assert.equal(zero.claim.state, 'active');
+  assert.equal(zero.claim.confidence, 0);
+
+  const atLimit = PRACTICE.assessClaim(claimInput({ confidence: 0.95 }));
+  assert.equal(atLimit.accepted, true);
+
+  const above = PRACTICE.assessClaim(claimInput({ confidence: 0.96 }));
+  assert.equal(above.accepted, false);
+  assert.equal(above.reason, 'probability_above_95_per_cent');
+});
+
+test('a rehearsal answer cannot bypass the two-claims-a-week limit (H-25)', () => {
+  const offer = PRACTICE.rehearsalOffer({
+    trigger: { kind: 'policy_surprise' },
+    situation: 'The central bank raises rates unexpectedly.',
+    informationAvailable: 'The decision is known.',
+    forcedChoice: 'Hold or reduce duration?',
+  });
+
+  const atLimit = PRACTICE.rehearsalOutcome({
+    rehearsal: offer,
+    accepted: true,
+    acceptedThisWeek: 2,
+    now: RUN_START,
+    answer: claimInput({ id: 'claim-rehearsal-third' }),
+  });
+  assert.equal(atLimit.becameClaim, false, 'the third claim in the week is not accepted');
+  assert.equal(atLimit.claim, null);
+  assert.equal(atLimit.reason, 'weekly_claim_limit');
+  assert.equal(atLimit.state, 'answered');
+  assert.equal(atLimit.record.claim, false);
+
+  const second = PRACTICE.rehearsalOutcome({
+    rehearsal: offer,
+    accepted: true,
+    acceptedThisWeek: 1,
+    now: RUN_START,
+    answer: claimInput({ id: 'claim-rehearsal-second' }),
+  });
+  assert.equal(second.becameClaim, true, 'the second claim in the week is accepted');
+  assert.equal(second.claim.state, 'active');
 });

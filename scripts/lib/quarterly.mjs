@@ -18,18 +18,72 @@ import {
 import { toMillis } from './time.mjs';
 
 /**
+ * The reasoning cues that name a channel or transmission path (FR-14). The
+ * audit can only read the recorded words, so a causal/transmission cue in the
+ * reasoning is what "names a channel" means for a recorded claim.
+ */
+const CHANNEL_CUES =
+  /\b(?:because|since|through|via|transmit(?:s|ted|ting|smission)?|channel(?:s|led|ing)?|mechanism(?:s)?|lead(?:s|ing)?\s+to|driv(?:e|es|en|ing)|push(?:es|ed|ing)?|feed(?:s|ing)?|caus(?:e|es|ed|ing)|reflect(?:s|ed|ing)?|pressur(?:e|es|ed|ing)?|reduc(?:e|es|ed|ing)|rais(?:e|es|ed|ing)|lift(?:s|ed|ing)?|weigh(?:s|ed|ing)?|keep(?:s|ing)?|forc(?:e|es|ed|ing)|send(?:s|ing)?)\b/i;
+
+const STOP_WORDS = new Set([
+  'the', 'a', 'an', 'and', 'or', 'but', 'nor', 'for', 'with', 'from', 'that',
+  'this', 'these', 'those', 'will', 'would', 'shall', 'should', 'could', 'can',
+  'may', 'might', 'must', 'above', 'below', 'than', 'then', 'when', 'where',
+  'which', 'who', 'whom', 'whose', 'what', 'why', 'how', 'into', 'over',
+  'under', 'between', 'have', 'has', 'had', 'are', 'was', 'were', 'be', 'been',
+  'being', 'not', 'no', 'its', 'it', 'is', 'as', 'at', 'by', 'in', 'on', 'of',
+  'to', 'if', 'so', 'such', 'also', 'more', 'most', 'less', 'least', 'likely',
+  'show', 'shows', 'shown', 'state', 'states', 'say', 'says', 'print', 'prints',
+  'figure', 'figures', 'value', 'values', 'number', 'would',
+]);
+
+/** The significant tokens of a phrase: words and figures, stop words removed. */
+function keyTokens(text) {
+  const matches = String(text ?? '').toLowerCase().match(/[a-z]+|\d+(?:[.,]\d+)?/g) ?? [];
+  return new Set(
+    matches.filter((token) => (/^\d/.test(token) ? true : token.length > 2 && !STOP_WORDS.has(token))),
+  );
+}
+
+/** Whether a reasoning states a causal channel or transmission path. */
+function derivesChannelNamed(reasoning) {
+  return typeof reasoning === 'string' && CHANNEL_CUES.test(reasoning);
+}
+
+/**
+ * Whether a falsifier is consistent with the proposition: it names the same
+ * subject or figure, so it can actually refute the proposition rather than
+ * talking about something else.
+ */
+function derivesFalsifierConsistent(proposition, falsifier) {
+  if (typeof falsifier !== 'string' || falsifier.trim().length === 0) return false;
+  const propositionTokens = keyTokens(proposition);
+  for (const token of keyTokens(falsifier)) {
+    if (propositionTokens.has(token)) return true;
+  }
+  return false;
+}
+
+/**
  * The judgement audit of FR-14: adequate when the recorded reasoning names a
  * channel and states a falsifier consistent with the proposition, and whether
- * the outcome paid.
+ * the outcome paid. An explicit `channel` / `falsifierConsistent` on the record
+ * wins; when they are absent (the FR-21 six-field claim carries neither), the
+ * audit derives them from the recorded reasoning and falsifier.
  */
 export function judgementAudit({ claims = [] } = {}) {
   return Object.freeze(
     claims.map((claim) => {
-      const channelNamed =
+      const explicitChannel =
         claim.channel !== undefined &&
         claim.channel !== null &&
         String(claim.channel).trim().length > 0;
-      const falsifierConsistent = claim.falsifierConsistent === true;
+      const channelNamed =
+        claim.channel === undefined ? derivesChannelNamed(claim.reasoning) : explicitChannel;
+      const falsifierConsistent =
+        claim.falsifierConsistent === undefined
+          ? derivesFalsifierConsistent(claim.proposition, claim.falsifier)
+          : claim.falsifierConsistent === true;
       return Object.freeze({
         claimId: claim.id,
         proposition: claim.proposition ?? null,

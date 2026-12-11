@@ -56,7 +56,8 @@
  *     it presents the situation, the information available at the time and a
  *     forced choice, proceeds only if the reader accepts, and the answer
  *     becomes a claim only when it satisfies FR-21 and is otherwise recorded
- *     as a rehearsal (FR-24);
+ *     as a rehearsal; a declined rehearsal is recorded as a gap (FR-24, 9.10
+ *     clarification, H-12);
  *   - the system drafts a short post-mortem for every claim settled in the
  *     period; the reader adds a lesson in their own words, an empty lesson is
  *     permitted and flagged, and the system never writes the lesson (FR-25);
@@ -357,6 +358,11 @@ test('a rehearsal presents the situation, the information at the time and a forc
   has(document, /forced choice/i, 'a forced choice');
   has(document, /only if the reader accepts|only (if|when) the reader accepts|proceeds only/i, 'proceeding only on acceptance');
   hasSentence(document, [/claim/i, /FR-21/i], 'a rehearsal becoming a claim only where FR-21 is satisfied');
+});
+
+test('a declined rehearsal is recorded as a gap', () => {
+  const document = read('../reference/practice-loop.md');
+  hasSentence(document, [/declin/i, /gap/i], 'a declined rehearsal recorded as a gap');
 });
 
 test('post-mortems are system-drafted with the reader\'s own lesson, and an empty lesson is flagged', () => {

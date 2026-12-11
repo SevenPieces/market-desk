@@ -358,6 +358,18 @@ export function attachConcept({ item, order, concepts, diagnosticPending = false
 }
 
 /**
+ * A pass indicator is a real pass only when it says so: the boolean `true`, or
+ * a test result whose `demonstrated`/`passed` flag is true. A false boolean, a
+ * failed result (`{demonstrated:false}` / `{passed:false}`), null or undefined
+ * is not a pass (FR-19, FR-20).
+ */
+function isDemonstrationPass(value) {
+  if (value === true) return true;
+  if (value === null || value === undefined || typeof value !== 'object') return false;
+  return value.demonstrated === true || value.passed === true;
+}
+
+/**
  * Demonstration (FR-19): two successful explanations on separate Shanghai
  * calendar days, a prior-knowledge pass, or a first-run diagnostic pass. Only
  * the two-explanation route gates the next concept at the re-check.
@@ -375,8 +387,8 @@ export function assessDemonstration({
   const distinctDays = days.size >= 2;
 
   let route = null;
-  if (priorKnowledgePass !== null) route = 'prior_knowledge';
-  else if (diagnosticPass !== null) route = 'diagnostic';
+  if (isDemonstrationPass(priorKnowledgePass)) route = 'prior_knowledge';
+  else if (isDemonstrationPass(diagnosticPass)) route = 'diagnostic';
   else if (successCount >= 2 && distinctDays) route = 'two_explanations';
 
   const demonstrated = route !== null;

@@ -26,8 +26,18 @@ function fractionToMillis(fraction) {
   return Number(fraction.padEnd(3, '0').slice(0, 3));
 }
 
+/**
+ * A bounded rendering of an offending value, so a long or content-bearing
+ * timestamp is named by a 40-character JSON prefix plus an ellipsis instead of
+ * being echoed in full.
+ */
+function describe(value, limit = 40) {
+  const text = typeof value === 'string' ? JSON.stringify(value) : String(value);
+  return text.length <= limit ? text : `${text.slice(0, limit)}…`;
+}
+
 function invalid(label, value) {
-  return new TypeError(`invalid ${label} timestamp: ${String(value)}`);
+  return new TypeError(`invalid ${label} timestamp: ${describe(value)}`);
 }
 
 /**

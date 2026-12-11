@@ -117,10 +117,12 @@
  *   }
  *     explanations are { at, verdict }; only verdict 'successful' counts.
  *     Two successes on separate calendar days demonstrate by
- *     'two_explanations'; a priorKnowledgePass or diagnosticPass ({ at })
- *     demonstrates by that route. A correction is progress but never
- *     demonstrates. Only the two-explanation route gates the next concept at
- *     the re-check.
+ *     'two_explanations'; a priorKnowledgePass or diagnosticPass demonstrates
+ *     by that route only when it is a true pass (boolean true, `{ passed: true
+ *     }`, `{ demonstrated: true }`, or an FR-19 priorKnowledgeTest pass
+ *     object); a false or failed pass demonstrates nothing and has no route
+ *     (H-4). A correction is progress but never demonstrates. Only the
+ *     two-explanation route gates the next concept at the re-check.
  *
  *   quarterlyRecheck({ conceptOrder, route, passed, at, concepts = [] }) -> {
  *     conceptOrder, route, checks: 1, passed, reopened,
@@ -668,7 +670,7 @@ test('two successes on the same day do not demonstrate the concept', () => {
 test('a prior-knowledge pass demonstrates the concept without further explanations', () => {
   const result = LEARNING.assessDemonstration({
     conceptOrder: 4,
-    priorKnowledgePass: { at: `${DAY}T10:00:00+08:00` },
+    priorKnowledgePass: { at: `${DAY}T10:00:00+08:00`, demonstrated: true },
   });
 
   assert.equal(result.demonstrated, true);
@@ -680,13 +682,69 @@ test('a prior-knowledge pass demonstrates the concept without further explanatio
 test('a first-run diagnostic pass demonstrates the concept', () => {
   const result = LEARNING.assessDemonstration({
     conceptOrder: 4,
-    diagnosticPass: { at: `${DAY}T10:00:00+08:00` },
+    diagnosticPass: { at: `${DAY}T10:00:00+08:00`, demonstrated: true },
   });
 
   assert.equal(result.demonstrated, true);
   assert.equal(result.route, 'diagnostic');
   assert.equal(result.reCheck.count, 1);
   assert.equal(result.reCheck.gatesNextConcept, false);
+});
+
+test('a false or failed prior-knowledge/diagnostic pass does not demonstrate (H-4)', () => {
+  const failed = [
+    ['priorKnowledgePass false', { priorKnowledgePass: false }],
+    ['priorKnowledgePass passed:false', { priorKnowledgePass: { passed: false } }],
+    ['priorKnowledgePass demonstrated:false', { priorKnowledgePass: { demonstrated: false } }],
+    [
+      'priorKnowledgeTest failed composition',
+      {
+        priorKnowledgePass: LEARNING.priorKnowledgeTest({
+          claimedOrder: 4,
+          nextOrder: 4,
+          attempts: 0,
+          passed: false,
+          now: `${DAY}T10:00:00+08:00`,
+        }),
+      },
+    ],
+    ['diagnosticPass false', { diagnosticPass: false }],
+    ['diagnosticPass passed:false', { diagnosticPass: { passed: false } }],
+    ['diagnosticPass demonstrated:false', { diagnosticPass: { demonstrated: false } }],
+  ];
+
+  for (const [label, passes] of failed) {
+    const result = LEARNING.assessDemonstration({ conceptOrder: 4, ...passes });
+    assert.equal(result.demonstrated, false, `${label} does not demonstrate`);
+    assert.equal(result.route, null, `${label} has no route`);
+    assert.equal(result.successCount, 0, `${label} has no successes`);
+  }
+});
+
+test('a true prior-knowledge or diagnostic pass still demonstrates with its route (H-4)', () => {
+  for (const [key, route] of [
+    ['priorKnowledgePass', 'prior_knowledge'],
+    ['diagnosticPass', 'diagnostic'],
+  ]) {
+    for (const pass of [true, { passed: true }, { demonstrated: true }]) {
+      const result = LEARNING.assessDemonstration({ conceptOrder: 4, [key]: pass });
+      assert.equal(result.demonstrated, true, `${key}=${JSON.stringify(pass)} demonstrates`);
+      assert.equal(result.route, route, `${key}=${JSON.stringify(pass)} has route ${route}`);
+    }
+  }
+
+  // The FR-19 priorKnowledgeTest pass object composes into a demonstration.
+  const passed = LEARNING.priorKnowledgeTest({
+    claimedOrder: 4,
+    nextOrder: 4,
+    attempts: 0,
+    passed: true,
+    now: `${DAY}T10:00:00+08:00`,
+  });
+  assert.equal(passed.demonstrated, true);
+  const composed = LEARNING.assessDemonstration({ conceptOrder: 4, priorKnowledgePass: passed });
+  assert.equal(composed.demonstrated, true);
+  assert.equal(composed.route, 'prior_knowledge');
 });
 
 test('a demonstrated concept is re-checked exactly once at the next quarterly review', () => {

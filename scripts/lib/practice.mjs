@@ -15,16 +15,17 @@
  * only (NG-2, P-3).
  */
 import { CLAIM_LIMITS as FIXED_CLAIM_LIMITS, TAPE_INSTRUMENTS } from './parameters.mjs';
+import { normalizeClaimState } from './records.mjs';
 import { toMillis } from './time.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** The claim states of 9.10, in record order. */
+/** The claim states of 9.10, in record order, in their canonical spelling. */
 export const CLAIM_STATES = deepFreeze([
   'draft',
   'active',
   'superseded',
-  'open_outcome',
+  'open outcome',
   'settled',
   'voided',
   'disputed',
@@ -97,6 +98,11 @@ function hasText(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+/** A revision figure is a scalar: a non-empty string or a finite number (FR-22). */
+function isRevisionFigure(value) {
+  return hasText(value) || (typeof value === 'number' && Number.isFinite(value));
+}
+
 function isPresentSource(source) {
   return source !== null && typeof source === 'object' && hasText(source.name);
 }
@@ -106,7 +112,7 @@ function missingFields(input) {
   if (!hasText(input.proposition)) missing.push('proposition');
   if (!isPresentSource(input.settlingSource)) missing.push('settlingSource');
   if (!hasText(input.resolutionTime)) missing.push('resolutionTime');
-  if (!Number.isFinite(input.confidence) || input.confidence <= 0) missing.push('confidence');
+  if (!Number.isFinite(input.confidence) || input.confidence < 0) missing.push('confidence');
   if (!hasText(input.reasoning)) missing.push('reasoning');
   if (!hasText(input.falsifier)) missing.push('falsifier');
   return missing;
@@ -162,7 +168,7 @@ function appliedSettlement(claim, reading, now, version) {
     reading.evidence === undefined || reading.evidence === null
       ? [...claim.evidence]
       : [...claim.evidence, reading.evidence];
-  const amendment = hasText(reading.revisedFrom)
+  const amendment = isRevisionFigure(reading.revisedFrom)
     ? [
         Object.freeze({
           kind: 'amendment',
@@ -390,7 +396,11 @@ export function dueClaims({ claims = [], now } = {}) {
 
 /**
  * Settle every due claim at the start of a run (FR-22). A due claim with no
- * reading is read as `{ status: 'not_published' }`.
+ * reading is read as `{ status: 'not_published' }`. The same run-start pass
+ * applies both thirty-day timeouts: an unresolved open outcome past its
+ * openedAt deadline and an unresolved dispute past its disputedAt deadline are
+ * voided with the stated reason kept, and the batch path agrees with a direct
+ * settleClaim / resolveDispute call.
  */
 export function settleDueClaims({ claims = [], now, readings = {} } = {}) {
   const nextClaims = [];
@@ -401,7 +411,46 @@ export function settleDueClaims({ claims = [], now, readings = {} } = {}) {
   const stillActive = [];
 
   for (const claim of claims) {
-    if (claim.state !== 'active') {
+    const state = normalizeClaimState(claim.state);
+
+    // An open outcome carries its own thirty-day void, applied at run start.
+    if (state === 'open outcome') {
+      const outcome = settleClaim({ claim, now });
+      nextClaims.push(outcome.claim);
+      if (outcome.status === 'voided') {
+        results.push(Object.freeze({ id: claim.id, ...outcome }));
+        voided.push(claim.id);
+      } else {
+        openOutcomes.push(claim.id);
+      }
+      continue;
+    }
+
+    // A dispute carries its own thirty-day void, applied at run start.
+    if (state === 'disputed') {
+      const outcome = resolveDispute({ claim, now });
+      if (outcome.status === 'voided') {
+        results.push(
+          Object.freeze({
+            id: claim.id,
+            status: 'voided',
+            reason: outcome.reason,
+            claim: outcome.claim,
+            settlement: outcome.claim.settlement ?? null,
+            evidence: outcome.claim.evidence ?? Object.freeze([]),
+            amendments: outcome.claim.amendments ?? Object.freeze([]),
+            reopened: false,
+          }),
+        );
+        nextClaims.push(outcome.claim);
+        voided.push(claim.id);
+      } else {
+        nextClaims.push(claim);
+      }
+      continue;
+    }
+
+    if (state !== 'active') {
       nextClaims.push(claim);
       continue;
     }
@@ -440,26 +489,28 @@ export function settleDueClaims({ claims = [], now, readings = {} } = {}) {
  */
 export function settleClaim({ claim, now, reading } = {}) {
   const read = frozenReading(reading);
+  const state = normalizeClaimState(claim.state);
 
-  if (claim.state === 'voided') {
+  if (state === 'voided') {
     return result(claim, 'voided', 'post_void_publication_does_not_reopen');
   }
 
-  if (claim.state === 'open_outcome') {
+  if (state === 'open outcome') {
     const deadline = toMillis(claim.openedAt, 'open outcome') + VOID_AFTER_DAYS * DAY_MS;
     if (toMillis(now, 'run') >= deadline) {
       const next = voidRecord(claim, 'open_outcome_unresolved', now);
       return result(next, 'voided', 'open_outcome_unresolved');
     }
     const next = cloneClaim(claim, {
+      state: 'open outcome',
       openOutcomeReason: read.reason ?? claim.openOutcomeReason,
       resolved: false,
     });
     return result(next, 'open_outcome', read.reason ?? claim.openOutcomeReason);
   }
 
-  if (claim.state !== 'active') {
-    return result(claim, 'unchanged', `claim_${claim.state}`);
+  if (state !== 'active') {
+    return result(claim, 'unchanged', `claim_${state}`);
   }
 
   if (toMillis(claim.resolutionTime, 'resolution') > toMillis(now, 'run')) {
@@ -467,7 +518,10 @@ export function settleClaim({ claim, now, reading } = {}) {
   }
 
   if (read.status === 'published') {
-    const version = hasText(read.revisedFrom) ? 2 : 1;
+    if (read.revisedFrom !== undefined && read.revisedFrom !== null && !isRevisionFigure(read.revisedFrom)) {
+      return result(claim, 'refused', 'revision_not_scalar');
+    }
+    const version = isRevisionFigure(read.revisedFrom) ? 2 : 1;
     const applied = appliedSettlement(claim, read, now, version);
     return result(applied.claim, 'settled', null, {
       settlement: applied.settlement,
@@ -478,7 +532,7 @@ export function settleClaim({ claim, now, reading } = {}) {
 
   if (read.status === 'ambiguous' || read.status === 'conflicting') {
     const next = cloneClaim(claim, {
-      state: 'open_outcome',
+      state: 'open outcome',
       openOutcomeReason: read.reason ?? 'source_ambiguous',
       openedAt: now,
       scored: false,
@@ -771,11 +825,18 @@ export function rehearsalOffer({ trigger, situation, informationAvailable, force
 }
 
 /**
- * A declined rehearsal is recorded as a rehearsal and becomes no claim. An
- * accepted answer becomes a claim only when it satisfies FR-21; otherwise it is
- * recorded as an answered rehearsal (FR-24).
+ * A declined rehearsal is recorded as a rehearsal, becomes no claim, and is
+ * recorded as a 9.10 gap record in state open alongside it. An accepted answer
+ * becomes a claim only when it satisfies FR-21 and the two-claim week has room;
+ * otherwise it is recorded as an answered rehearsal (FR-24).
  */
-export function rehearsalOutcome({ rehearsal, accepted, answer = null, now } = {}) {
+export function rehearsalOutcome({
+  rehearsal,
+  accepted,
+  answer = null,
+  acceptedThisWeek = 0,
+  now,
+} = {}) {
   if (accepted !== true) {
     const record = Object.freeze({
       id: null,
@@ -789,16 +850,35 @@ export function rehearsalOutcome({ rehearsal, accepted, answer = null, now } = {
       claim: false,
       scored: false,
     });
+    const gapRecord = Object.freeze({
+      id: null,
+      kind: 'gap_record',
+      state: 'open',
+      gap: 'declined_rehearsal',
+      trigger: rehearsal?.trigger ?? null,
+      situation: rehearsal?.situation ?? null,
+      informationAvailable: rehearsal?.informationAvailable ?? null,
+      forcedChoice: rehearsal?.forcedChoice ?? null,
+      createdAt: now,
+      claim: false,
+      scored: false,
+    });
     return Object.freeze({
       state: 'declined',
       becameClaim: false,
       claim: null,
       record,
+      gapRecord,
+      records: Object.freeze([record, gapRecord]),
       reason: 'declined',
     });
   }
 
-  const assessment = assessClaim({ ...(answer ?? {}), now: answer?.now ?? now });
+  const assessment = assessClaim({
+    ...(answer ?? {}),
+    acceptedThisWeek: answer?.acceptedThisWeek ?? acceptedThisWeek,
+    now: answer?.now ?? now,
+  });
   const record = Object.freeze({
     id: assessment.claim === null ? null : `rehearsal-${assessment.claim.id}`,
     kind: 'rehearsal',

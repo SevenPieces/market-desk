@@ -12,7 +12,7 @@ The settling source is a named public source that can be consulted without break
 
 The resolution time is the moment by which that source is expected to publish the outcome (A.3).
 
-The confidence is the stated probability of the proposition, and it is a number above zero and at most 95 per cent (FR-21, 9.8).
+The confidence is the stated probability of the proposition, and it is a number from zero to 95 per cent inclusive (FR-21, 9.8).
 
 The reasoning is the reader's own written account at claim time, and it is recorded before the outcome is known (FR-21).
 
@@ -24,7 +24,7 @@ Each claim carries an optional direction and an optional subject, so that contra
 
 An already announced outcome is refused (FR-21).
 
-A stated probability above 95 per cent is refused, and a confidence of exactly 95 per cent is accepted (FR-21, 9.8).
+A stated probability above 95 per cent is refused, a confidence of exactly 95 per cent is accepted, and a confidence of zero is accepted as a stated probability (FR-21, 9.8).
 
 An incomplete claim is a draft and is not scored (FR-21).
 
@@ -50,11 +50,15 @@ Contradictory claims coexist, are scored separately and are surfaced at the next
 
 At the start of every run, due claims are settled automatically against the named source, with the evidence retained (FR-22).
 
+The run-start settlement also applies both thirty-day timeouts: an open outcome past its opened-at deadline and a dispute past its disputed-at deadline are voided with the stated reason kept (FR-22).
+
 The evidence retained is public source material only (P-4).
 
 A claim read before its resolution time is not due and stays active.
 
 A revised figure settles on the revised figure, and the revision and the version used are recorded as an amendment (FR-22).
+
+A revision figure is a scalar: a non-scalar revised figure is refused as `revision_not_scalar` and does not settle the claim (FR-22).
 
 A post-settlement revision re-settles the claim against the revised figure, with the original settlement kept as an amendment record (FR-22).
 
@@ -100,6 +104,10 @@ It proceeds only if the reader accepts (FR-24).
 
 The answer becomes a claim only when it satisfies FR-21, and otherwise it is recorded as a rehearsal (FR-24).
 
+A rehearsal answer counts toward the two-claims-a-week limit, so it cannot bypass it (FR-21, FR-24).
+
+A declined rehearsal is recorded as a rehearsal and as a 9.10 gap record in state open (FR-24, 9.10).
+
 ## Post-mortems
 
 At settlement the system drafts a short post-mortem for every claim settled in the period (FR-25).
@@ -121,6 +129,8 @@ The band report appears quarterly and includes every band, including bands that 
 Each claim's outcome is recorded at settlement and it enters the band report exactly once.
 
 Unresolved, voided and disputed claims are excluded from calibration (FR-23, A.3).
+
+The judgement audit records whether the reasoning named a channel and whether the falsifier was consistent with the proposition; when the claim record carries no explicit flags for them, they are derived from the recorded reasoning and falsifier (FR-14).
 
 ## Bias note
 

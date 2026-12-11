@@ -18,6 +18,11 @@
  *   learning, market, practice, monthly, contract, quarterly and yearly.
  *   `trend.mjs` parses only `YYYY-MM` month keys, not timestamps, so it has no
  *   H-16 parse surface.
+ *
+ *   Batch 3 additions: the shared parser's TypeError echoes at most a bounded
+ *   prefix of a long invalid value and names the field (NEW-24), and
+ *   contract.toDeclaredZone carries no unreachable NaN guard after the
+ *   throwing parser (NEW-23).
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,6 +39,7 @@ import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
 import { toDeclaredZone } from '../scripts/lib/contract.mjs';
 import { buildQuarterlyArtifact } from '../scripts/lib/quarterly.mjs';
 import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
+import { toMillis } from '../scripts/lib/time.mjs';
 
 const LIB = new URL('../scripts/lib/', import.meta.url);
 const TZS = ['UTC', 'Asia/Shanghai', 'America/New_York'];
@@ -305,5 +311,57 @@ test('a numeric, garbage or non-ISO caller timestamp is a descriptive TypeError 
     () => capWindow('daily', 0, '2026-12-09T13:00:00+08:00'),
     (error) => !/2000-01-01|1999-12-31/.test(String(error.message)),
     'numeric zero is not re-interpreted as a year-2000 date',
+  );
+});
+
+
+test('a long invalid timestamp is a bounded TypeError that names the field and does not echo the value (NEW-24)', () => {
+  const canary = 'CANARY-TIMESTAMP-123';
+  const longValue = `${'A'.repeat(200)}${canary}${'B'.repeat(4800)}`;
+
+  let error = null;
+  try {
+    toMillis(longValue, 'marker');
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'the long invalid timestamp is surfaced');
+  assert.ok(error instanceof TypeError, 'a TypeError');
+  const message = String(error.message);
+  assert.match(message, /marker/i, 'the error names the field');
+  assert.ok(message.length <= 100, `the message is bounded (got ${message.length} chars)`);
+  assert.ok(!message.includes(longValue), 'the full value is not echoed');
+  assert.ok(!message.includes(canary), 'the canary embedded in the value is not echoed');
+
+  let echoedPrefix = 0;
+  for (let length = 1; length <= longValue.length; length += 1) {
+    if (message.includes(longValue.slice(0, length))) echoedPrefix = length;
+  }
+  assert.ok(echoedPrefix <= 40, `at most 40 characters of the value are echoed (got ${echoedPrefix})`);
+
+  // A short invalid value may still be echoed whole.
+  let shortError = null;
+  try {
+    toMillis('nope', 'run');
+  } catch (caught) {
+    shortError = caught;
+  }
+  assert.ok(shortError instanceof TypeError);
+  assert.match(String(shortError.message), /run/i, 'the field is named for a short value too');
+});
+
+test('contract.toDeclaredZone carries no unreachable NaN guard after the shared parser (NEW-23)', () => {
+  const source = fs.readFileSync(new URL('../scripts/lib/contract.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('export function toDeclaredZone');
+  assert.ok(start >= 0, 'toDeclaredZone exists in contract.mjs');
+  const end = source.indexOf('\n}', start);
+  assert.ok(end > start, 'the toDeclaredZone body is delimited');
+  const body = source.slice(start, end);
+  assert.doesNotMatch(body, /Number\.isNaN/, 'no dead NaN guard remains after the throwing parser');
+
+  // Behaviour pin: an invalid value still throws, naming the timestamp.
+  assert.throws(
+    () => toDeclaredZone('not-a-timestamp'),
+    (caught) => caught instanceof TypeError && /invalid|timestamp/i.test(String(caught.message)),
   );
 });

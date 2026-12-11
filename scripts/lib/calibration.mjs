@@ -11,6 +11,7 @@
  * The Brier score is the primary proper score; the logarithmic score is
  * optional and no other scoring rule is used (9.8, A.3).
  */
+import { normalizeClaimState } from './records.mjs';
 
 /** The minimum resolved claims for a bias note (A.3). */
 export const BIAS_NOTE_MINIMUM = 10;
@@ -84,14 +85,14 @@ function resolvedClaims(claims) {
       excluded.unscored += 1;
       continue;
     }
-    switch (claim.state) {
+    switch (normalizeClaimState(claim.state)) {
       case 'draft':
         excluded.drafts += 1;
         continue;
       case 'superseded':
         excluded.superseded += 1;
         continue;
-      case 'open_outcome':
+      case 'open outcome':
         excluded.openOutcomes += 1;
         continue;
       case 'voided':

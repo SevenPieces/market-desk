@@ -92,7 +92,6 @@ export function toDeclaredZone(iso) {
     throw new TypeError(`invalid timestamp: ${String(iso)}`);
   }
   const millis = toMillis(iso);
-  if (Number.isNaN(millis)) throw new TypeError(`invalid timestamp: ${String(iso)}`);
   const shifted = new Date(millis + ZONE_OFFSET_MS).toISOString();
   const withoutMillis = shifted.endsWith('.000Z')
     ? `${shifted.slice(0, -'.000Z'.length)}Z`

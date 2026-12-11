@@ -21,6 +21,10 @@
  *     its proposition) and `outcome` (whether the outcome paid). `adequate` is
  *     true exactly when the reasoning names a channel and the falsifier is
  *     consistent with the proposition; `paid` is the recorded outcome (FR-14).
+ *     When a claim record does not carry those two fields (as an FR-21 claim
+ *     does not), the audit derives them from the recorded reasoning and
+ *     falsifier, so an FR-21-complete claim whose reasoning names a channel and
+ *     whose falsifier is consistent audits adequate (H-17).
  *
  *   spineProgress({ concepts = [], recheckedThisQuarter = [],
  *                   retries = [] }) -> {
@@ -80,6 +84,7 @@ import assert from 'node:assert/strict';
 
 import { REQUIRED_SECTIONS } from '../scripts/lib/contract.mjs';
 import * as QUARTERLY from '../scripts/lib/quarterly.mjs';
+import * as PRACTICE from '../scripts/lib/practice.mjs';
 
 const QUARTER = Object.freeze({
   start: '2026-10-01T00:00:00+08:00',
@@ -218,6 +223,52 @@ test('the judgement audit marks adequacy as a consistent falsifier plus a named 
   assert.equal(audit.inconsistent.falsifierConsistent, false);
   assert.equal(audit['did-not-pay'].adequate, true);
   assert.equal(audit['did-not-pay'].paid, false);
+});
+
+test('an FR-21-complete claim derives a named channel and a consistent falsifier from its record (H-17)', () => {
+  const accepted = PRACTICE.assessClaim({
+    id: 'claim-derived',
+    proposition: 'US CPI year-over-year prints at or above 3.0 per cent for November 2026.',
+    settlingSource: { name: 'US Bureau of Labor Statistics', consultable: true },
+    resolutionTime: IN_QUARTER,
+    confidence: 0.7,
+    reasoning:
+      'Inflation is the channel: shelter costs keep CPI above 3 per cent even as energy base effects fade.',
+    falsifier:
+      'A CPI print below 3.0 per cent for November 2026 would show the inflation channel absent.',
+    now: IN_QUARTER,
+  }).claim;
+  assert.equal(accepted.kind, 'claim');
+  assert.equal(accepted.channel, undefined, 'the raw FR-21 claim carries no explicit channel field');
+
+  const settled = PRACTICE.settleClaim({
+    claim: accepted,
+    now: IN_QUARTER_LATE,
+    reading: { status: 'published', outcome: true, value: '3.1 per cent' },
+  }).claim;
+  assert.equal(settled.state, 'settled');
+
+  const audit = QUARTERLY.judgementAudit({ claims: [settled] })[0];
+  assert.equal(audit.claimId, 'claim-derived');
+  assert.equal(audit.channelNamed, true, 'the reasoning names a channel');
+  assert.equal(audit.falsifierConsistent, true, 'the falsifier is consistent with the proposition');
+  assert.equal(audit.adequate, true, 'an FR-21-complete claim audits adequate');
+  assert.equal(audit.paid, true);
+
+  // A claim whose reasoning names no channel is not adequate.
+  const vague = PRACTICE.assessClaim({
+    id: 'claim-vague',
+    proposition: 'Something moves by the end of the month.',
+    settlingSource: { name: 'US Bureau of Labor Statistics', consultable: true },
+    resolutionTime: IN_QUARTER,
+    confidence: 0.6,
+    reasoning: 'Things moved for reasons that remain unclear.',
+    falsifier: 'Nothing would change the view.',
+    now: IN_QUARTER,
+  }).claim;
+  const vagueAudit = QUARTERLY.judgementAudit({ claims: [vague] })[0];
+  assert.equal(vagueAudit.channelNamed, false);
+  assert.equal(vagueAudit.adequate, false);
 });
 
 test('spine progress lists demonstrated concepts, this quarter re-checks and open retries', () => {

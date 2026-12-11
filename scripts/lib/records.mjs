@@ -109,19 +109,35 @@ export function createRecord({ kind, content = {}, now, id }) {
 }
 
 /**
+ * The canonical 9.10 spelling of a claim state: `open outcome`. The legacy
+ * machine spelling `open_outcome` is accepted on input and normalized, so a
+ * claim opened, transitioned, settled or bucketed under either spelling
+ * behaves identically (9.10).
+ */
+export const CLAIM_STATE_ALIASES = deepFreeze({ open_outcome: 'open outcome' });
+
+/** Normalize one claim-state spelling to the canonical 9.10 form. */
+export function normalizeClaimState(state) {
+  if (typeof state !== 'string') return state;
+  return CLAIM_STATE_ALIASES[state] ?? state;
+}
+
+/**
  * Move a record to its next state. The result is a new frozen record with the
  * same id and content; the original is untouched. A state outside the kind's
- * 9.10 states throws.
+ * 9.10 states throws; a claim state alias is normalized to its canonical
+ * spelling.
  */
 export function transitionRecord(record, nextState, { now } = {}) {
+  const canonicalState = normalizeClaimState(nextState);
   const definition = getRecordKind(record.kind);
-  if (definition && !definition.states.includes(nextState)) {
+  if (definition && !definition.states.includes(canonicalState)) {
     throw new TypeError(`state "${String(nextState)}" is not a state of ${record.kind}`);
   }
   return Object.freeze({
     id: record.id,
     kind: record.kind,
-    state: nextState,
+    state: canonicalState,
     createdAt: record.createdAt,
     updatedAt: now,
     content: record.content,
