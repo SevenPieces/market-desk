@@ -226,13 +226,13 @@ test('the validator rejects a recommendation or imperative action phrase', () =>
 });
 
 test('the validator rejects an unlabelled expectation', () => {
-  // NEW-35 boundary: ordinary market prose containing "expect" passes, while
-  // a desk/system/reader forecast statement is the unlabelled expectation the
-  // gate refuses; a properly labelled expectation line passes. This is a
+  // B-2: a direct expectation statement (an "expect(s/ed)" construction or a
+  // label-only "System expectation:" line) is an unlabelled expectation; only
+  // incidental prose such as "unexpected"/"expectations" passes. This is a
   // recorded precision/recall heuristic, not a complete FR-8 enforcement.
-  assertAccepted(
+  assertRejected(
     runCheck(`${dailySample()}\nInvestors expect a rate cut next week.\n`),
-    'ordinary "expect" market prose passes',
+    'a direct expectation statement fails',
   );
   assertRejected(
     runCheck(`${dailySample()}\nThe desk forecasts a rate cut next week.\n`),
@@ -456,7 +456,7 @@ test('an unlabelled forecast and an expectation with no values are refused (A-13
 });
 
 
-test('ordinary prose with "unexpected"/"expectations"/"expect" passes the expectation gate (NEW-35)', () => {
+test('ordinary prose with "unexpected"/"expectations" passes, while a direct expectation statement fails (NEW-35, B-2)', () => {
   assertAccepted(
     runCheck(`${dailySample()}\nAn unexpected rise in jobless claims.\n`),
     'an "unexpected" market description',
@@ -465,9 +465,9 @@ test('ordinary prose with "unexpected"/"expectations"/"expect" passes the expect
     runCheck(`${dailySample()}\nMarket expectations rose.\n`),
     'an "expectations" market description',
   );
-  assertAccepted(
+  assertRejected(
     runCheck(`${dailySample()}\nInvestors expect a cut.\n`),
-    'an "expect" market description',
+    'a direct expectation statement (B-2 supersedes the earlier prose reading)',
   );
 
   assertRejected(
@@ -516,4 +516,105 @@ test('a table whose header, separator and rows disagree on column count is rejec
   ].map((name) => path.join(examplesDir, name));
   const result = spawnSync(process.execPath, [CLI_PATH, '--check', ...files], { encoding: 'utf8' });
   assert.equal(result.status, 0, `the six examples must pass the column check: ${result.stdout}${result.stderr}`);
+});
+
+
+test('direct expectation statements are unlabelled expectations (B-2)', () => {
+  for (const statement of [
+    'The system expects a 25bp cut in March.',
+    'The reader expects a cut in March.',
+    'Inflation is expected to fall to 2 percent.',
+    'Investors expect a rate cut next week.',
+    'System expectation: 25bp cut in March.',
+  ]) {
+    assertRejected(runCheck(`${dailySample()}\n${statement}\n`), `unlabelled expectation: ${statement}`);
+  }
+
+  assertAccepted(
+    runCheck(`${dailySample()}\nAn unexpected rise in jobless claims.\n`),
+    'incidental "unexpected" prose still passes',
+  );
+  assertAccepted(
+    runCheck(`${dailySample()}\nMarket expectations rose.\n`),
+    'incidental "expectations" prose still passes',
+  );
+  assertAccepted(
+    runCheck(
+      `${dailySample()}\n- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.\n`,
+    ),
+    'a labelled expectation line passes',
+  );
+});
+
+test('a numeric figure table with unrecognised headers is attribution-checked (B-5)', () => {
+  const measureTable = `${dailySample()}\n| Measure | Latest |\n|---|---|\n| CPI | 2.4 |\n`;
+  assertRejected(runCheck(measureTable), 'a numeric Measure/Latest table without attribution');
+});
+
+test('the daily structure check covers removals, renames, item headings and carry phrasings (B-6)', () => {
+  const sample = dailySample();
+
+  const noMarketTable = sample
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('|'))
+    .join('\n');
+  assertRejected(runCheck(noMarketTable), 'a daily with no market-summary tape table');
+
+  assertRejected(
+    runCheck(sample.replace('| Instrument | Status |', '| Asset | Status |')),
+    'a renamed tape header',
+  );
+
+  assertRejected(
+    runCheck(sample.replace(/^### \d+\./gm, '### Item')),
+    'item headings that are not the numeric item form',
+  );
+
+  assertRejected(
+    runCheck(`${sample}\nThe carry queue holds 7 items, deferred beyond the cap.\n`),
+    'a carry queue above the cap phrased without the shipped sentence',
+  );
+
+  assertAccepted(runCheck(sample), 'the valid daily sample still passes');
+
+  const supplementary = `${sample}\n| Instrument | Status |\n|---|---|\n| S&P 500 | open |\n`;
+  assertAccepted(
+    runCheck(supplementary),
+    'a supplementary Instrument/Status table does not break the tape check',
+  );
+});
+
+test('common recommendation phrasings are refused while a market description passes (B-11)', () => {
+  for (const statement of [
+    'One should consider buying the dip.',
+    'The prudent move is to buy stocks.',
+    'It makes sense to sell here.',
+  ]) {
+    assertRejected(runCheck(`${dailySample()}\n${statement}\n`), `advice phrasing: ${statement}`);
+  }
+  assertAccepted(
+    runCheck(`${dailySample()}\nStocks sell off into the close.\n`),
+    'a descriptive market move still passes',
+  );
+});
+
+test('placeholder holders include not-recorded forms and entities (B-12)', () => {
+  const line = (holder) =>
+    `- Informed expectation — holder: ${holder}; basis: published consensus; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.`;
+
+  for (const holder of ['not recorded', 'no view', 'nil', '&mdash;']) {
+    assertRejected(runCheck(`${dailySample()}\n${line(holder)}\n`), `the placeholder holder "${holder}"`);
+  }
+  assertAccepted(
+    runCheck(`${dailySample()}\n${line('informed observers')}\n`),
+    'a real holder passes',
+  );
+});
+
+test('an impossible Correction due date is refused (B-13)', () => {
+  const sample = dailySample({ correctionDue: true }).replace(
+    `- Correction due: ${DATE}`,
+    '- Correction due: 2026-13-99',
+  );
+  assertRejected(runCheck(sample), 'an impossible Correction due date');
 });

@@ -650,3 +650,39 @@ test('the shipped quarterly sample records a real ISO-8601 time on every A.5 exp
     `examples/sample-quarterly.md must pass the gate\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}`,
   );
 });
+
+
+test('a not-compared expectation says so and does not carry placeholder fields (B-15)', () => {
+  const content = buildQuarterlyArtifact({
+    quarter: { start: '2026-10-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    expectations: [
+      {
+        holder: 'informed',
+        basis: 'published consensus forecast',
+        asOf: '2026-11-01T09:00:00+08:00',
+        recordedAt: null,
+        expected: null,
+        outcome: null,
+      },
+    ],
+  });
+  const rendered = renderArtifact({
+    ...content,
+    date: '2026-12-31',
+    timeZone: 'Asia/Shanghai',
+    generatedAt: '2026-12-31T09:00:00+08:00',
+    corrections: [],
+  });
+  const line = rendered.markdown
+    .split('\n')
+    .find((candidate) => /Informed expectation/i.test(candidate));
+  assert.ok(line, 'the expectation line renders');
+  assert.match(line, /not compared/i, 'an expectation with no outcome is stated as not compared');
+  assert.doesNotMatch(line, /matched:\s*no/i, 'it does not assert a match result');
+  assert.doesNotMatch(
+    line,
+    /holder:\s*—|basis:\s*—|as of:\s*—|recorded:\s*—/i,
+    'the line carries no placeholder required fields',
+  );
+  assert.equal(runGate(rendered.markdown).status, 0, 'the artifact still passes the shared gate');
+});

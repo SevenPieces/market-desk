@@ -33,14 +33,42 @@ const NAMED_ENTITIES = Object.freeze({
   hyphen: '-', dash: '-', percnt: '%', plus: '+', commat: '@',
 });
 
+/** A code point rendered safely: an out-of-range reference becomes U+FFFD. */
+function codePointValue(codePoint) {
+  if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return '\uFFFD';
+  if (codePoint >= 0xd800 && codePoint <= 0xdfff) return '\uFFFD';
+  return String.fromCodePoint(codePoint);
+}
+
 /** Decode HTML character references so an entity-encoded value cannot bypass a check. */
 function decodeEntities(value) {
   return String(value)
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, decimal) => String.fromCodePoint(Number(decimal)))
+    // Browsers decode numeric references without the trailing semicolon in
+    // attribute values, so the gate must too (B-3).
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => codePointValue(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);?/g, (_, decimal) => codePointValue(Number(decimal)))
     .replace(/&([a-z][a-z0-9]*);/gi, (match, name) =>
       Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : match,
     );
+}
+
+/** Whether the document contains a numeric character reference out of range. */
+function hasInvalidCharacterReference(text) {
+  for (const match of String(text).matchAll(/&#(x[0-9a-f]+|\d+);?/gi)) {
+    const codePoint = match[1][0].toLowerCase() === 'x'
+      ? Number.parseInt(match[1].slice(1), 16)
+      : Number(match[1]);
+    if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return true;
+    if (codePoint >= 0xd800 && codePoint <= 0xdfff) return true;
+  }
+  return false;
+}
+
+/** Decode CSS escapes (e.g. `\2f` for `/`) so they cannot spell a URL/import. */
+function decodeCssEscapes(text) {
+  return String(text)
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => codePointValue(Number.parseInt(hex, 16)))
+    .replace(/\\(.)/g, (_, character) => character);
 }
 
 /** The decoded values of one attribute in any quoting style. */
@@ -76,9 +104,11 @@ function checkHtml(text) {
   if (!/<header\b/i.test(text)) problems.push('missing-header-panel');
   if (!/<section\b/i.test(text)) problems.push('missing-section-panel');
 
+  if (hasInvalidCharacterReference(text)) problems.push('invalid-character-reference');
+  const cssText = decodeCssEscapes(text);
   if (/<link\b/i.test(text)) problems.push('external-stylesheet');
   if (/<script\b/i.test(text)) problems.push('external-script');
-  if (/@import\b/i.test(text)) problems.push('external-stylesheet');
+  if (/@import\b/i.test(cssText)) problems.push('external-stylesheet');
   if (/<iframe\b/i.test(text)) problems.push('external-asset');
 
   // Every way an external asset can be referenced: src/srcset/poster/background
@@ -91,15 +121,27 @@ function checkHtml(text) {
       break;
     }
   }
-  const urlValues = [...text.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/gi)].map((match) =>
-    decodeEntities(match[1] ?? match[2] ?? match[3] ?? ''),
-  );
+  const urlValues = [
+    ...cssText.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/gi),
+  ].map((match) => decodeEntities(match[1] ?? match[2] ?? match[3] ?? ''));
   if (urlValues.some(isNetworkAsset)) problems.push('external-asset');
 
-  // SVG elements that fetch: a network href/xlink:href on <image> or <use> is
-  // an external asset even though it is not a src attribute (NEW-34).
-  for (const tag of text.matchAll(/<(?:image|use)\b[^>]*>/gi)) {
+  // SVG elements that fetch: a network/active href or xlink:href on <image>,
+  // <use> or <feImage> is an external asset even though it is not a src
+  // attribute (NEW-34/B-3).
+  for (const tag of text.matchAll(/<(?:image|use|feimage)\b[^>]*>/gi)) {
     if (['href', 'xlink:href'].some((name) => attributeValues(tag[0], name).some(isNetworkAsset))) {
+      problems.push('external-asset');
+      break;
+    }
+  }
+
+  // A meta refresh that navigates to a network/active URL is an external load.
+  for (const tag of text.matchAll(/<meta\b[^>]*>/gi)) {
+    const httpEquiv = attributeValues(tag[0], 'http-equiv').join(' ').toLowerCase();
+    if (!httpEquiv.includes('refresh')) continue;
+    const content = attributeValues(tag[0], 'content').join(' ');
+    if (/\burl\s*=/i.test(content) && isNetworkAsset(decodeEntities(content))) {
       problems.push('external-asset');
       break;
     }

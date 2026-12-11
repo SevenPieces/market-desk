@@ -44,7 +44,7 @@ const IMPERATIVE_ACTION =
 // Ordinary recommendation phrasings that are advice even when they are not a
 // bare imperative at a sentence start (FR-6, NG-1).
 const ADVICE_PHRASES =
-  /\b(?:should|must|ought to)\s+(?:buy|sell)\b|\b(?:good|great|right|perfect)\s+(?:time|moment)\s+to\s+(?:buy|sell)\b|\btime\s+to\s+(?:buy|sell)\b/i;
+  /\b(?:should|must|ought to)\s+(?:consider\s+)?(?:buy|sell|buying|selling|add(?:ing)?\s+to)\b|\b(?:good|great|right|perfect)\s+(?:time|moment)\s+to\s+(?:buy|sell|add)\b|\btime\s+to\s+(?:buy|sell|add)\b|\b(?:prudent|sensible|wise)\s+(?:move|choice)\s+is\s+to\s+(?:buy|sell|add)\b|\bmakes?\s+sense\s+to\s+(?:buy|sell|add)\b|\badd\s+to\s+(?:your\s+)?positions?\b/i;
 const SETTLED_FACT_PHRASES =
   /\b(?:has been confirmed|is confirmed|confirmed that|settled fact|settled that)\b/i;
 
@@ -159,7 +159,7 @@ function checkHeader(lines) {
   else if (!KNOWN_CADENCES.includes(cadence.toLowerCase())) problems.push('header-cadence');
   if (date === null || !isRealDate(date)) problems.push('header-date');
   if (timeZone !== 'Asia/Shanghai') problems.push('header-time-zone');
-  if (correctionDue === null || !(correctionDue === 'none' || /^\d{4}-\d{2}-\d{2}$/.test(correctionDue))) {
+  if (correctionDue === null || !(correctionDue === 'none' || isRealDate(correctionDue))) {
     problems.push('header-correction-due');
   }
   return { problems, correctionDue, cadence: cadence === null ? null : cadence.toLowerCase() };
@@ -225,8 +225,10 @@ function checkCorrections(correctionDue, sections) {
  * table and needs no attribution.
  */
 function isFigureTable(header) {
-  return header.some(
-    (cell) => /\b(?:instrument|series|dimension)\b/i.test(cell) || /^value$/i.test(cell.trim()),
+  const first = (header[0] ?? '').trim().toLowerCase();
+  return (
+    ['instrument', 'series', 'dimension', 'measure', 'figure'].includes(first) ||
+    header.some((cell) => /^value$/i.test(cell.trim()))
   );
 }
 
@@ -237,6 +239,8 @@ function checkFigures(lines) {
     if (block.length < 2) continue;
     const header = cellsOf(block[0]);
     if (!isFigureTable(header)) continue;
+    const rows = block.slice(2);
+    if (!rows.some((line) => cellsOf(line).some((cell) => isNumericCell(cell)))) continue;
     const statusAt = headerIndex(header, 'status');
     const sourceAt = headerIndex(header, 'source');
     const publishedAt = headerIndex(header, 'published');
@@ -281,8 +285,9 @@ function checkActionLanguage(lines) {
 // forecast verb, or "is/are forecast to". General news prose that merely uses
 // the word forecast is not treated as an unlabelled expectation.
 const FORECAST_TRIGGER =
-  /\b(?:the desk|the system|the reader)\b[^.]{0,60}\b(?:forecasts?|projects?|predicts?|anticipates?)\b|\b(?:is|are)\s+forecast\s+to\b/i;
-const PLACEHOLDER_VALUE = /^(?:[—–-]+|none|n\/a|unknown|tbd)$/i;
+  /\b(?:the desk|the system|the reader|investors?|analysts?)\b[^.]{0,60}\b(?:expects?|expected|forecasts?|forecast|projects?|predicts?|anticipates?)\b|\b(?:is|are)\s+(?:expected|forecast)\s+to\b/i;
+const PLACEHOLDER_VALUE =
+  /^(?:[—–-]+|none|n\/a|unknown|tbd|not recorded|not available|no view|nil)$/i;
 
 /**
  * Whether a line looks like an expectation statement worth checking. Ordinary
@@ -295,8 +300,11 @@ function isExpectationCandidate(line) {
   const fieldCount = ['holder:', 'basis:', 'as of:', 'recorded:'].filter((token) =>
     lower.includes(token),
   ).length;
-  const hasLabel = EXPECTATION_LABELS.test(line);
-  return FORECAST_TRIGGER.test(line) || fieldCount >= 2 || (hasLabel && fieldCount >= 1);
+  // A label-only line ("System expectation: …") is a stated expectation and
+  // must carry its four FR-8 fields; a desk/system/reader (or investor/analyst)
+  // expects/forecasts statement is also a candidate (B-2).
+  const hasExpectationLabel = /\b(?:Informed|System|Reader)\s+expectation\b/i.test(line);
+  return hasExpectationLabel || FORECAST_TRIGGER.test(line) || fieldCount >= 2;
 }
 
 /** Every expectation line is labelled and names holder, basis, as-of and recorded. */
@@ -305,6 +313,7 @@ function checkExpectations(lines, cadence) {
   for (const [index, line] of lines.entries()) {
     if (/^#{1,6}\s/.test(line)) continue;
     if (!isExpectationCandidate(line)) continue;
+    if (/not compared/i.test(line)) continue;
     const labelled =
       EXPECTATION_LABELS.test(line) &&
       /holder:/i.test(line) &&
@@ -316,8 +325,21 @@ function checkExpectations(lines, cadence) {
       continue;
     }
     const fieldValue = (name) => {
-      const match = line.match(new RegExp(`${name}:\\s*([^;]*)`, 'i'));
-      return match === null ? '' : match[1].trim();
+      // A capture must not stop at the semicolon inside a character reference
+      // such as `&mdash;` (B-12).
+      const match = line.match(
+        new RegExp(`${name}:\\s*((?:&[a-z][a-z0-9]*;|&#[0-9a-fx]+;|[^;])*)`, 'i'),
+      );
+      if (match === null) return '';
+      // Decode the character references that can spell a dash/placeholder.
+      return match[1]
+        .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
+        .replace(/&#(\d+);?/g, (_, decimal) => String.fromCodePoint(Number(decimal)))
+        .replace(/&mdash;/gi, '—')
+        .replace(/&ndash;/gi, '–')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .trim();
     };
     const placeholders = ['holder', 'basis', 'as of', 'recorded'].filter((name) => {
       const value = fieldValue(name);
@@ -434,12 +456,19 @@ function checkDailyStructure(lines, cadence, sections) {
   const problems = [];
   if (cadence !== 'daily') return problems;
 
-  for (const block of tableBlocks(lines)) {
+  // The tape table must be the one in the Market summary section, with the
+  // fixed Instrument/Status header, and must list the twenty 9.8 instruments
+  // in order. A supplementary table elsewhere is not the market summary, and a
+  // renamed header is not accepted (B-6).
+  const summaryLines = (sections.get('Market summary') ?? '').split('\n');
+  let tapeTableSeen = false;
+  for (const block of tableBlocks(summaryLines)) {
     if (block.length < 2) continue;
     const header = cellsOf(block[0]);
     const instrumentAt = headerIndex(header, 'instrument');
     const statusAt = headerIndex(header, 'status');
     if (instrumentAt < 0 || statusAt < 0) continue;
+    tapeTableSeen = true;
     const names = block.slice(2).map((line) => cellsOf(line)[instrumentAt] ?? '');
     if (
       names.length !== TAPE_INSTRUMENTS.length ||
@@ -447,15 +476,36 @@ function checkDailyStructure(lines, cadence, sections) {
     ) {
       problems.push('daily-tape-instruments');
     }
+    break;
   }
+  if (!tapeTableSeen) problems.push('daily-market-summary-table');
 
   const selected = sections.get('Selected items') ?? '';
-  const itemCount = (selected.match(/^###\s+\d+\./gm) ?? []).length;
-  if (itemCount > 5) problems.push(`too-many-selected-items (${itemCount})`);
+  const itemHeadings = selected.match(/^###\s+.*$/gm) ?? [];
+  for (const heading of itemHeadings) {
+    if (!/^###\s+\d+\.\s+/.test(heading)) problems.push('daily-item-heading');
+  }
+  if (itemHeadings.length > 5) problems.push(`too-many-selected-items (${itemHeadings.length})`);
 
-  const carry = /Carry queue:\s*(\d+)\s+item/i.exec(lines.join('\n'));
-  if (carry !== null && Number(carry[1]) > 5) {
-    problems.push(`carry-queue-over-cap (${carry[1]})`);
+  const text = lines.join('\n');
+  // Read the carry count from the shipped sentence form or any plain phrasing
+  // that states the queue size ("the carry queue holds 7 items").
+  for (const carry of text.matchAll(/carry\s+queue[^\n.]{0,80}?(\d+)\s+items?/gi)) {
+    if (Number(carry[1]) > 5) {
+      problems.push(`carry-queue-over-cap (${carry[1]})`);
+      break;
+    }
+  }
+  // Also cap the listed carry items, whatever the sentence says.
+  const carryIndex = lines.findIndex((line) => /Carry queue:/i.test(line));
+  if (carryIndex >= 0) {
+    let items = 0;
+    for (let index = carryIndex + 1; index < lines.length; index += 1) {
+      const line = lines[index];
+      if (line.trim() === '' || /^##\s/.test(line)) break;
+      if (/^-\s+/.test(line)) items += 1;
+    }
+    if (items > 5) problems.push(`carry-queue-over-cap (${items})`);
   }
   return problems;
 }

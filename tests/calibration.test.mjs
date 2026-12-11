@@ -329,6 +329,19 @@ test('the claim count note excludes unscored reasoning entries (A-8)', () => {
       { id: 'claim-1', kind: 'claim', state: 'active', scored: true },
     ],
   });
-  assert.equal(note.recorded, 2, 'both records were recorded');
+  assert.equal(note.recorded, 1, 'only the claim is recorded as a claim (B-9)');
   assert.equal(note.accepted, 1, 'only the claim counts as an accepted claim');
+});
+
+
+test('claimCountNote counts claim records only, with drafts recorded but not accepted (B-9)', () => {
+  const note = CALIBRATION.claimCountNote({
+    claims: [
+      { id: 'claim-active', kind: 'claim', state: 'active', scored: true },
+      { id: 'claim-draft', kind: 'claim', state: 'draft', scored: false },
+      { id: 'entry-1', kind: 'reasoning_entry', state: 'recorded', scored: false },
+    ],
+  });
+  assert.equal(note.recorded, 2, 'the reasoning entry is not a claim');
+  assert.equal(note.accepted, 1, 'the draft is not an accepted claim');
 });

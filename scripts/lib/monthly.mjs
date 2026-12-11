@@ -126,17 +126,17 @@ function trendSection({ trend, monthKey }) {
     decisions: input.decisions ?? [],
     expectations: input.expectations ?? [],
   });
-  // The trend view is derived from recorded monthly series and policy-rate
-  // decisions; its figures carry that provenance and the covered-month as-of
-  // time. An explicit source/publicationTime/asOf on the input wins.
-  const monthStart = `${month}-01T00:00:00+08:00`;
-  const attribution = Object.freeze({
-    source: hasText(input.source)
-      ? input.source
-      : 'recorded monthly series and policy-rate decisions',
-    publicationTime: hasText(input.publicationTime) ? input.publicationTime : monthStart,
-    asOf: hasText(input.asOf) ? input.asOf : monthStart,
-  });
+  // A trend figure is only rendered with its real source, publication time and
+  // as-of time; the builder does not invent provenance or a fake as-of (FR-1,
+  // B-5). Without complete attribution the view marks its figures unavailable.
+  const attribution =
+    hasText(input.source) && hasText(input.publicationTime) && hasText(input.asOf)
+      ? Object.freeze({
+          source: input.source,
+          publicationTime: input.publicationTime,
+          asOf: input.asOf,
+        })
+      : null;
   return Object.freeze({
     ...views,
     views: Object.freeze(views.views.map((view) => Object.freeze({ ...view, attribution }))),
@@ -294,19 +294,19 @@ export function buildMonthlyArtifact({
 } = {}) {
   const monthValue = month !== null && typeof month === 'object' ? Object.freeze({ ...month }) : month;
   const monthKey = monthKeyOf(month?.start);
-  const indices = proxy !== null && typeof proxy === 'object' && Array.isArray(proxy.indices)
-    ? proxy.indices
-    : [];
-  const moves = proxy !== null && typeof proxy === 'object' && Array.isArray(proxy.moves)
-    ? proxy.moves
-    : [];
-  // A supplied proxy set is the FR-26 five-to-seven public indices spanning
-  // global and China; the tables are built only for a valid set.
-  if (proxy !== null && typeof proxy === 'object' && Array.isArray(proxy.indices)) {
-    const validation = validateProxySet({ indices });
-    if (!validation.valid) {
-      throw new TypeError(`invalid proxy set: ${validation.problems.join('; ')}`);
-    }
+  // The monthly artifact always carries the FR-26 proxy table and transmission
+  // map, so a valid confirmed five-to-seven public-index set is required; an
+  // absent, empty or malformed set is refused (B-14).
+  if (proxy === null || proxy === undefined || typeof proxy !== 'object' || !Array.isArray(proxy.indices)) {
+    throw new TypeError(
+      'invalid proxy set: a confirmed set of five to seven public indices is required (FR-26)',
+    );
+  }
+  const indices = proxy.indices;
+  const moves = Array.isArray(proxy.moves) ? proxy.moves : [];
+  const validation = validateProxySet({ indices });
+  if (!validation.valid) {
+    throw new TypeError(`invalid proxy set: ${validation.problems.join('; ')}`);
   }
   const revision = modelRevisionSection({ modelRevision, monthKey });
 

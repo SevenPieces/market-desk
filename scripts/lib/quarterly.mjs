@@ -59,6 +59,19 @@ function figuresIn(text) {
   );
 }
 
+/** The comparison side a phrase states, when it names one. */
+function comparatorIn(text) {
+  const value = String(text ?? '');
+  if (/\b(?:below|under|less\s+than|at\s+or\s+below)\b/i.test(value)) return 'below';
+  if (/\b(?:above|over|more\s+than|at\s+or\s+above)\b/i.test(value)) return 'above';
+  return null;
+}
+
+const CONTRAST_CUES = Object.freeze([
+  'not', 'no', 'never', 'instead', 'rather', 'below', 'above', 'under', 'over',
+  'lower', 'higher', 'absent', 'fails', 'fails to', 'contradicts', 'wrong',
+]);
+
 /**
  * Whether a falsifier is consistent with the proposition: it shares the
  * proposition's subject and states a genuinely different expected figure or
@@ -78,34 +91,35 @@ function derivesFalsifierConsistent(proposition, falsifier) {
     propositionFigures.size > 0 &&
     falsifierFigures.size > 0 &&
     [...falsifierFigures].some((figure) => !propositionFigures.has(figure));
-  if (differentFigure) return true;
+  // A same-side figure cannot refute: "below 3.1" does not falsify "below 3.0",
+  // and "above 2.9" does not falsify "above 3.0" (B-10). A different figure is
+  // a refutation only when the falsifier states the opposite side or no side.
+  const propositionSide = comparatorIn(proposition);
+  const falsifierSide = comparatorIn(falsifier);
+  const sameSide =
+    propositionSide !== null && falsifierSide !== null && propositionSide === falsifierSide;
+  const oppositeSide =
+    propositionSide !== null && falsifierSide !== null && propositionSide !== falsifierSide;
+  if (differentFigure && !sameSide) return true;
+  if (sameSide) return false;
 
   const extra = [...falsifierTokens].filter(
     (token) => !propositionTokens.has(token) && !/^\d/.test(token),
   );
-  // A contrast cue counts only when the falsifier introduces it: a restatement
-  // that merely copies the proposition's own "above"/"below"/"not" is not a
-  // falsifier at all (NEW-33).
-  const propositionText = String(proposition ?? '').toLowerCase();
-  const falsifierText = String(falsifier ?? '').toLowerCase();
-  const newContrastCue = [
-    'not',
-    'no',
-    'never',
-    'instead',
-    'rather',
-    'below',
-    'above',
-    'under',
-    'over',
-    'lower',
-    'higher',
-    'absent',
-    'fails',
-    'contradicts',
-    'wrong',
-  ].some((cue) => falsifierText.includes(cue) && !propositionText.includes(cue));
-  return shared.length > 0 && (extra.length > 0 || newContrastCue);
+  // A contrast cue counts only when the falsifier introduces it, and only as a
+  // whole word: a restatement that copies the proposition's own "above" is not
+  // a falsifier at all (NEW-33/B-10).
+  const propositionCues = new Set(
+    CONTRAST_CUES.filter((cue) =>
+      new RegExp(`\\b${cue.replace(/\s+/g, '\\s+')}\\b`, 'i').test(String(proposition ?? '')),
+    ),
+  );
+  const newContrastCue = CONTRAST_CUES.some(
+    (cue) =>
+      !propositionCues.has(cue) &&
+      new RegExp(`\\b${cue.replace(/\s+/g, '\\s+')}\\b`, 'i').test(String(falsifier ?? '')),
+  );
+  return shared.length > 0 && (extra.length > 0 || oppositeSide || newContrastCue);
 }
 
 /**

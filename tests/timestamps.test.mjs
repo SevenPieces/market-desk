@@ -36,6 +36,7 @@ import { retryPlan } from '../scripts/lib/learning.mjs';
 import { recurrence } from '../scripts/lib/market.mjs';
 import { dueClaims } from '../scripts/lib/practice.mjs';
 import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
+import { proposeProxySet } from '../scripts/lib/proxy.mjs';
 import { toDeclaredZone } from '../scripts/lib/contract.mjs';
 import { buildQuarterlyArtifact } from '../scripts/lib/quarterly.mjs';
 import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
@@ -51,6 +52,7 @@ function probeSource() {
   const market = JSON.stringify(new URL('market.mjs', LIB).href);
   const practice = JSON.stringify(new URL('practice.mjs', LIB).href);
   const monthly = JSON.stringify(new URL('monthly.mjs', LIB).href);
+  const proxy = JSON.stringify(new URL('proxy.mjs', LIB).href);
   const contract = JSON.stringify(new URL('contract.mjs', LIB).href);
   const quarterly = JSON.stringify(new URL('quarterly.mjs', LIB).href);
   const yearly = JSON.stringify(new URL('yearly.mjs', LIB).href);
@@ -60,6 +62,7 @@ import * as L from ${learning};
 import * as M from ${market};
 import * as P from ${practice};
 import * as MO from ${monthly};
+import * as PROXY from ${proxy};
 import * as T from ${contract};
 import * as QU from ${quarterly};
 import * as Y from ${yearly};
@@ -142,6 +145,7 @@ record(
     MO.buildMonthlyArtifact({
       date: '2026-12-09',
       month: { start: value, end: '2026-12-31T23:59:59+08:00' },
+      proxy: { indices: PROXY.proposeProxySet().indices },
     }).sections['Regime check'].month,
 );
 record(
@@ -152,6 +156,7 @@ record(
     MO.buildMonthlyArtifact({
       date: '2026-12-09',
       month: { start: value, end: '2026-12-31T23:59:59+08:00' },
+      proxy: { indices: PROXY.proposeProxySet().indices },
     }).sections['Regime check'].month,
 );
 
@@ -277,6 +282,7 @@ const PARSERS = {
     buildMonthlyArtifact({
       date: '2026-12-09',
       month: { start: value, end: '2026-12-31T23:59:59+08:00' },
+      proxy: { indices: proposeProxySet().indices },
     }),
   contract: (value) => toDeclaredZone(value),
   quarterly: (value) =>

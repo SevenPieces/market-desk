@@ -271,6 +271,7 @@ export function reviewExplanation({ item, attempt, read = false }) {
  * month, then natural recurrence only.
  */
 export function retryPlan({ conceptOrder, now }) {
+  assertSpineOrder(conceptOrder);
   return {
     conceptOrder,
     reTeach: { simpler: true },
@@ -396,6 +397,7 @@ export function assessDemonstration({
   priorKnowledgePass = null,
   diagnosticPass = null,
 }) {
+  assertSpineOrder(conceptOrder);
   const successes = explanations.filter((explanation) => explanation.verdict === 'successful');
   const successCount = successes.length;
   const days = new Set(successes.map((explanation) => declaredDay(explanation.at)));
@@ -431,6 +433,7 @@ export function assessDemonstration({
  * schedules the FR-17 retry without revoking demonstrated dependants.
  */
 export function quarterlyRecheck({ conceptOrder, route, passed, at, concepts = [] }) {
+  assertSpineOrder(conceptOrder);
   const gatesNextConcept = route === 'two_explanations';
   const demonstratedDependants = concepts
     .filter(
@@ -615,6 +618,11 @@ export function deferConcept({ order, concepts, reason }) {
  */
 export function reconcileDeferrals({ concepts }) {
   const list = concepts ?? [];
+  for (const concept of list) {
+    if (concept !== null && typeof concept === 'object' && concept.order !== undefined) {
+      assertSpineOrder(concept.order);
+    }
+  }
   const pendingOrder = pendingConceptOrder(list);
   const suspended = [];
   if (pendingOrder === null) {

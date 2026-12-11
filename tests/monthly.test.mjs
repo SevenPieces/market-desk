@@ -587,3 +587,83 @@ test('buildMonthlyArtifact refuses an invalid proxy set (A-14)', () => {
     'a twelve-index proxy set is refused',
   );
 });
+
+
+test('the trend view does not manufacture a source for an unattributed series (B-5)', () => {
+  const rendered = renderArtifact(
+    artifact({
+      trend: {
+        month: MONTH_KEY,
+        domains: DOMAINS,
+        items: [],
+        history: [
+          { series: 'S&P 500', month: '2026-11', value: 5090.0 },
+          { series: 'S&P 500', month: MONTH_KEY, value: 5123.45 },
+        ],
+        decisions: [],
+        expectations: [],
+      },
+    }),
+  );
+  assert.doesNotMatch(
+    rendered.markdown,
+    /recorded monthly series and policy-rate decisions/,
+    'an invented provenance is not rendered as a figure attribution',
+  );
+});
+
+test('a proxy set with a pipe, newline or Series name never forges artifact structure (B-7)', () => {
+  const hostile = [
+    { name: 'S&P 500', market: 'global', kind: 'public_index' },
+    { name: 'Pipe | Index', market: 'global', kind: 'public_index' },
+    { name: 'Newline\nIndex', market: 'global', kind: 'public_index' },
+    { name: 'Series', market: 'global', kind: 'public_index' },
+    { name: 'CSI 300', market: 'china', kind: 'public_index' },
+  ];
+
+  let content = null;
+  let error = null;
+  try {
+    content = artifact({ proxy: { indices: hostile, moves: [] } });
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(
+    error === null || error instanceof TypeError,
+    'either the set is rejected with a descriptive error or it renders safely',
+  );
+  if (error !== null) return;
+
+  const rendered = renderArtifact(content);
+  const headings = [...rendered.markdown.matchAll(/^##\s+(.+?)\s*$/gm)].map((match) => match[1].trim());
+  assert.deepEqual(headings, REQUIRED_SECTIONS.monthly, 'no forged section heading appears');
+  assert.doesNotMatch(rendered.markdown, /^##\s+Index\s*$/m, 'a newline index name forges no heading');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-hostile-proxy-'));
+  try {
+    const file = path.join(dir, '2026-12-09-monthly.md');
+    fs.writeFileSync(file, rendered.markdown, 'utf8');
+    const result = spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+    assert.equal(result.status, 0, `the hostile-name artifact must pass the gate: ${result.stdout}${result.stderr}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildMonthlyArtifact refuses an absent, empty or malformed proxy object (B-14)', () => {
+  assert.throws(
+    () => artifact({ proxy: undefined }),
+    (error) => error instanceof TypeError && /proxy/i.test(String(error.message)),
+    'an absent proxy object is refused',
+  );
+  assert.throws(
+    () => artifact({ proxy: {} }),
+    (error) => error instanceof TypeError && /proxy/i.test(String(error.message)),
+    'a proxy object without indices is refused',
+  );
+  assert.throws(
+    () => artifact({ proxy: { indices: 'five indices' } }),
+    (error) => error instanceof TypeError && /proxy/i.test(String(error.message)),
+    'a malformed proxy set is refused',
+  );
+});

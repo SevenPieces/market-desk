@@ -1498,3 +1498,76 @@ test('disputing the same claim twice does not reuse the record id (A-20)', () =>
   assert.notEqual(second.record.id, first.record.id, 'the two dispute records keep distinct ids');
   assert.equal(new Set([first.record.id, second.record.id]).size, 2);
 });
+
+
+test('a non-boolean outcome does not settle through reSettleClaim, resolveOpenOutcome or resolveDispute (B-1)', () => {
+  const settled = PRACTICE.settleClaim({
+    claim: acceptedClaim({ id: 'claim-path-shape' }),
+    now: RUN_START,
+    reading: published(),
+  }).claim;
+  const opened = PRACTICE.settleClaim({
+    claim: acceptedClaim({ id: 'claim-open-path' }),
+    now: RUN_START,
+    reading: { status: 'ambiguous', reason: 'two figures' },
+  }).claim;
+  const disputed = PRACTICE.disputeClaim({ claim: settled, evidence: { ...EVIDENCE }, now: RUN_START }).claim;
+
+  for (const reading of [
+    { status: 'published', outcome: 'yes', value: '3.1 per cent' },
+    { status: 'published', value: '3.1 per cent' },
+  ]) {
+    const re = PRACTICE.reSettleClaim({
+      claim: settled,
+      revisionReported: true,
+      now: addDays(RUN_START, 1),
+      reading,
+    });
+    assert.notEqual(re.resettled, true, 'reSettleClaim does not resettle a malformed outcome');
+    assert.notEqual(re.claim.state, 'settled');
+
+    const resolvedOpen = PRACTICE.resolveOpenOutcome({
+      claim: opened,
+      confirmed: true,
+      now: addDays(RUN_START, 1),
+      reading,
+    });
+    assert.notEqual(resolvedOpen.resolved, true, 'resolveOpenOutcome does not settle a malformed outcome');
+    assert.notEqual(resolvedOpen.claim.state, 'settled');
+
+    const resolvedDispute = PRACTICE.resolveDispute({
+      claim: disputed,
+      sourceConfirms: true,
+      now: addDays(RUN_START, 1),
+      reading,
+    });
+    assert.notEqual(resolvedDispute.resolved, true, 'resolveDispute does not settle a malformed outcome');
+    assert.notEqual(resolvedDispute.claim.state, 'settled');
+
+    const report = CALIBRATION.calibrationReport({
+      claims: [re.claim, resolvedOpen.claim, resolvedDispute.claim],
+    });
+    assert.equal(report.totalResolved, 0, 'no malformed outcome enters calibration');
+  }
+
+  // A boolean outcome still settles on all four paths.
+  const booleanReading = published();
+  assert.equal(
+    PRACTICE.reSettleClaim({ claim: settled, revisionReported: true, now: addDays(RUN_START, 1), reading: booleanReading }).resettled,
+    true,
+  );
+  assert.equal(
+    PRACTICE.resolveOpenOutcome({ claim: opened, confirmed: true, now: addDays(RUN_START, 1), reading: booleanReading }).resolved,
+    true,
+  );
+  assert.equal(
+    PRACTICE.resolveDispute({ claim: disputed, sourceConfirms: true, now: addDays(RUN_START, 1), reading: booleanReading }).resolved,
+    true,
+  );
+  const settledAgain = PRACTICE.settleClaim({
+    claim: acceptedClaim({ id: 'claim-boolean-path' }),
+    now: RUN_START,
+    reading: booleanReading,
+  });
+  assert.equal(settledAgain.status, 'settled');
+});

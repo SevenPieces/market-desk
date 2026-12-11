@@ -32,6 +32,7 @@ import { tapeRow } from '../scripts/lib/market.mjs';
 import { renderArtifact } from '../scripts/lib/render.mjs';
 import { buildWeeklyArtifact } from '../scripts/lib/weekly.mjs';
 import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
+import { proposeProxySet } from '../scripts/lib/proxy.mjs';
 import { buildQuarterlyArtifact } from '../scripts/lib/quarterly.mjs';
 import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
 import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
@@ -118,6 +119,7 @@ function renderedHtmlByCadence() {
   const monthly = buildMonthlyArtifact({
     date: DATE,
     month: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    proxy: { indices: proposeProxySet().indices },
   });
 
   const quarterly = buildQuarterlyArtifact({
@@ -374,4 +376,61 @@ test('the gate rejects unsafe URL schemes in asset attributes and SVG hrefs (Bat
   const examples = runGate(exampleFiles);
   assert.equal(examples.status, 0, `the six examples still pass: ${examples.stdout}${examples.stderr}`);
   assert.equal((examples.stdout.match(/^OK /gm) ?? []).length, 6);
+});
+
+
+test('the gate rejects entity/CSS/SVG/meta-refresh asset bypasses and fails closed on bad references (B-3)', (t) => {
+  const base = renderedHtmlByCadence().daily;
+  const fixtures = [
+    ['numeric-entity-javascript', base.replace('</main>', '<img src="javascript&#58alert(1)"></main>')],
+    ['numeric-entity-data', base.replace('</main>', '<img src="data&#58text/html,x"></main>')],
+    [
+      'css-escaped-slash',
+      base.replace('</style>', 'body { background: url(\\2f\\2f evil.example/x); }</style>'),
+    ],
+    [
+      'css-escaped-import',
+      base.replace('</style>', '@\\69 mport "https://evil.example/x.css";</style>'),
+    ],
+    ['svg-feimage', base.replace('</main>', '<svg><feImage href="https://evil.example/x.png"></feImage></svg></main>')],
+    [
+      'meta-refresh',
+      base.replace('</head>', '<meta http-equiv="refresh" content="0;url=https://evil.example/"></head>'),
+    ],
+    ['class-no-semicolon', base.replace('</main>', '<span class="&#115tatus-danger">x</span></main>')],
+  ];
+
+  for (const [label, html] of fixtures) {
+    assertFail(runGate([writeHtml(t, `asset-bypass-${label}.html`, html)]), label);
+  }
+
+  // An out-of-range character reference must fail closed with a FAIL line, not
+  // crash the CLI with a stack trace and empty stdout.
+  const outOfRange = base.replace('</main>', '<div title="&#1114112;">x</div></main>');
+  const crashed = runGate([writeHtml(t, 'out-of-range-entity.html', outOfRange)]);
+  assert.equal(crashed.status, 1, 'an invalid character reference is a gate failure');
+  assert.match(crashed.stdout, /FAIL/, 'the gate prints a FAIL line instead of crashing');
+});
+
+test('the monthly Markdown and HTML regime headers agree (B-16)', () => {
+  const markdown = fs.readFileSync(path.join(EXAMPLES, 'sample-monthly.md'), 'utf8');
+  const html = fs.readFileSync(path.join(EXAMPLES, 'sample-monthly.html'), 'utf8');
+
+  const markdownHeaderLine = markdown
+    .split('\n')
+    .find((line) => line.trim().startsWith('| Dimension | Current |'));
+  assert.ok(markdownHeaderLine, 'the monthly Markdown carries the regime table');
+  const markdownHeader = markdownHeaderLine
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+
+  const tableStart = html.indexOf('<th>Dimension</th>');
+  assert.ok(tableStart >= 0, 'the monthly HTML carries the regime table');
+  const tableEnd = html.indexOf('</thead>', tableStart);
+  const htmlHeader = [...html.slice(tableStart, tableEnd).matchAll(/<th>(.*?)<\/th>/g)].map((match) =>
+    match[1].trim(),
+  );
+
+  assert.deepEqual(htmlHeader, markdownHeader, 'the .md and .html regime table headers agree');
 });

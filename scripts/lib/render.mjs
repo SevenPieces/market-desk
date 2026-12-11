@@ -35,20 +35,40 @@ function showTime(value) {
  * confidence as a whole percentage, settlement state and lesson (S-2, R-102).
  * A plain string entry renders exactly as before.
  */
+/**
+ * Project a settled practice claim record to the daily line shape (FR-25/S-2):
+ * whole-percent confidence and yes|no settlement, with the reader's lesson.
+ * The canonical stored confidence is a probability in [0, 0.95]; a value above
+ * 1 is already a whole percent (so a mixed {confidence:70, state:'settled'}
+ * entry is never multiplied twice). The displayed percent is floored so it
+ * cannot cross a calibration band (0.599 stays 59%, not 60%).
+ */
+export function projectSettledClaim(claim, lesson = null) {
+  const source = claim !== null && typeof claim === 'object' ? claim : {};
+  const raw = source.confidence;
+  const confidence =
+    typeof raw === 'number' ? (raw <= 1 ? Math.floor(raw * 100 + 1e-9) : raw) : raw;
+  const settled =
+    source.state === 'settled' || source.settled === true || source.settled === 'yes'
+      ? 'yes'
+      : 'no';
+  return Object.freeze({
+    proposition: source.proposition ?? '',
+    confidence,
+    settled,
+    lesson: lesson ?? source.lesson ?? '',
+  });
+}
+
 function claimText(entry) {
   if (entry === null || typeof entry !== 'object') return String(entry);
-  // Two shapes converge here. The projected daily entry carries a whole-percent
-  // confidence and a settled flag; a practice claim record carries the
-  // canonical stored confidence as a probability in [0, 0.95] plus its state.
-  // The artifact contract fixes the line as whole percent and yes|no (S-2).
   const isClaimRecord = entry.state !== undefined || entry.kind === 'claim';
-  const confidence =
-    isClaimRecord && typeof entry.confidence === 'number'
-      ? Math.round(entry.confidence * 100)
-      : entry.confidence;
-  const settled =
-    entry.state === 'settled' || entry.settled === true || entry.settled === 'yes' ? 'yes' : 'no';
-  return `Claim: ${entry.proposition ?? ''} · Confidence: ${confidence}% · Settled: ${settled} · Lesson: ${entry.lesson ?? ''}`;
+  if (isClaimRecord) {
+    const projected = projectSettledClaim(entry, entry.lesson ?? null);
+    return `Claim: ${projected.proposition} · Confidence: ${projected.confidence}% · Settled: ${projected.settled} · Lesson: ${projected.lesson}`;
+  }
+  const settled = entry.settled === true || entry.settled === 'yes' ? 'yes' : 'no';
+  return `Claim: ${entry.proposition ?? ''} · Confidence: ${entry.confidence}% · Settled: ${settled} · Lesson: ${entry.lesson ?? ''}`;
 }
 
 /** The family's green/amber state accents for a market status. */
@@ -135,9 +155,14 @@ function linkMarkdown(label, url) {
 
 function markdownTable(headers, rows) {
   const lines = [];
-  // Headers are renderer-generated labels, not untrusted text; only the data
-  // cells need the inline/pipe escaping.
-  lines.push(`| ${headers.join(' | ')} |`);
+  // Headers are mostly renderer labels, but a data-derived one (the proxy
+  // transmission map) can carry a proxy index name: escape pipes and line
+  // breaks so the table cannot break or forge structure (B-7).
+  lines.push(
+    `| ${headers
+      .map((header) => String(header ?? '').replace(/\r\n|\r|\n/g, ' ').replace(/\|/g, '\\|'))
+      .join(' | ')} |`,
+  );
   lines.push(`| ${headers.map(() => '---').join(' | ')} |`);
   for (const row of rows) lines.push(`| ${row.map((cell) => tableText(cell)).join(' | ')} |`);
   return lines.join('\n');
@@ -320,6 +345,11 @@ function monthlyTrendLines(section) {
   for (const view of section.views) {
     lines.push(`### ${inlineText(view.domain)}`, '');
     if (view.market) {
+      if (view.attribution === null || view.attribution === undefined) {
+        lines.push('- Trend figures unavailable: no source and as-of time were recorded for these series.');
+        lines.push('');
+        continue;
+      }
       lines.push(
         markdownTable(
           ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
@@ -534,6 +564,10 @@ function renderMonthlyArtifact(artifact) {
     .map((view) => {
       const parts = [`<h3>${escapeHtml(view.domain)}</h3>`];
       if (view.market) {
+        if (view.attribution === null || view.attribution === undefined) {
+          parts.push('<p>Trend figures unavailable: no source and as-of time were recorded for these series.</p>');
+          return parts.join('\n');
+        }
         parts.push(
           htmlTable(
             ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
@@ -1179,10 +1213,31 @@ function readerExpectationLine(entry) {
   return `Reader expectation — holder: the reader; basis: ${showValue(entry.basis)}; as of: ${showValue(entry.asOf)}; recorded: ${showValue(entry.recorded)}; expected: ${showValue(entry.proposition)}; confidence: ${showValue(entry.confidence)}; outcome: ${outcomeWord(entry.outcome)}; matched: ${entry.matched ? 'yes' : 'no'}; scored: yes.`;
 }
 
+function expectationComparable(entry) {
+  return (
+    entry.compared !== false &&
+    hasRealAttribution(entry.asOf) &&
+    hasRealAttribution(entry.recorded) &&
+    hasRealAttribution(entry.basis)
+  );
+}
+
 function yearlyCalibrationLines(section) {
   const lines = [inlineText(section.statement), ''];
-  for (const entry of section.systemExpectations.entries) lines.push(`- ${inlineText(systemExpectationLine(entry))}`);
-  for (const entry of section.readerClaims.entries) lines.push(`- ${inlineText(readerExpectationLine(entry))}`);
+  for (const entry of section.systemExpectations.entries) {
+    lines.push(
+      expectationComparable(entry)
+        ? `- ${inlineText(systemExpectationLine(entry))}`
+        : `- Not compared — System expectation: no recorded outcome or complete attribution, so no match is stated.`,
+    );
+  }
+  for (const entry of section.readerClaims.entries) {
+    lines.push(
+      expectationComparable(entry)
+        ? `- ${inlineText(readerExpectationLine(entry))}`
+        : `- Not compared — Reader expectation: no recorded outcome or complete attribution, so no match is stated.`,
+    );
+  }
   return lines;
 }
 
@@ -1259,9 +1314,19 @@ function yearlyDiffHtml(section, artifact) {
 }
 
 function yearlyCalibrationHtml(section) {
+  const notCompared = (label) =>
+    `Not compared — ${label}: no recorded outcome or complete attribution, so no match is stated.`;
   const items = [
-    ...section.systemExpectations.entries.map((entry) => systemExpectationLine(entry)),
-    ...section.readerClaims.entries.map((entry) => readerExpectationLine(entry)),
+    ...section.systemExpectations.entries.map((entry) =>
+      expectationComparable(entry)
+        ? systemExpectationLine(entry)
+        : notCompared('System expectation'),
+    ),
+    ...section.readerClaims.entries.map((entry) =>
+      expectationComparable(entry)
+        ? readerExpectationLine(entry)
+        : notCompared('Reader expectation'),
+    ),
   ];
   return `<p>${escapeHtml(section.statement)}</p><ul>${items
     .map((item) => `<li>${escapeHtml(item)}</li>`)
@@ -1508,11 +1573,28 @@ function quarterlyExpectationLabel(holder) {
   return 'Informed expectation';
 }
 
+/** Whether an expectation carries real (non-placeholder) attribution. */
+function hasRealAttribution(value) {
+  const text = String(value ?? '').trim();
+  return text.length > 0 && !/^(?:[—–-]+|none|n\/a|unknown|tbd|not recorded|not available|no view|nil)$/i.test(text);
+}
+
 function quarterlyExpectationLines(section) {
   const lines = [`Entries compared: ${section.entries.length}.`];
   if (section.entries.length === 0) return [...lines, '', '- None was recorded for the quarter.'];
   lines.push('');
   for (const entry of section.entries) {
+    if (
+      entry.compared === false ||
+      !hasRealAttribution(entry.asOf) ||
+      !hasRealAttribution(entry.recordedAt) ||
+      !hasRealAttribution(entry.basis)
+    ) {
+      lines.push(
+        `- Not compared — ${quarterlyExpectationLabel(entry.holder)}: no recorded outcome or complete attribution, so no match is stated.`,
+      );
+      continue;
+    }
     lines.push(
       `- ${quarterlyExpectationLabel(entry.holder)} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${inlineText(showTime(entry.asOf))}; recorded: ${inlineText(showTime(entry.recordedAt))}; expected: ${inlineText(showValue(entry.expected))}; outcome: ${inlineText(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.`,
     );
@@ -1616,10 +1698,17 @@ function quarterlyExpectationHtml(section) {
     return `${intro}<p>None was recorded for the quarter.</p>`;
   }
   const items = section.entries
-    .map(
-      (entry) =>
-        `<li>${escapeHtml(quarterlyExpectationLabel(entry.holder))} — holder: ${escapeHtml(showValue(entry.holder))}; basis: ${escapeHtml(showValue(entry.basis))}; as of: ${escapeHtml(showTime(entry.asOf))}; recorded: ${escapeHtml(showTime(entry.recordedAt))}; expected: ${escapeHtml(showValue(entry.expected))}; outcome: ${escapeHtml(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.</li>`,
-    )
+    .map((entry) => {
+      if (
+        entry.compared === false ||
+        !hasRealAttribution(entry.asOf) ||
+        !hasRealAttribution(entry.recordedAt) ||
+        !hasRealAttribution(entry.basis)
+      ) {
+        return `<li>Not compared — ${escapeHtml(quarterlyExpectationLabel(entry.holder))}: no recorded outcome or complete attribution, so no match is stated.</li>`;
+      }
+      return `<li>${escapeHtml(quarterlyExpectationLabel(entry.holder))} — holder: ${escapeHtml(showValue(entry.holder))}; basis: ${escapeHtml(showValue(entry.basis))}; as of: ${escapeHtml(showTime(entry.asOf))}; recorded: ${escapeHtml(showTime(entry.recordedAt))}; expected: ${escapeHtml(showValue(entry.expected))}; outcome: ${escapeHtml(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.</li>`;
+    })
     .join('');
   return `${intro}<ul>${items}</ul>`;
 }

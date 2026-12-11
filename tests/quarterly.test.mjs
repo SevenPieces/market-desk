@@ -500,3 +500,42 @@ test('a falsifier that restates the proposition is not consistent (NEW-33)', () 
   assert.equal(audit.falsifierConsistent, true, 'a genuinely different figure refutes the proposition');
   assert.equal(audit.adequate, true);
 });
+
+
+test('a same-side weaker figure is not a consistent falsifier, while an opposite condition is (B-10)', () => {
+  const audit = (proposition, falsifier) =>
+    QUARTERLY.judgementAudit({
+      claims: [
+        {
+          id: 'claim-b10',
+          kind: 'claim',
+          state: 'settled',
+          proposition,
+          falsifier,
+          reasoning: 'Inflation is the channel: shelter costs transmit into the print.',
+          outcome: true,
+        },
+      ],
+    })[0];
+
+  assert.equal(
+    audit('US CPI prints below 3.0 per cent', 'CPI below 3.1').falsifierConsistent,
+    false,
+    'a weaker same-side figure cannot refute the proposition',
+  );
+  assert.equal(
+    audit('US CPI prints above 3.0 per cent', 'CPI above 2.9').falsifierConsistent,
+    false,
+    'a weaker same-side figure cannot refute an above proposition',
+  );
+  assert.equal(
+    audit('US CPI prints below 3.0 per cent', 'CPI above 3.1').falsifierConsistent,
+    true,
+    'the opposite side refutes the proposition',
+  );
+  assert.equal(
+    audit('US CPI prints below 3.0 per cent', 'A CPI print at or above 3.1').falsifierConsistent,
+    true,
+    'a conditional opposite statement refutes the proposition',
+  );
+});

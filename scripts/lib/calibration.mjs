@@ -217,9 +217,9 @@ export function claimCountNote({ claims = [] } = {}) {
     (claim) => claim !== null && typeof claim === 'object' && claim.kind === 'claim',
   );
   return Object.freeze({
-    // Every record in the period was recorded; only claims are accepted
-    // (a reasoning entry or another FR-27 kind is not an accepted claim, FR-21).
-    recorded: claims.length,
+    // FR-14's note is about claims recorded: a reasoning entry or another
+    // FR-27 kind is neither recorded nor accepted as a claim (FR-21).
+    recorded: claimRecords.length,
     accepted: claimRecords.filter((claim) => claim.state !== 'draft').length,
     selfSelected: true,
   });

@@ -55,6 +55,7 @@ import { fileURLToPath } from 'node:url';
 import { tapeRow } from '../scripts/lib/market.mjs';
 import { TAPE_INSTRUMENTS } from '../scripts/lib/parameters.mjs';
 import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
+import * as CALIBRATION from '../scripts/lib/calibration.mjs';
 import { createFigure, createItem } from '../scripts/lib/contract.mjs';
 import { renderArtifact, renderArchive } from '../scripts/lib/render.mjs';
 import * as PRACTICE from '../scripts/lib/practice.mjs';
@@ -776,4 +777,37 @@ test('an archive path cannot inject a second Markdown link (A-19)', () => {
   });
   assert.doesNotMatch(archive.markdown, /\[x\]\(javascript:/i, 'no second link is created');
   assert.doesNotMatch(archive.markdown, /\]\(\s*javascript:/i, 'no javascript: link target is emitted');
+});
+
+
+test('a mixed percent+state claim renders 70 per cent and keeps its lesson (B-4)', () => {
+  const claimLine = (entry) =>
+    renderArtifact(makeArtifact({ claimsSettled: [entry] }))
+      .markdown.split('\n')
+      .find((line) => /Claim:/.test(line));
+
+  const mixed = claimLine({
+    proposition: 'CPI below 3 per cent.',
+    confidence: 70,
+    state: 'settled',
+    lesson: 'Shelter disinflation was slower than expected.',
+  });
+  assert.match(mixed, /Confidence: 70%/, 'a whole-percent confidence is not multiplied again');
+  assert.doesNotMatch(mixed, /7000%/, 'the mixed shape cannot render 7000 per cent');
+  assert.match(mixed, /Settled: yes/);
+  assert.match(mixed, /Shelter disinflation was slower than expected\./, 'the reader lesson is carried');
+
+  const fraction = claimLine({
+    proposition: 'CPI below 3 per cent.',
+    confidence: 0.599,
+    state: 'settled',
+    lesson: 'lesson',
+  });
+  const percent = Number(fraction.match(/Confidence: (\d+)%/)[1]);
+  assert.equal(
+    CALIBRATION.bandFor(percent / 100),
+    CALIBRATION.bandFor(0.599),
+    `the rendered percentage stays in the stored confidence band (${percent}%)`,
+  );
+  assert.notEqual(percent, 60, '0.599 does not round across the below-60 boundary');
 });

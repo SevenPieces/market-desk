@@ -83,6 +83,9 @@ function assess(indices) {
       problems.push('missing-index-name');
       continue;
     }
+    // A table header is data-derived from this name; a pipe, a line break or a
+    // control character would break the Markdown table or forge structure.
+    if (/[|\r\n\t]/.test(index.name)) problems.push(`invalid-index-name (${index.name})`);
     if (!PROXY_MARKETS.includes(index.market)) {
       problems.push(`unknown-market (${index.name})`);
     }

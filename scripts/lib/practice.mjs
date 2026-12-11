@@ -154,7 +154,25 @@ function voidRecord(claim, reason, now) {
   });
 }
 
+const OUTCOME_PROBLEM = 'source_outcome_missing_or_invalid';
+
+/** A reading that cannot settle: the claim becomes an open outcome, not a miss. */
+function openOutcomeRefusal(claim, now, reason) {
+  return cloneClaim(claim, {
+    state: 'open outcome',
+    openOutcomeReason: reason,
+    openedAt: claim.openedAt ?? now,
+    scored: false,
+    calibrationEligible: false,
+    resolved: false,
+  });
+}
+
 function settlementOf(claim, reading, now, version) {
+  // A publication must state a boolean outcome; every settlement path routes
+  // through here, so a missing/non-boolean outcome can never be scored as a
+  // miss (NFR-2, FR-22).
+  if (typeof reading.outcome !== 'boolean') return null;
   return Object.freeze({
     source: claim.settlingSource?.name ?? null,
     value: reading.value ?? null,
@@ -172,6 +190,7 @@ function settlementOf(claim, reading, now, version) {
  */
 function appliedSettlement(claim, reading, now, version) {
   const settlement = settlementOf(claim, reading, now, version);
+  if (settlement === null) return Object.freeze({ refused: OUTCOME_PROBLEM });
   const evidence =
     reading.evidence === undefined || reading.evidence === null
       ? [...claim.evidence]
@@ -526,23 +545,13 @@ export function settleClaim({ claim, now, reading } = {}) {
   }
 
   if (read.status === 'published') {
-    // A publication must state a boolean outcome; a missing or non-boolean
-    // outcome is ambiguous evidence, not a scored miss (NFR-2, FR-22).
-    if (typeof read.outcome !== 'boolean') {
-      const next = cloneClaim(claim, {
-        state: 'open outcome',
-        openOutcomeReason: 'source_outcome_missing_or_invalid',
-        openedAt: now,
-        scored: false,
-        calibrationEligible: false,
-        resolved: false,
-      });
-      return result(next, 'open_outcome', 'source_outcome_missing_or_invalid');
-    }
     const problem = revisionProblem(read);
     if (problem !== null) return result(claim, 'refused', problem);
     const version = isRevisionFigure(read.revisedFrom) ? 2 : 1;
     const applied = appliedSettlement(claim, read, now, version);
+    if (applied.refused !== undefined) {
+      return result(openOutcomeRefusal(claim, now, applied.refused), 'open_outcome', applied.refused);
+    }
     return result(applied.claim, 'settled', null, {
       settlement: applied.settlement,
       evidence: applied.evidence,
@@ -601,6 +610,13 @@ export function resolveOpenOutcome({ claim, reading, confirmed = false, now } = 
     return Object.freeze({ resolved: false, claim, reason: problem });
   }
   const applied = appliedSettlement(claim, read, now, version);
+  if (applied.refused !== undefined) {
+    return Object.freeze({
+      resolved: false,
+      claim: openOutcomeRefusal(claim, now, applied.refused),
+      reason: applied.refused,
+    });
+  }
   return Object.freeze({
     resolved: true,
     claim: applied.claim,
@@ -660,6 +676,14 @@ export function resolveDispute({ claim, sourceConfirms, reading = null, now } = 
     }
     const version = (claim.settlement?.version ?? 1) + 1;
     const applied = appliedSettlement(claim, read, now, version);
+    if (applied.refused !== undefined) {
+      return Object.freeze({
+        resolved: false,
+        claim: openOutcomeRefusal(claim, now, applied.refused),
+        status: 'open_outcome',
+        reason: applied.refused,
+      });
+    }
     return Object.freeze({
       resolved: true,
       claim: applied.claim,
@@ -729,6 +753,18 @@ export function reSettleClaim({ claim, reading, revisionReported = false, now } 
   }
 
   const previous = claim.settlement ?? Object.freeze({});
+  const version = (previous.version ?? 1) + 1;
+  const settlement = settlementOf(claim, read, now, version);
+  if (settlement === null) {
+    return Object.freeze({
+      resettled: false,
+      claim: openOutcomeRefusal(claim, now, OUTCOME_PROBLEM),
+      settlement: claim.settlement ?? null,
+      amendments: claim.amendments ?? Object.freeze([]),
+      originalKept: true,
+      reason: OUTCOME_PROBLEM,
+    });
+  }
   const originalSettlement = Object.freeze({ ...previous, scored: false });
   const amendment = Object.freeze({
     kind: 'amendment',
@@ -739,8 +775,6 @@ export function reSettleClaim({ claim, reading, revisionReported = false, now } 
     recordedAt: now,
     scored: false,
   });
-  const version = (previous.version ?? 1) + 1;
-  const settlement = settlementOf(claim, read, now, version);
   const evidence =
     read.evidence === undefined || read.evidence === null
       ? [...(claim.evidence ?? [])]

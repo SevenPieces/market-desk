@@ -1088,3 +1088,36 @@ test('every spine order 1..12 still works across admission, attachment, deferral
     assert.equal(priorKnowledge.demonstrated, true, `order ${order} demonstrates on a pass`);
   }
 });
+
+
+test('spine-bound demonstration and re-check entry points refuse an out-of-spine order (B-8)', () => {
+  for (const order of [0, 13, 99]) {
+    assert.throws(
+      () => LEARNING.assessDemonstration({ conceptOrder: order, explanations: [] }),
+      TypeError,
+      `assessDemonstration refuses order ${order}`,
+    );
+    assert.throws(
+      () =>
+        LEARNING.quarterlyRecheck({
+          conceptOrder: order,
+          route: 'two_explanations',
+          passed: true,
+          at: `${DAY}T10:00:00+08:00`,
+          concepts: [],
+        }),
+      TypeError,
+      `quarterlyRecheck refuses order ${order}`,
+    );
+    assert.throws(
+      () => LEARNING.retryPlan({ conceptOrder: order, now: `${DAY}T10:00:00+08:00` }),
+      TypeError,
+      `retryPlan refuses order ${order}`,
+    );
+    assert.throws(
+      () => LEARNING.reconcileDeferrals({ concepts: [{ order, state: 'deferred', reason: 'reason' }] }),
+      TypeError,
+      `reconcileDeferrals refuses order ${order}`,
+    );
+  }
+});
