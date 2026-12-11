@@ -20,11 +20,14 @@
  *   - opening: a cadence begins when the reader asks rather than on a fixed
  *     schedule; on opening the system states which cadences are due; nothing is
  *     pushed and nothing runs unattended (FR-34);
- *   - due: a cadence is due when it has not completed in its current period —
- *     daily today, weekly within seven days, monthly within the calendar month,
- *     quarterly within thirteen weeks, yearly within twelve months — and when
- *     several are due they run daily, weekly, monthly, quarterly, yearly, in
- *     one session (FR-34);
+ *   - due: a cadence is due when it has not completed in its current calendar
+ *     period — the current calendar day for the daily, the current calendar
+ *     week (Monday start) for the weekly, the current calendar month for the
+ *     monthly, the current calendar quarter for the quarterly and the current
+ *     calendar year for the yearly — and when several are due they run daily,
+ *     weekly, monthly, quarterly, yearly, in one session (FR-34; operator
+ *     ruling 2026-12-11: calendar units, not rolling 7-day/13-week/12-month
+ *     windows);
  *   - catch-up: coverage since the last completion is capped at 72 hours for
  *     the daily, four weeks weekly, three months monthly, two quarters
  *     quarterly and two years yearly; beyond the cap the uncovered period is
@@ -190,25 +193,81 @@ test('opening rule: a cadence begins when the reader asks, the system states wha
   );
 });
 
-test('due rule: a cadence is due when it has not completed in its current period, with the five period windows', () => {
+test('due rule: a cadence is due when its current calendar period has no completed run', () => {
   const document = readRequired('../reference/operations.md');
+  const text = normalize(document);
 
   hasSentence(
     document,
-    [/due/i, /(not\s+completed|has\s+not\s+completed|no\s+completed\s+run|no\s+run)/i, /(current\s+period|period)/i],
-    'a cadence is due when it has not completed in its current period',
+    [
+      /due/i,
+      /(not\s+completed|has\s+not\s+completed|no\s+completed\s+run|no\s+run)/i,
+      /(current\s+(calendar\s+)?(period|day|week|month|quarter|year)|period)/i,
+    ],
+    'a cadence is due when it has not completed in its current calendar period',
   );
 
-  const windows = [
-    ['daily today', /daily[^.\n]{0,80}(today|current\s+day)/i],
-    ['weekly within seven days', /weekly[^.\n]{0,80}(seven|7)\s+days/i],
-    ['monthly within the calendar month', /monthly[^.\n]{0,80}calendar\s+month/i],
-    ['quarterly within thirteen weeks', /quarterly[^.\n]{0,80}(thirteen|13)\s+weeks/i],
-    ['yearly within twelve months', /yearly[^.\n]{0,80}(twelve|12)\s+months/i],
+  const periods = [
+    ['daily on its current calendar day', /daily[^.\n]{0,120}(current\s+(calendar\s+)?day|today)/i],
+    [
+      'weekly on its current calendar week',
+      /weekly[^.\n]{0,120}(current\s+(iso\s+|calendar\s+)?week|calendar\s+week)/i,
+    ],
+    ['monthly on its current calendar month', /monthly[^.\n]{0,120}calendar\s+month/i],
+    ['quarterly on its current calendar quarter', /quarterly[^.\n]{0,120}calendar\s+quarter/i],
+    ['yearly on its current calendar year', /yearly[^.\n]{0,120}calendar\s+year/i],
   ];
-  for (const [label, pattern] of windows) {
-    has(document, pattern, `the due window: ${label}`);
+  for (const [label, pattern] of periods) {
+    has(document, pattern, `the due period: ${label}`);
   }
+
+  // ISO weeks start Monday.
+  has(
+    document,
+    /(iso\s+)?week[^.]{0,200}monday|monday[^.]{0,200}week/i,
+    'the week starts on Monday',
+  );
+
+  // The operator ruling replaces the rolling windows: the old due wording must
+  // be gone, both the rolling numbers and the nominal-length definition.
+  assert.doesNotMatch(
+    text,
+    /weekly[^.]{0,80}(seven|7)\s+days/i,
+    'the weekly due rule no longer uses a rolling seven-day window',
+  );
+  assert.doesNotMatch(
+    text,
+    /quarterly[^.]{0,80}(thirteen|13)\s+weeks/i,
+    'the quarterly due rule no longer uses a rolling thirteen-week window',
+  );
+  assert.doesNotMatch(
+    text,
+    /yearly[^.]{0,80}(twelve|12)\s+months/i,
+    'the yearly due rule no longer uses a rolling twelve-month window',
+  );
+  assert.doesNotMatch(
+    text,
+    /current\s+period\s+is\s+the\s+period\s+of\s+the\s+cadence'?s?\s+nominal\s+length/i,
+    'the nominal-length current-period definition is replaced by the calendar unit',
+  );
+  assert.doesNotMatch(
+    text,
+    /nominal\s+length\s+ending\s+at\s+the\s+run\s+date/i,
+    'the nominal-length current-period definition is replaced by the calendar unit',
+  );
+
+  // A completion inside the current period means not due; a marker in an
+  // earlier period leaves the cadence due.
+  has(
+    document,
+    /(completed|completion\s+marker|marker)[^.]{0,160}(that|the|current|its)\s+(calendar\s+)?period[^.]{0,100}(is\s+not\b|not\s+due|never\s+due)/i,
+    'a completion inside the current calendar period means the cadence is not due',
+  );
+  has(
+    document,
+    /(previous|prior|earlier|last)[^.]{0,120}(calendar\s+)?(period|day|week|month|quarter|year)[^.]{0,180}due/i,
+    'a completion in a previous calendar period means the cadence is due',
+  );
 });
 
 test('when several cadences are due they run in the fixed daily-to-yearly order in one session', () => {

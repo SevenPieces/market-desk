@@ -85,6 +85,20 @@ test('records-schema.md states the completion-marker and lock/serialization rule
     /(refused|deferred)[^.\n]{0,80}(lock|serializ|concurrent|interleav)|(lock|serializ|concurrent|interleav)[^.\n]{0,80}(refused|deferred)/i,
     'a concurrent run is refused or deferred',
   );
+
+  // Operator ruling 2026-12-11: a first run covers the current calendar period
+  // from its start, not the zero-length [now, now] window, and the old
+  // "first use" baseline wording is replaced.
+  assert.match(
+    schema,
+    /(start\s+of\s+the\s+current\s+calendar\s+period|current\s+calendar\s+period\s+start)/i,
+    'a first run starts at the start of the current calendar period',
+  );
+  assert.doesNotMatch(
+    schema,
+    /from\s+first\s+use/i,
+    'the first-run period is no longer worded as starting at "first use"',
+  );
 });
 
 test('records-schema.md states the no-edit and correction rule', () => {

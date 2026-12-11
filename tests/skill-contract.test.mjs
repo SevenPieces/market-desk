@@ -201,6 +201,43 @@ test('the practice procedure records acceptance, settlement, rehearsals, post-mo
   );
 });
 
+test('SKILL.md states the calendar-unit due rule and carries no rolling-window due wording', () => {
+  const body = readSkillBody();
+  const text = normalize(body);
+
+  hasSentence(
+    body,
+    [
+      /due/i,
+      /current\s+(calendar\s+)?(day|week|month|quarter|year)|calendar\s+(day|week|month|quarter|year|period)/i,
+    ],
+    'a cadence is due on its current calendar day/week/month/quarter/year',
+  );
+  assert.match(
+    text,
+    /week[^.]{0,140}monday|monday[^.]{0,140}week/i,
+    'SKILL.md states that the calendar week starts on Monday',
+  );
+
+  // Operator ruling 2026-12-11: the rolling windows are replaced by the
+  // calendar unit in every due statement (daily opening, weekly, yearly).
+  assert.doesNotMatch(
+    text,
+    /due[^.]{0,240}within\s+(seven|7)\s+days/i,
+    'no rolling seven-day due rule',
+  );
+  assert.doesNotMatch(
+    text,
+    /due[^.]{0,240}within\s+(thirteen|13)\s+weeks/i,
+    'no rolling thirteen-week due rule',
+  );
+  assert.doesNotMatch(
+    text,
+    /due[^.]{0,240}within\s+(twelve|12)\s+months/i,
+    'no rolling twelve-month due rule',
+  );
+});
+
 test('SKILL.md records the personal-financial-data and advice refusals', () => {
   const refusal = sectionsOf(readSkillBody()).find((section) =>
     /refus|safety|privacy/i.test(section.heading),

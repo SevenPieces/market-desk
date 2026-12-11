@@ -32,9 +32,11 @@ The session is the reader's; a cadence that the reader does not ask for waits.
 
 ## When a cadence is due
 
-A cadence is due when it has not completed in its current period: daily today, weekly within seven days, monthly within the calendar month, quarterly within thirteen weeks, and yearly within twelve months.
-The current period is the period of the cadence's nominal length ending at the run date, and it starts at the completion marker.
-A cadence with no completed run in that period is due, and a cadence that has completed in its period is not.
+A cadence is due when it has not completed in its current calendar period: daily today, weekly in the current ISO week (Monday 00:00 to the next Monday 00:00), monthly in the current calendar month, quarterly in the current calendar quarter, and yearly in the current calendar year.
+The current period is the calendar day, ISO week, calendar month, calendar quarter or calendar year containing the run date, and every period boundary is midnight in the declared zone Asia/Shanghai (+08:00).
+A cadence with no completed run in that period is due, and a cadence that has completed a run in that period is not.
+A completion marker in an earlier period leaves the cadence due, and a marker later than the run date is never due.
+A first run, with no completion marker, covers from the start of the current calendar period to the run date, capped by the cadence's catch-up cap.
 
 ## Running several cadences in one session
 

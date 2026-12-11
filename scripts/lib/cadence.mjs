@@ -1,6 +1,12 @@
 /**
  * Market Desk — the catch-up clock (design FR-33, FR-34, 9.5, 9.6, A.8).
  *
+ * Due-ness and the run period are calendar-unit based, per the operator
+ * ruling: a cadence is due when the calendar day, ISO week (Monday-start),
+ * calendar month, calendar quarter or calendar year containing `now`, in the
+ * declared zone Asia/Shanghai, has no completed run. A first run covers from
+ * the start of the current unit to `now`, capped like any other run.
+ *
  * Pure date arithmetic only. The module reads no ambient clock and holds no
  * scheduler, timer or watcher: every function takes `now` (an ISO-8601 string)
  * from its caller, and the declared zone Asia/Shanghai is applied as the fixed
@@ -30,16 +36,6 @@ function zonedDate(ms) {
   return new Date(ms + ZONE_OFFSET_MS);
 }
 
-function zonedDayKey(ms) {
-  const d = zonedDate(ms);
-  return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
-}
-
-function zonedMonthKey(ms) {
-  const d = zonedDate(ms);
-  return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}`;
-}
-
 function fromZoned(year, month, day, hours, minutes, seconds, millis) {
   return Date.UTC(year, month, day, hours, minutes, seconds, millis) - ZONE_OFFSET_MS;
 }
@@ -60,6 +56,36 @@ function addCalendarMonths(ms, months) {
     d.getUTCSeconds(),
     d.getUTCMilliseconds(),
   );
+}
+
+/**
+ * The start of the calendar unit containing `ms`, in the declared zone: the
+ * day's 00:00, the ISO week's Monday 00:00, the month's 1st 00:00, the
+ * quarter's first day 00:00 (1 January, 1 April, 1 July or 1 October), or the
+ * year's 1 January 00:00.
+ */
+function unitStart(cadence, ms) {
+  const d = zonedDate(ms);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth();
+  const day = d.getUTCDate();
+  switch (cadence) {
+    case 'daily':
+      return fromZoned(year, month, day, 0, 0, 0, 0);
+    case 'weekly': {
+      const mondayOffset = (d.getUTCDay() + 6) % 7;
+      const monday = new Date(Date.UTC(year, month, day - mondayOffset, 0, 0, 0, 0));
+      return monday.getTime() - ZONE_OFFSET_MS;
+    }
+    case 'monthly':
+      return fromZoned(year, month, 1, 0, 0, 0, 0);
+    case 'quarterly':
+      return fromZoned(year, Math.floor(month / 3) * 3, 1, 0, 0, 0, 0);
+    case 'yearly':
+      return fromZoned(year, 0, 1, 0, 0, 0, 0);
+    default:
+      throw new TypeError(`unknown cadence: ${String(cadence)}`);
+  }
 }
 
 function cappedStart(cadence, endMs) {
@@ -111,20 +137,16 @@ export function capWindow(cadence, start, end) {
 
 /**
  * The period a run covers: from the previous completion marker (capped) to
- * `now`, or from first use on a first run.
+ * `now`, or from the start of the current calendar unit on a first run. The
+ * result shape is unchanged; a first run is capped like any other run, and
+ * `firstRun` is true exactly when there is no completion marker.
  */
 export function runPeriod({ cadence, now, marker }) {
-  const end = iso(toMillis(now, 'now'));
+  const nowMs = toMillis(now, 'now');
+  const end = iso(nowMs);
   if (marker === null || marker === undefined) {
-    return {
-      cadence,
-      start: end,
-      end,
-      nominalStart: end,
-      capped: false,
-      uncovered: null,
-      firstRun: true,
-    };
+    const start = iso(unitStart(cadence, nowMs));
+    return { cadence, ...capWindow(cadence, start, end), firstRun: true };
   }
   return { cadence, ...capWindow(cadence, marker, now), firstRun: false };
 }
@@ -133,7 +155,12 @@ function isCadence(cadence) {
   if (!CADENCES.includes(cadence)) throw new TypeError(`unknown cadence: ${String(cadence)}`);
 }
 
-/** Whether a cadence is due: it has not completed in its current period. */
+/**
+ * Whether a cadence is due: the calendar unit containing `now` has no
+ * completed run. A null marker is always due; a marker inside the current
+ * unit is not; a marker in an earlier unit is; a marker later than `now` is
+ * not (a future marker never disables a cadence's completion).
+ */
 export function isDue(cadence, marker, now) {
   isCadence(cadence);
   if (marker === null || marker === undefined) return true;
@@ -142,20 +169,7 @@ export function isDue(cadence, marker, now) {
   const nowMs = toMillis(now, 'now');
   if (nowMs < markerMs) return false;
 
-  switch (cadence) {
-    case 'daily':
-      return zonedDayKey(markerMs) !== zonedDayKey(nowMs);
-    case 'weekly':
-      return nowMs - markerMs >= 7 * DAY_MS;
-    case 'monthly':
-      return zonedMonthKey(markerMs) !== zonedMonthKey(nowMs);
-    case 'quarterly':
-      return nowMs - markerMs >= 13 * 7 * DAY_MS;
-    case 'yearly':
-      return addCalendarMonths(markerMs, 12) <= nowMs;
-    default:
-      return false;
-  }
+  return markerMs < unitStart(cadence, nowMs);
 }
 
 /** The due cadences in the fixed daily-to-yearly order. */

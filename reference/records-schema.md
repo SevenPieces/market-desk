@@ -31,7 +31,7 @@ A written explanation, claim or earlier observation shall not be edited, patched
 
 ## Completion marker
 
-Each cadence has one completion marker. A run's period runs from the previous completion marker — or from first use on a first run — to the run's end, capped by the cadence's catch-up cap. The completion marker advances to the covered end only when a run completes: an interrupted or aborted run leaves the completion marker unmoved and earlier records intact. A cadence with nothing to do renders nothing and does not advance its marker. A cap-reaching run completes, advances the marker to the covered end and records the uncovered period as a stated gap.
+Each cadence has one completion marker. A run's period runs from the previous completion marker — or from the start of the current calendar period on a first run — to the run's end, capped by the cadence's catch-up cap. The completion marker advances to the covered end only when a run completes: an interrupted or aborted run leaves the completion marker unmoved and earlier records intact. A cadence with nothing to do renders nothing and does not advance its marker. A cap-reaching run completes, advances the marker to the covered end and records the uncovered period as a stated gap.
 
 ## Lock and serialization
 

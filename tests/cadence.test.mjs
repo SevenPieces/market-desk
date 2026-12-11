@@ -2,13 +2,20 @@
  * inc1 / T-05 (R-055, R-056) — durable contract for `scripts/lib/cadence.mjs`,
  * the catch-up clock (design FR-33, FR-34, 9.5, 9.6, A.8).
  *
+ * Operator ruling (2026-12-11 hardening run): due-ness and the run period are
+ * calendar-unit based, not rolling-window based. A cadence is due on its
+ * current calendar day / week / month / quarter / year in Asia/Shanghai
+ * (fixed +08:00), with ISO weeks starting Monday. This replaces the rolling
+ * 7-day / 13-week / 12-month windows and the zero-length first run.
+ *
  * CONTRACT (named exports, plain functions, no classes)
  *   CADENCES : frozen string[5] === ['daily','weekly','monthly','quarterly','yearly']
  *              in the fixed daily->yearly order.
  *   capWindow(cadence, start, end) -> {
  *       start, end, nominalStart, capped, uncovered }
- *     - `start`/`end`/`nominalStart` are canonical ISO-8601 UTC strings
- *       (`new Date(ms).toISOString()`); inputs are ISO-8601 strings.
+ *     - unchanged by the calendar-unit ruling: `start`/`end`/`nominalStart`
+ *       are canonical ISO-8601 UTC strings (`new Date(ms).toISOString()`);
+ *       inputs are ISO-8601 strings.
  *     - The cap keeps the most recent part: when `end - start` exceeds the
  *       cadence cap, `start` becomes `end` minus the cap, `capped` is true and
  *       `uncovered` is `{ start: nominalStart, end: start }`; otherwise
@@ -18,19 +25,27 @@
  *       month's last day (2026-05-31 minus 3 months is 2026-02-28).
  *   runPeriod({ cadence, now, marker }) -> {
  *       cadence, start, end, nominalStart, capped, uncovered, firstRun }
- *     - `marker` is the previous completion marker ISO string, or null on a
- *       first run; a first run starts at first use (`start === end === now`,
- *       `firstRun === true`). Otherwise it starts at the marker and is capped
- *       by capWindow.
+ *     - `marker` present: the period is `[marker, now]`, capped by capWindow
+ *       (the pre-existing behaviour).
+ *     - `marker` null (a first run): the period starts at the start of the
+ *       calendar unit containing `now` in Asia/Shanghai and runs to `now`,
+ *       capped by capWindow. The unit start is 00:00 for the calendar day,
+ *       Monday 00:00 for the ISO week, the 1st 00:00 for the calendar month,
+ *       Jan/Apr/Jul/Oct 1st 00:00 for the calendar quarter and Jan 1st 00:00
+ *       for the calendar year. It is never the zero-length [now, now] window.
+ *     - `firstRun` is true exactly when `marker` is null.
  *   isDue(cadence, marker, now) -> boolean
- *     - daily: not yet completed today (same Asia/Shanghai calendar day);
- *       weekly: 7 days have passed; monthly: not yet completed in the current
- *       calendar month; quarterly: 13 weeks have passed; yearly: 12 calendar
- *       months have passed. A null marker is due; now earlier than marker is
- *       not due.
+ *     - a cadence is due when the calendar unit containing `now` has no
+ *       completion marker: marker null -> true; marker inside the current unit
+ *       -> false; marker in an earlier unit -> true; marker later than `now`
+ *       -> false. The units are the current calendar day, ISO week (Monday
+ *       00:00 start), calendar month, calendar quarter (Jan/Apr/Jul/Oct 1st)
+ *       and calendar year (Jan 1st), all in Asia/Shanghai (+08:00).
+ *     - an unparseable marker is a visible error, never a silent false.
  *   dueCadences({ now, markers }) -> string[]
  *     - the due cadences in the fixed daily->yearly order; `markers` is an
- *       object keyed by cadence (missing/null means no completion).
+ *       object keyed by cadence (missing/null means no completion). A fresh
+ *       desk with no marker reports all five due by design.
  *   advanceCompletionMarker({ cadence, period }) -> {
  *       cadence, marker, uncovered }
  *     - a completing run sets `marker` to `period.end` (the covered end, not
@@ -73,13 +88,58 @@ test('cadence order is fixed daily -> weekly -> monthly -> quarterly -> yearly',
   assert.ok(Object.isFrozen(CADENCES));
 });
 
-test('a first run has no previous completion: its period begins at first use', () => {
+test('a first daily run starts at the start of the current day in Asia/Shanghai', () => {
   const period = runPeriod({ cadence: 'daily', now: NOW, marker: null });
   assert.equal(period.cadence, 'daily');
   assert.equal(period.firstRun, true);
-  assert.equal(period.start, NOW_ISO);
+  assert.equal(period.start, iso('2026-12-09T00:00:00+08:00'));
   assert.equal(period.end, NOW_ISO);
-  assert.equal(period.nominalStart, NOW_ISO);
+  assert.equal(period.nominalStart, period.start);
+  assert.equal(period.capped, false);
+  assert.equal(period.uncovered, null);
+});
+
+test('a first weekly run taken mid-week starts at Monday 00:00 Asia/Shanghai', () => {
+  // 2026-12-10 is a Thursday; its ISO week began Monday 2026-12-07.
+  const now = '2026-12-10T12:00:00+08:00';
+  const period = runPeriod({ cadence: 'weekly', now, marker: null });
+  assert.equal(period.firstRun, true);
+  assert.equal(period.start, iso('2026-12-07T00:00:00+08:00'));
+  assert.equal(period.end, iso(now));
+  assert.equal(period.nominalStart, period.start);
+  assert.equal(period.capped, false);
+  assert.equal(period.uncovered, null);
+});
+
+test('a first monthly run starts at the first of the current month', () => {
+  const now = '2026-11-15T12:00:00+08:00';
+  const period = runPeriod({ cadence: 'monthly', now, marker: null });
+  assert.equal(period.firstRun, true);
+  assert.equal(period.start, iso('2026-11-01T00:00:00+08:00'));
+  assert.equal(period.end, iso(now));
+  assert.equal(period.nominalStart, period.start);
+  assert.equal(period.capped, false);
+  assert.equal(period.uncovered, null);
+});
+
+test('a first quarterly run starts at the current calendar quarter start', () => {
+  const now = '2026-11-15T12:00:00+08:00';
+  const period = runPeriod({ cadence: 'quarterly', now, marker: null });
+  assert.equal(period.firstRun, true);
+  assert.equal(period.start, iso('2026-10-01T00:00:00+08:00'));
+  assert.equal(period.end, iso(now));
+  assert.equal(period.nominalStart, period.start);
+  assert.equal(period.capped, false);
+  assert.equal(period.uncovered, null);
+});
+
+test('a first yearly run starts at the current calendar year start', () => {
+  const now = '2026-11-15T12:00:00+08:00';
+  const period = runPeriod({ cadence: 'yearly', now, marker: null });
+  assert.equal(period.firstRun, true);
+  assert.equal(period.start, iso('2026-01-01T00:00:00+08:00'));
+  assert.equal(period.end, iso(now));
+  assert.equal(period.nominalStart, period.start);
   assert.equal(period.capped, false);
   assert.equal(period.uncovered, null);
 });
@@ -177,45 +237,86 @@ test('a cap-reaching run completes and advances the marker to the covered end', 
   assert.deepEqual(advanced.uncovered, period.uncovered);
 });
 
-test('due rules: daily means not completed today', () => {
+test('due rules: daily is due when the current calendar day has no completion', () => {
   assert.equal(isDue('daily', '2026-12-09T00:30:00+08:00', NOW), false);
+  assert.equal(isDue('daily', '2026-12-09T00:00:00+08:00', NOW), false);
+  assert.equal(isDue('daily', '2026-12-08T23:59:59.999+08:00', NOW), true);
   assert.equal(isDue('daily', '2026-12-08T23:30:00+08:00', '2026-12-09T00:30:00+08:00'), true);
   assert.equal(isDue('daily', null, NOW), true);
 });
 
-test('due rules: weekly means not completed within seven days', () => {
-  assert.equal(isDue('weekly', '2026-12-03T12:00:00+08:00', NOW), false);
-  assert.equal(isDue('weekly', '2026-12-02T12:00:00+08:00', NOW), true);
-  assert.equal(isDue('weekly', '2026-12-02T12:00:01+08:00', NOW), false);
+test('due rules: weekly is due when the current ISO week (Monday start) has no completion', () => {
+  // A Sunday completion and a Monday run are different calendar weeks.
+  const mondayNow = '2026-12-14T00:01:00+08:00';
+  assert.equal(isDue('weekly', '2026-12-13T23:59:00+08:00', mondayNow), true);
+  assert.equal(isDue('weekly', '2026-12-13T23:59:59.999+08:00', '2026-12-14T00:00:00+08:00'), true);
+  // A completion at the Monday boundary is inside the new week: not due.
+  assert.equal(isDue('weekly', '2026-12-14T00:00:00+08:00', mondayNow), false);
+  // Thursday -> Sunday of the same week: still the current week.
+  assert.equal(isDue('weekly', '2026-12-10T12:00:00+08:00', '2026-12-13T23:00:00+08:00'), false);
+  // The previous week's last instant is an earlier week: due.
+  assert.equal(isDue('weekly', '2026-12-06T23:59:00+08:00', '2026-12-07T00:01:00+08:00'), true);
+  assert.equal(isDue('weekly', '2026-12-01T12:00:00+08:00', NOW), true);
+  assert.equal(isDue('weekly', '2026-12-07T00:00:00+08:00', NOW), false);
+  assert.equal(isDue('weekly', null, NOW), true);
 });
 
-test('due rules: monthly means not completed in the current calendar month', () => {
+test('due rules: monthly is due when the current calendar month has no completion', () => {
   assert.equal(isDue('monthly', '2026-12-01T00:00:00+08:00', NOW), false);
+  assert.equal(isDue('monthly', '2026-11-30T23:59:59.999+08:00', '2026-12-01T00:00:00+08:00'), true);
   assert.equal(isDue('monthly', '2026-11-30T23:00:00+08:00', NOW), true);
+  assert.equal(isDue('monthly', null, NOW), true);
 });
 
-test('due rules: quarterly means not completed within thirteen weeks', () => {
-  assert.equal(isDue('quarterly', '2026-09-16T12:00:00+08:00', NOW), false);
-  assert.equal(isDue('quarterly', '2026-09-09T12:00:00+08:00', NOW), true);
+test('due rules: quarterly is due when the current calendar quarter has no completion', () => {
+  // 2026-03-31 is Q1; 2026-04-01 opens Q2.
+  assert.equal(isDue('quarterly', '2026-03-31T23:59:59.999+08:00', '2026-04-01T00:00:00+08:00'), true);
+  assert.equal(isDue('quarterly', '2026-03-31T12:00:00+08:00', '2026-04-01T00:01:00+08:00'), true);
+  // 2026-06-30 is Q2; 2026-07-01 opens Q3.
+  assert.equal(isDue('quarterly', '2026-06-30T23:59:00+08:00', '2026-07-01T00:01:00+08:00'), true);
+  // A completion inside the current quarter is not due even late in it.
+  assert.equal(isDue('quarterly', '2026-10-01T00:00:00+08:00', NOW), false);
+  assert.equal(isDue('quarterly', '2026-04-01T00:00:00+08:00', '2026-06-30T23:59:00+08:00'), false);
+  // A completion in the previous quarter is due.
+  assert.equal(isDue('quarterly', '2026-09-16T12:00:00+08:00', NOW), true);
+  assert.equal(isDue('quarterly', null, NOW), true);
 });
 
-test('due rules: yearly means not completed within twelve months', () => {
+test('due rules: yearly is due when the current calendar year has no completion', () => {
+  // 2025-12-31 is 2025; 2026-01-01 opens 2026.
+  assert.equal(isDue('yearly', '2025-12-31T23:59:59.999+08:00', '2026-01-01T00:00:00+08:00'), true);
+  assert.equal(isDue('yearly', '2025-12-31T23:59:00+08:00', '2026-01-01T00:01:00+08:00'), true);
+  // A completion inside the current year is not due even at its last instant.
+  assert.equal(isDue('yearly', '2026-01-01T00:00:00+08:00', '2026-12-31T23:59:00+08:00'), false);
   assert.equal(isDue('yearly', '2026-01-09T12:00:00+08:00', NOW), false);
-  assert.equal(isDue('yearly', '2025-12-10T12:00:00+08:00', NOW), false);
-  assert.equal(isDue('yearly', '2025-12-09T12:00:00+08:00', NOW), true);
+  // A completion in the previous year is due.
+  assert.equal(isDue('yearly', '2025-12-10T12:00:00+08:00', NOW), true);
+  assert.equal(isDue('yearly', null, NOW), true);
 });
 
-test('a marker later than now is never due', () => {
+test('a marker later than now is never due, for any cadence', () => {
+  const later = '2026-12-20T00:00:00+08:00';
+  for (const cadence of CADENCES) {
+    assert.equal(isDue(cadence, later, NOW), false, `${cadence}: a future marker is not due`);
+  }
   assert.equal(isDue('daily', '2026-12-10T12:00:00+08:00', NOW), false);
   assert.equal(isDue('weekly', '2026-12-10T12:00:00+08:00', NOW), false);
-  assert.equal(isDue('monthly', '2026-12-10T12:00:00+08:00', NOW), false);
+});
+
+test('an empty marker set reports all five cadences due', () => {
+  const allFive = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'];
+  assert.deepEqual(dueCadences({ now: NOW, markers: {} }), allFive);
+  assert.deepEqual(dueCadences({ now: NOW }), allFive);
+  assert.deepEqual(
+    dueCadences({
+      now: NOW,
+      markers: { daily: null, weekly: null, monthly: null, quarterly: null, yearly: null },
+    }),
+    allFive,
+  );
 });
 
 test('several due cadences come back in the fixed daily -> yearly order', () => {
-  assert.deepEqual(
-    dueCadences({ now: NOW, markers: {} }),
-    ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'],
-  );
   assert.deepEqual(
     dueCadences({
       now: NOW,
@@ -229,19 +330,58 @@ test('several due cadences come back in the fixed daily -> yearly order', () => 
     }),
     ['weekly', 'monthly', 'quarterly', 'yearly'],
   );
+  // Markers in earlier calendar units are due even when the clock gap is small.
   assert.deepEqual(
     dueCadences({
       now: NOW,
       markers: {
         daily: '2026-12-09T00:30:00+08:00',
-        weekly: '2026-12-08T12:00:00+08:00',
+        weekly: '2026-12-06T23:59:00+08:00',
+        monthly: '2026-11-30T23:59:00+08:00',
+        quarterly: '2026-09-30T23:59:00+08:00',
+        yearly: '2025-12-31T23:59:00+08:00',
+      },
+    }),
+    ['weekly', 'monthly', 'quarterly', 'yearly'],
+  );
+  // Markers inside the current calendar units: nothing is due.
+  assert.deepEqual(
+    dueCadences({
+      now: NOW,
+      markers: {
+        daily: '2026-12-09T00:30:00+08:00',
+        weekly: '2026-12-07T00:00:00+08:00',
         monthly: '2026-12-01T00:00:00+08:00',
-        quarterly: '2026-12-02T12:00:00+08:00',
+        quarterly: '2026-10-01T00:00:00+08:00',
         yearly: '2026-06-09T12:00:00+08:00',
       },
     }),
     [],
   );
+});
+
+test('due-ness is computed in Asia/Shanghai from UTC inputs', () => {
+  // 2026-12-13T16:01Z is Monday 2026-12-14 00:01 in Shanghai, one minute after
+  // Sunday 2026-12-13 23:59 local: the Sunday completion is the previous week.
+  assert.equal(isDue('weekly', '2026-12-13T15:59:00Z', '2026-12-13T16:01:00Z'), true);
+  // Both instants are Monday 2026-12-14 in Shanghai, 00:30 and 23:00 local.
+  assert.equal(isDue('weekly', '2026-12-13T16:30:00Z', '2026-12-14T15:00:00Z'), false);
+  // 2026-12-10T16:30Z is 2026-12-11 00:30 local, an hour after 23:30 local on
+  // 2026-12-10: a different Shanghai calendar day / month / quarter / year.
+  assert.equal(isDue('daily', '2026-12-10T15:30:00Z', '2026-12-10T16:30:00Z'), true);
+  assert.equal(isDue('monthly', '2026-11-30T15:30:00Z', '2026-11-30T16:30:00Z'), true);
+  assert.equal(isDue('quarterly', '2026-09-30T15:30:00Z', '2026-09-30T16:30:00Z'), true);
+  assert.equal(isDue('yearly', '2025-12-31T15:30:00Z', '2025-12-31T16:30:00Z'), true);
+
+  // The first-run week start is the Shanghai Monday even for a UTC `now`.
+  const period = runPeriod({ cadence: 'weekly', now: '2026-12-10T04:00:00Z', marker: null });
+  assert.equal(period.start, iso('2026-12-07T00:00:00+08:00'));
+  assert.equal(period.end, iso('2026-12-10T04:00:00Z'));
+});
+
+test('an unparseable marker is a visible error, not a silent not-due', () => {
+  assert.throws(() => isDue('weekly', 'not-a-timestamp', NOW), /invalid/i);
+  assert.throws(() => dueCadences({ now: NOW, markers: { daily: 'not-a-timestamp' } }), /invalid/i);
 });
 
 test('nothing is schedule-triggered: no scheduler, timer, watcher or ambient clock', async () => {
