@@ -474,3 +474,35 @@ test('the yearly compared count excludes claims with no outcome (C-10)', () => {
   );
   assert.match(rendered.markdown, /Not compared/i, 'the not-compared claim is stated as such');
 });
+
+
+test('the yearly not-compared count is stated with correct singular/plural (NEW-38)', () => {
+  const year = { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' };
+  const entry = (id) => ({
+    id,
+    proposition: 'CPI above 3 per cent.',
+    confidence: 0.7,
+    basis: 'recorded observations',
+    asOf: '2026-06-01T00:00:00+08:00',
+    recorded: '2026-05-30T00:00:00+08:00',
+    outcome: null,
+  });
+  const statement = (readerClaims) => {
+    const rendered = renderArtifact(
+      buildYearlyArtifact({
+        date: '2026-12-11',
+        year,
+        recordedAt: '2026-12-11T09:00:00+08:00',
+        calibration: { readerClaims },
+      }),
+    );
+    return rendered.markdown.split('\n').find((line) => /annual review/i.test(line));
+  };
+
+  const two = statement([entry('claim-a'), entry('claim-b')]);
+  assert.match(two, /2 entries were not compared/i, 'two not-compared entries use the plural form');
+  assert.doesNotMatch(two, /2 entrys/i, 'the plural is not "entrys"');
+
+  const one = statement([entry('claim-a')]);
+  assert.match(one, /1 entry was not compared/i, 'one not-compared entry uses the singular form');
+});

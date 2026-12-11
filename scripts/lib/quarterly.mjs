@@ -83,7 +83,12 @@ function derivesFalsifierConsistent(proposition, falsifier) {
   if (typeof falsifier !== 'string' || falsifier.trim().length === 0) return false;
   const propositionTokens = keyTokens(proposition);
   const falsifierTokens = keyTokens(falsifier);
-  const shared = [...falsifierTokens].filter((token) => propositionTokens.has(token));
+  // A unit token is not a subject: "pct"/"percent"/"bp" shared across an
+  // unrelated falsifier must not make it look like the same subject (C-7 edge).
+  const unitTokens = new Set(['pct', 'percent', 'per', 'cent', 'bp', 'bps', 'point', 'points']);
+  const shared = [...falsifierTokens].filter(
+    (token) => propositionTokens.has(token) && !unitTokens.has(token),
+  );
 
   const propositionFigures = figuresIn(proposition);
   const falsifierFigures = figuresIn(falsifier);
@@ -104,6 +109,18 @@ function derivesFalsifierConsistent(proposition, falsifier) {
   // about another subject with any different number is not consistent (C-7). A
   // bare figure (no subject words) is the proposition's own subject.
   const hasSubjectWords = [...falsifierTokens].some((token) => !/^\d/.test(token));
+  if (differentFigure && sameSide) {
+    // A same-side figure must pass the proposition's threshold to refute it:
+    // above 3.1 refutes "above 3.0", above 2.9 and below 3.1 do not (B-10/C-7).
+    const propositionFigure = Number([...propositionFigures][0]);
+    const falsifierFigure = Number([...falsifierFigures][0]);
+    if (Number.isFinite(propositionFigure) && Number.isFinite(falsifierFigure)) {
+      return propositionSide === 'above'
+        ? falsifierFigure > propositionFigure
+        : falsifierFigure < propositionFigure;
+    }
+    return false;
+  }
   if (differentFigure && !sameSide && (shared.length > 0 || !hasSubjectWords)) return true;
   if (sameSide) return false;
 

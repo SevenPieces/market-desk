@@ -568,3 +568,32 @@ test('a falsifier about a different subject is not consistent even with a differ
     'a shared-subject different figure is a consistent falsifier',
   );
 });
+
+
+test('a shared unit token is not a shared subject for falsifier consistency (C-7 edge)', () => {
+  const audit = (proposition, falsifier) =>
+    QUARTERLY.judgementAudit({
+      claims: [
+        {
+          id: 'claim-c7-edge',
+          kind: 'claim',
+          state: 'settled',
+          proposition,
+          falsifier,
+          reasoning: 'Inflation is the channel: shelter costs transmit into the print.',
+          outcome: true,
+        },
+      ],
+    })[0];
+
+  assert.equal(
+    audit('US CPI above 3.0 pct', 'The Fed will cut to 2.9 pct.').falsifierConsistent,
+    false,
+    'the shared "pct" unit is not a shared subject',
+  );
+  assert.equal(
+    audit('US CPI above 3.0 pct', 'US CPI prints above 3.1 pct').falsifierConsistent,
+    true,
+    'a genuine shared-subject different figure is still consistent',
+  );
+});

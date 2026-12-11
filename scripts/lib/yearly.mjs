@@ -93,7 +93,9 @@ function frameworkDiff(framework) {
 }
 
 function countPhrase(count, noun) {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+  if (count === 1) return `${count} ${noun}`;
+  const plural = /[^aeiou]y$/i.test(noun) ? `${noun.slice(0, -1)}ies` : `${noun}s`;
+  return `${count} ${plural}`;
 }
 
 /**
@@ -166,7 +168,20 @@ function calibrationReview({ calibration, yearKey }) {
       matchedCount: readerMatched,
       entries: Object.freeze(readerEntries),
     }),
-    statement: `The annual review compares ${countPhrase(systemCompared, 'system belief')} and ${countPhrase(readerCompared, 'reader claim')} with their recorded outcomes; ${countPhrase(systemMatched, 'system belief')} and ${countPhrase(readerMatched, 'reader claim')} matched; ${countPhrase(notCompared, 'entry')} ${notCompared === 1 ? 'was' : 'were'} not compared because no settled outcome was recorded.`,
+    statement: (() => {
+      const comparedParts = [];
+      if (systemCompared > 0) comparedParts.push(countPhrase(systemCompared, 'system belief'));
+      if (readerCompared > 0) comparedParts.push(countPhrase(readerCompared, 'reader claim'));
+      const comparedText =
+        comparedParts.length === 0
+          ? 'no expectation'
+          : comparedParts.join(' and ');
+      const matchedParts = [];
+      if (systemCompared > 0) matchedParts.push(`${countPhrase(systemMatched, 'system belief')} matched`);
+      if (readerCompared > 0) matchedParts.push(`${countPhrase(readerMatched, 'reader claim')} matched`);
+      const matchedText = matchedParts.length === 0 ? '' : `${matchedParts.join(' and ')}; `;
+      return `The annual review compares ${comparedText} with ${systemCompared + readerCompared === 0 ? 'no recorded outcome' : 'their recorded outcomes'}; ${matchedText}${countPhrase(notCompared, 'entry')} ${notCompared === 1 ? 'was' : 'were'} not compared because no settled outcome was recorded.`;
+    })(),
   });
 }
 

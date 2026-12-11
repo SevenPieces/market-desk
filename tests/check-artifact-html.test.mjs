@@ -509,3 +509,30 @@ test('the updated sample monthly/yearly pairs pass both gates and carry no stale
     }
   }
 });
+
+
+test('the yearly example annual-review statement uses the not-compared form (NEW-37)', () => {
+  const pairs = [
+    ['yearly Markdown', fs.readFileSync(path.join(EXAMPLES, 'sample-yearly.md'), 'utf8')],
+    ['yearly HTML', fs.readFileSync(path.join(EXAMPLES, 'sample-yearly.html'), 'utf8')],
+  ];
+
+  for (const [label, text] of pairs) {
+    const statement = text
+      .split('\n')
+      .find((line) => /annual review/i.test(line));
+    assert.ok(statement, `${label}: the annual-review statement is present`);
+    assert.match(statement, /recorded outcomes?/i, `${label}: the statement names recorded outcomes`);
+    assert.match(statement, /not compared/i, `${label}: the statement states the not-compared entries`);
+    assert.doesNotMatch(
+      statement,
+      /2 reader claims with their outcomes/i,
+      `${label}: it does not claim the two reader entries were compared`,
+    );
+    assert.doesNotMatch(
+      statement,
+      /(?:reader claim[^.]{0,80}matched|matched[^.]{0,80}reader claim)/i,
+      `${label}: it claims no matched reader count when both reader entries are not compared`,
+    );
+  }
+});

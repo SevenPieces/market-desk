@@ -26,7 +26,7 @@ What changed, in the reader's words: I dropped the standalone credit entry and a
 
 ## Annual calibration review
 
-The annual review compares 2 system beliefs and 2 reader claims with their outcomes; 1 system belief and 1 reader claim matched.
+The annual review compares 2 system beliefs with their recorded outcomes; 1 system belief matched; 2 entries were not compared because no settled outcome was recorded.
 
 - System expectation — holder: the system; basis: Recorded monthly CPI observations and the scheduled release calendar.; as of: 2026-01-05T09:00:00+08:00; recorded: 2026-01-02T09:00:00+08:00; expected: above 3 per cent; outcome: above 3 per cent; matched: yes; scored: no.
 - System expectation — holder: the system; basis: Recorded policy-rate decisions.; as of: 2026-01-05T09:00:00+08:00; recorded: 2026-01-02T09:00:00+08:00; expected: hold; outcome: cut; matched: no; scored: no.

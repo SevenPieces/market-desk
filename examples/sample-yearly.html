@@ -48,17 +48,21 @@ li { margin: 0.25rem 0; }
 <ul><li>Added (2): liquidity; trade.</li>
 <li>Removed (1): credit.</li>
 <li>Changed (1): policy-rates.</li>
-<li>Unchanged (1): inflation.</li></ul>
+<li>Unchanged (1): inflation.</li>
+</ul>
 <table><thead><tr><th>Entry</th><th>Previous</th><th>Current</th></tr></thead><tbody><tr><td>policy-rates</td><td>The policy rate sets the risk-free rate.</td><td>The policy rate sets the risk-free rate and the liquidity available to trade it.</td></tr></tbody></table>
 <p>Recorded as framework_version record-b1503d90-8852-43c3-b794-91003e9937bb in state written; version framework-2026 succeeds framework-2025.</p>
 <p><strong>What changed, in the reader's words:</strong> I dropped the standalone credit entry and added liquidity and trade. I also widened the policy-rate connection to include the liquidity available to trade it.</p>
 </section>
 <section>
 <h2>Annual calibration review</h2>
-<p>The annual review compares 2 system beliefs and 2 reader claims with their outcomes; 1 system belief and 1 reader claim matched.</p><ul><li>System expectation — holder: the system; basis: Recorded monthly CPI observations and the scheduled release calendar.; as of: 2026-01-05T09:00:00+08:00; recorded: 2026-01-02T09:00:00+08:00; expected: above 3 per cent; outcome: above 3 per cent; matched: yes; scored: no.</li>
+<p>The annual review compares 2 system beliefs with their recorded outcomes; 1 system belief matched; 2 entries were not compared because no settled outcome was recorded.</p>
+<ul>
+<li>System expectation — holder: the system; basis: Recorded monthly CPI observations and the scheduled release calendar.; as of: 2026-01-05T09:00:00+08:00; recorded: 2026-01-02T09:00:00+08:00; expected: above 3 per cent; outcome: above 3 per cent; matched: yes; scored: no.</li>
 <li>System expectation — holder: the system; basis: Recorded policy-rate decisions.; as of: 2026-01-05T09:00:00+08:00; recorded: 2026-01-02T09:00:00+08:00; expected: hold; outcome: cut; matched: no; scored: no.</li>
 <li>Not compared — Reader expectation: no recorded outcome or complete attribution, so no match is stated.</li>
-<li>Not compared — Reader expectation: no recorded outcome or complete attribution, so no match is stated.</li></ul>
+<li>Not compared — Reader expectation: no recorded outcome or complete attribution, so no match is stated.</li>
+</ul>
 </section>
 <section>
 <h2>Spine unchanged</h2>
