@@ -37,6 +37,7 @@ import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
 import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact-html.mjs', import.meta.url));
+const MARKDOWN_CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
 const EXAMPLES = fileURLToPath(new URL('../examples/', import.meta.url));
 const DATE = '2026-12-11';
 
@@ -293,4 +294,84 @@ test('a due Corrections heading sits inside a section panel (A-10)', () => {
     lastSectionOpen > lastSectionClose,
     'the Corrections heading is inside a <section> element, not appended after the last panel',
   );
+});
+
+
+test('the gate rejects entity-encoded and SVG-href network assets (NEW-34)', (t) => {
+  const base = renderedHtmlByCadence().daily;
+  const fixtures = [
+    ['named-sol', '<img src="https&colon;&sol;&sol;evil.example/x.png">'],
+    ['svg-image', '<svg><image href="https://evil.example/x.png"></image></svg>'],
+    ['svg-use', '<svg><use href="https://evil.example/x.svg#a"></use></svg>'],
+  ];
+
+  assertPass(runGate([writeHtml(t, 'allowed-control.html', base)]), 'the allowed document still passes');
+  for (const [label, markup] of fixtures) {
+    const html = base.replace('</main>', `${markup}</main>`);
+    const result = runGate([writeHtml(t, `bypass-${label}.html`, html)]);
+    assertFail(result, `external asset via ${label}`);
+    assert.match(result.stdout, /external-asset/, `${label} is reported as an external asset`);
+  }
+});
+
+test('the updated sample weekly/monthly Markdown and HTML pairs pass both gates (fixture consistency)', () => {
+  const markdownPairs = [
+    path.join(EXAMPLES, 'sample-weekly.md'),
+    path.join(EXAMPLES, 'sample-monthly.md'),
+  ];
+  const markdownResult = spawnSync(
+    process.execPath,
+    [MARKDOWN_CLI_PATH, '--check', ...markdownPairs],
+    { encoding: 'utf8' },
+  );
+  assert.equal(
+    markdownResult.status,
+    0,
+    `the updated sample Markdown pairs must pass: ${markdownResult.stdout}${markdownResult.stderr}`,
+  );
+  assert.equal((markdownResult.stdout.match(/^OK /gm) ?? []).length, 2);
+
+  const htmlResult = runGate([
+    path.join(EXAMPLES, 'sample-weekly.html'),
+    path.join(EXAMPLES, 'sample-monthly.html'),
+  ]);
+  assert.equal(
+    htmlResult.status,
+    0,
+    `the updated sample HTML pairs must pass: ${htmlResult.stdout}${htmlResult.stderr}`,
+  );
+  assert.equal((htmlResult.stdout.match(/^OK /gm) ?? []).length, 2);
+});
+
+test('the gate rejects unsafe URL schemes in asset attributes and SVG hrefs (Batch 6c)', (t) => {
+  const base = renderedHtmlByCadence().daily;
+  const fixtures = [
+    ['img-javascript', '<img src="javascript:alert(1)">'],
+    ['object-data', '<object data="data:text/html,x"></object>'],
+    ['img-srcset-vbscript', '<img srcset="vbscript:msgbox(1) 1x">'],
+    ['video-poster', '<video poster="javascript:alert(1)"></video>'],
+    ['background-file', '<div background="file:///etc/passwd"></div>'],
+    ['svg-image-javascript', '<svg><image href="javascript:alert(1)"></image></svg>'],
+    ['svg-use-data', '<svg><use xlink:href="data:text/html,x"></use></svg>'],
+  ];
+
+  assertPass(runGate([writeHtml(t, 'allowed-schemes-control.html', base)]), 'the allowed document still passes');
+  for (const [label, markup] of fixtures) {
+    const html = base.replace('</main>', `${markup}</main>`);
+    const result = runGate([writeHtml(t, `unsafe-scheme-${label}.html`, html)]);
+    assertFail(result, `unsafe scheme via ${label}`);
+    assert.match(result.stdout, /external-asset/, `${label} is reported as an external asset`);
+  }
+
+  const exampleFiles = [
+    'sample-bilingual.html',
+    'sample-daily.html',
+    'sample-monthly.html',
+    'sample-quarterly.html',
+    'sample-weekly.html',
+    'sample-yearly.html',
+  ].map((name) => path.join(EXAMPLES, name));
+  const examples = runGate(exampleFiles);
+  assert.equal(examples.status, 0, `the six examples still pass: ${examples.stdout}${examples.stderr}`);
+  assert.equal((examples.stdout.match(/^OK /gm) ?? []).length, 6);
 });

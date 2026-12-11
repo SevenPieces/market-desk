@@ -226,8 +226,24 @@ test('the validator rejects a recommendation or imperative action phrase', () =>
 });
 
 test('the validator rejects an unlabelled expectation', () => {
-  const unlabelled = `${dailySample()}\nInvestors expect a rate cut next week.\n`;
-  assertRejected(runCheck(unlabelled), 'unlabelled expectation');
+  // NEW-35 boundary: ordinary market prose containing "expect" passes, while
+  // a desk/system/reader forecast statement is the unlabelled expectation the
+  // gate refuses; a properly labelled expectation line passes. This is a
+  // recorded precision/recall heuristic, not a complete FR-8 enforcement.
+  assertAccepted(
+    runCheck(`${dailySample()}\nInvestors expect a rate cut next week.\n`),
+    'ordinary "expect" market prose passes',
+  );
+  assertRejected(
+    runCheck(`${dailySample()}\nThe desk forecasts a rate cut next week.\n`),
+    'an unlabelled desk forecast fails',
+  );
+  assertAccepted(
+    runCheck(
+      `${dailySample()}\n- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.\n`,
+    ),
+    'a labelled expectation line passes',
+  );
 });
 
 test('the validator rejects an unlabelled unconfirmed report', () => {
@@ -437,4 +453,67 @@ test('an unlabelled forecast and an expectation with no values are refused (A-13
   ].map((name) => path.join(examplesDir, name));
   const result = spawnSync(process.execPath, [CLI_PATH, '--check', ...files], { encoding: 'utf8' });
   assert.equal(result.status, 0, `the examples must still pass: ${result.stdout}${result.stderr}`);
+});
+
+
+test('ordinary prose with "unexpected"/"expectations"/"expect" passes the expectation gate (NEW-35)', () => {
+  assertAccepted(
+    runCheck(`${dailySample()}\nAn unexpected rise in jobless claims.\n`),
+    'an "unexpected" market description',
+  );
+  assertAccepted(
+    runCheck(`${dailySample()}\nMarket expectations rose.\n`),
+    'an "expectations" market description',
+  );
+  assertAccepted(
+    runCheck(`${dailySample()}\nInvestors expect a cut.\n`),
+    'an "expect" market description',
+  );
+
+  assertRejected(
+    runCheck(`${dailySample()}\nThe desk forecasts a cut.\n`),
+    'an unlabelled desk forecast',
+  );
+  assertAccepted(
+    runCheck(
+      `${dailySample()}\n- System expectation — holder: the system; basis: recorded observations; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.\n`,
+    ),
+    'a labelled expectation line',
+  );
+});
+
+test('placeholder holders are unlabelled expectations (NEW-36)', () => {
+  const line = (holder) =>
+    `- Informed expectation — holder: ${holder}; basis: published consensus; as of: 2026-12-09 12:00 (Asia/Shanghai); recorded: 2026-12-09 09:00 (Asia/Shanghai); scored: no.`;
+
+  for (const holder of ['none', 'n/a', 'unknown', 'TBD', '—']) {
+    assertRejected(
+      runCheck(`${dailySample()}\n${line(holder)}\n`),
+      `the placeholder holder "${holder}"`,
+    );
+  }
+  assertAccepted(
+    runCheck(`${dailySample()}\n${line('informed observers')}\n`),
+    'a real holder',
+  );
+});
+
+test('a table whose header, separator and rows disagree on column count is rejected (fixture consistency)', () => {
+  const rowMismatch = `${dailySample()}\n| Word | Note | Extra |\n|---|---|---|\n| alpha | beta | gamma | delta |\n`;
+  assertRejected(runCheck(rowMismatch), 'a data row with more cells than the header');
+
+  const separatorMismatch = `${dailySample()}\n| Word | Note | Extra |\n|---|---|\n| alpha | beta | gamma |\n`;
+  assertRejected(runCheck(separatorMismatch), 'a separator with fewer cells than the header');
+
+  const examplesDir = fileURLToPath(new URL('../examples/', import.meta.url));
+  const files = [
+    'sample-bilingual.md',
+    'sample-daily.md',
+    'sample-monthly.md',
+    'sample-quarterly.md',
+    'sample-weekly.md',
+    'sample-yearly.md',
+  ].map((name) => path.join(examplesDir, name));
+  const result = spawnSync(process.execPath, [CLI_PATH, '--check', ...files], { encoding: 'utf8' });
+  assert.equal(result.status, 0, `the six examples must pass the column check: ${result.stdout}${result.stderr}`);
 });

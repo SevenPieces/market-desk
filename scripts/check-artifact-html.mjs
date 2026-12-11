@@ -24,16 +24,23 @@ import fs from 'node:fs';
 const STATUS_CLASSES = ['status-ok', 'status-warn', 'status-dim'];
 const ALLOWED_STATUS_CLASSES = new Set(['status', ...STATUS_CLASSES]);
 
+// The HTML5 named character references that can spell a URL or a class name.
+const NAMED_ENTITIES = Object.freeze({
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+  sol: '/', colon: ':', period: '.', quest: '?', equals: '=', num: '#',
+  semi: ';', comma: ',', lpar: '(', rpar: ')', lbrack: '[', rbrack: ']',
+  bsol: '\\', nbsp: '\u00a0', NewLine: '\n', Tab: '\t',
+  hyphen: '-', dash: '-', percnt: '%', plus: '+', commat: '@',
+});
+
 /** Decode HTML character references so an entity-encoded value cannot bypass a check. */
 function decodeEntities(value) {
   return String(value)
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (_, decimal) => String.fromCodePoint(Number(decimal)))
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
+    .replace(/&([a-z][a-z0-9]*);/gi, (match, name) =>
+      Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : match,
+    );
 }
 
 /** The decoded values of one attribute in any quoting style. */
@@ -46,9 +53,16 @@ function attributeValues(text, name) {
   return values;
 }
 
-/** Whether an attribute value names a network asset rather than inline content. */
+/**
+ * Whether an asset attribute value is unsafe: a network reference (http(s)://,
+ * //host or any scheme://) or an active/content scheme a browser would load or
+ * execute (javascript:, data:, vbscript:, file:).
+ */
 function isNetworkAsset(value) {
-  return /(?:https?:)?\/\//i.test(value) || /^[a-z][a-z0-9+.-]*:\/\//i.test(value.trim());
+  const text = String(value);
+  if (/(?:https?:)?\/\//i.test(text)) return true;
+  if (/^\s*[a-z][a-z0-9+.-]*:\/\//i.test(text)) return true;
+  return /\b(?:javascript|data|vbscript|file):/i.test(text);
 }
 
 function checkHtml(text) {
@@ -81,6 +95,15 @@ function checkHtml(text) {
     decodeEntities(match[1] ?? match[2] ?? match[3] ?? ''),
   );
   if (urlValues.some(isNetworkAsset)) problems.push('external-asset');
+
+  // SVG elements that fetch: a network href/xlink:href on <image> or <use> is
+  // an external asset even though it is not a src attribute (NEW-34).
+  for (const tag of text.matchAll(/<(?:image|use)\b[^>]*>/gi)) {
+    if (['href', 'xlink:href'].some((name) => attributeValues(tag[0], name).some(isNetworkAsset))) {
+      problems.push('external-asset');
+      break;
+    }
+  }
 
   const used = [...text.matchAll(/class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+))/gi)]
     .flatMap((match) =>

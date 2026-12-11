@@ -83,11 +83,29 @@ function derivesFalsifierConsistent(proposition, falsifier) {
   const extra = [...falsifierTokens].filter(
     (token) => !propositionTokens.has(token) && !/^\d/.test(token),
   );
-  const opposite =
-    /\b(?:not|no|never|instead|rather|below|above|under|over|lower|higher|absent|fails?|contradicts?|wrong)\b/i.test(
-      falsifier,
-    );
-  return shared.length > 0 && (extra.length > 0 || opposite);
+  // A contrast cue counts only when the falsifier introduces it: a restatement
+  // that merely copies the proposition's own "above"/"below"/"not" is not a
+  // falsifier at all (NEW-33).
+  const propositionText = String(proposition ?? '').toLowerCase();
+  const falsifierText = String(falsifier ?? '').toLowerCase();
+  const newContrastCue = [
+    'not',
+    'no',
+    'never',
+    'instead',
+    'rather',
+    'below',
+    'above',
+    'under',
+    'over',
+    'lower',
+    'higher',
+    'absent',
+    'fails',
+    'contradicts',
+    'wrong',
+  ].some((cue) => falsifierText.includes(cue) && !propositionText.includes(cue));
+  return shared.length > 0 && (extra.length > 0 || newContrastCue);
 }
 
 /**

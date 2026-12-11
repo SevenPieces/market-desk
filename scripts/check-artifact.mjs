@@ -282,11 +282,21 @@ function checkActionLanguage(lines) {
 // the word forecast is not treated as an unlabelled expectation.
 const FORECAST_TRIGGER =
   /\b(?:the desk|the system|the reader)\b[^.]{0,60}\b(?:forecasts?|projects?|predicts?|anticipates?)\b|\b(?:is|are)\s+forecast\s+to\b/i;
-const PLACEHOLDER_VALUE = /^[—–-]+$/;
+const PLACEHOLDER_VALUE = /^(?:[—–-]+|none|n\/a|unknown|tbd)$/i;
 
-/** Whether a line looks like an expectation statement worth checking. */
+/**
+ * Whether a line looks like an expectation statement worth checking. Ordinary
+ * market prose that merely contains "unexpected", "expectations" or "expect"
+ * is not treated as an unlabelled expectation (NEW-35); a labelled form, the
+ * expectation field tokens, or a desk/system/reader forecast trigger is.
+ */
 function isExpectationCandidate(line) {
-  return /expect/i.test(line) || FORECAST_TRIGGER.test(line);
+  const lower = line.toLowerCase();
+  const fieldCount = ['holder:', 'basis:', 'as of:', 'recorded:'].filter((token) =>
+    lower.includes(token),
+  ).length;
+  const hasLabel = EXPECTATION_LABELS.test(line);
+  return FORECAST_TRIGGER.test(line) || fieldCount >= 2 || (hasLabel && fieldCount >= 1);
 }
 
 /** Every expectation line is labelled and names holder, basis, as-of and recorded. */
@@ -403,6 +413,22 @@ function checkQuietDay(text) {
   return problems;
 }
 
+/** Every table row has the same number of escaped-pipe-aware cells as its header. */
+function checkTableColumns(lines) {
+  const problems = [];
+  for (const block of tableBlocks(lines)) {
+    if (block.length < 2) continue;
+    const expected = cellsOf(block[0]).length;
+    for (const line of block.slice(1)) {
+      if (cellsOf(line).length !== expected) {
+        problems.push('table-column-count');
+        break;
+      }
+    }
+  }
+  return problems;
+}
+
 /** The daily structural limits: the fixed tape, the item cap and the carry cap. */
 function checkDailyStructure(lines, cadence, sections) {
   const problems = [];
@@ -446,6 +472,7 @@ function checkArtifact(text) {
     ...checkDailyStructure(lines, cadence, sections),
     ...checkCorrections(correctionDue, sections),
     ...checkFigures(lines),
+    ...checkTableColumns(lines),
     ...checkActionLanguage(lines),
     ...checkExpectations(lines, cadence),
     ...checkUnconfirmed(text),

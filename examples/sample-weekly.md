@@ -55,7 +55,7 @@ Explanation gaps recorded in the covered week: 2.
 Covered week: 2026-12-07T00:00:00+08:00 to 2026-12-13T23:59:59+08:00; previous week: 2026-11-30T00:00:00+08:00 to 2026-12-06T23:59:59+08:00.
 
 | Instrument | Previous | Current | Change | Direction | Driver | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
-| --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | S&P 500 | 5090 | 5123.45 | 33.45 | up | Asset prices | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
 | Nasdaq 100 | 17920 | 18000.25 | 80.25 | up | Earnings and valuation | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
 | STOXX 600 | 508.8 | 512.3 | 3.5 | up | Currency | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |

@@ -453,3 +453,50 @@ test('the judgement audit treats a numeric contradiction as a consistent falsifi
   assert.equal(subjectAudit.falsifierConsistent, false, 'naming only the subject does not refute the proposition');
   assert.equal(subjectAudit.adequate, false);
 });
+
+
+test('a falsifier that restates the proposition is not consistent (NEW-33)', () => {
+  const base = {
+    kind: 'claim',
+    state: 'settled',
+    reasoning: 'Inflation is the channel: shelter costs transmit into the print.',
+    outcome: true,
+  };
+  const restatements = [
+    {
+      id: 'restate-plain',
+      proposition: 'US CPI at or above 3.0 pct in November 2026',
+      falsifier: 'US CPI at or above 3.0 pct in November 2026',
+    },
+    {
+      id: 'restate-above',
+      proposition: 'US CPI is above 3.0 pct in November 2026',
+      falsifier: 'US CPI is above 3.0 pct in November 2026',
+    },
+    {
+      id: 'restate-below',
+      proposition: 'US CPI is below 3.0 pct in November 2026',
+      falsifier: 'US CPI is below 3.0 pct in November 2026',
+    },
+    {
+      id: 'restate-not',
+      proposition: 'US CPI is not above 3.0 pct in November 2026',
+      falsifier: 'US CPI is not above 3.0 pct in November 2026',
+    },
+  ];
+
+  for (const audit of QUARTERLY.judgementAudit({ claims: restatements.map((claim) => ({ ...base, ...claim })) })) {
+    assert.equal(audit.falsifierConsistent, false, `${audit.claimId} restates the proposition`);
+    assert.equal(audit.adequate, false, `${audit.claimId} is not adequate`);
+  }
+
+  const different = {
+    ...base,
+    id: 'different-figure',
+    proposition: 'US CPI prints below 3.0 per cent in February',
+    falsifier: '3.1',
+  };
+  const [audit] = QUARTERLY.judgementAudit({ claims: [different] });
+  assert.equal(audit.falsifierConsistent, true, 'a genuinely different figure refutes the proposition');
+  assert.equal(audit.adequate, true);
+});

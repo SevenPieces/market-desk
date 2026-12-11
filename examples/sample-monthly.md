@@ -13,7 +13,7 @@ Decision support only, not advice. Uncertainty is stated; conflicting reports ar
 Covered month: 2026-12; compared with 2026-11.
 
 | Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
-|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- |
 | Policy stance | 4.50 | 4.75 | -0.25 | Example central-bank statement | 2026-12-09T08:00:00+08:00 | 2026-12-09T09:00:00+08:00 |
 | Inflation | 2.8 | 3.0 | -0.2 | Example statistics release | 2026-12-09T08:00:00+08:00 | 2026-12-09T09:00:00+08:00 |
 | Growth | 2.1 | 1.9 | 0.2 | Example statistics release | 2026-12-09T08:00:00+08:00 | 2026-12-09T09:00:00+08:00 |
@@ -44,7 +44,7 @@ Each view states the regime label, the base rate and the observation that would 
 ### Global markets
 
 | Series | Direction | Regime label | Shifted | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- | --- |
 | S&P 500 | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
 | Nasdaq 100 | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
 | STOXX 600 | up | neutral | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
@@ -64,7 +64,7 @@ Each view states the regime label, the base rate and the observation that would 
 ### China markets
 
 | Series | Direction | Regime label | Shifted | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- | --- |
 | CSI 300 | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
 | Shanghai Composite | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
 | Shenzhen Component | down | easing | no | cannot be computed (0 observations) | recorded monthly series and policy-rate decisions | 2026-12-09T20:00:00+08:00 | 2026-12-09T20:00:00+08:00 |
@@ -108,7 +108,7 @@ Each view states the regime label, the base rate and the observation that would 
 Covered month: 2026-12; previous month: 2026-11.
 
 | Instrument | Previous | Current | Change | Direction | Driver | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
-|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | S&P 500 | 5090.00 | 5123.45 | 33.45 | up | Asset prices | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
 | Nasdaq 100 | 17920.00 | 18000.25 | 80.25 | up | Earnings and valuation | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
 | STOXX 600 | 508.80 | 512.30 | 3.5 | up | Currency | Example market data | 2026-12-09T15:00:00+08:00 | 2026-12-09T15:00:00+08:00 |
@@ -136,7 +136,7 @@ Claims due next month: 2.
 ## Proxy table
 
 | Index | What moved | Driver | Transmission |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | S&P 500 | S&P 500 rose 1.8 per cent over the month. | Asset prices | Lower discount rates repriced future cash flows upward. |
 | Nasdaq 100 | Nasdaq 100 rose 2.6 per cent over the month. | Earnings and valuation | Long-duration earnings revisions lifted the growth index more than the broad index. |
 | STOXX 600 | STOXX 600 rose 0.7 per cent over the month. | Currency | A weaker euro translated exporters' local-currency earnings into a larger reference-currency return. |
@@ -149,7 +149,7 @@ Claims due next month: 2.
 One row per 9.8 spine mechanism and one column per proxy index; every mechanism transmits into every index.
 
 | Mechanism | S&P 500 | Nasdaq 100 | STOXX 600 | Nikkei 225 | CSI 300 | Hang Seng |
-|---|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- |
 | Policy rates and money | Policy rates and money transmits into S&P 500 through the discount rate applied to its future cash flows and the liquidity available to trade it. | Policy rates and money transmits into Nasdaq 100 through the discount rate applied to its future cash flows and the liquidity available to trade it. | Policy rates and money transmits into STOXX 600 through the discount rate applied to its future cash flows and the liquidity available to trade it. | Policy rates and money transmits into Nikkei 225 through the discount rate applied to its future cash flows and the liquidity available to trade it. | Policy rates and money transmits into CSI 300 through the discount rate applied to its future cash flows and the liquidity available to trade it. | Policy rates and money transmits into Hang Seng through the discount rate applied to its future cash flows and the liquidity available to trade it. |
 | Inflation | Inflation transmits into S&P 500 through the future path of real cash flows and the discount rate that prices it. | Inflation transmits into Nasdaq 100 through the future path of real cash flows and the discount rate that prices it. | Inflation transmits into STOXX 600 through the future path of real cash flows and the discount rate that prices it. | Inflation transmits into Nikkei 225 through the future path of real cash flows and the discount rate that prices it. | Inflation transmits into CSI 300 through the future path of real cash flows and the discount rate that prices it. | Inflation transmits into Hang Seng through the future path of real cash flows and the discount rate that prices it. |
 | Growth | Growth transmits into S&P 500 through future revenue and earnings through the activity cycle it tracks. | Growth transmits into Nasdaq 100 through future revenue and earnings through the activity cycle it tracks. | Growth transmits into STOXX 600 through future revenue and earnings through the activity cycle it tracks. | Growth transmits into Nikkei 225 through future revenue and earnings through the activity cycle it tracks. | Growth transmits into CSI 300 through future revenue and earnings through the activity cycle it tracks. | Growth transmits into Hang Seng through future revenue and earnings through the activity cycle it tracks. |
