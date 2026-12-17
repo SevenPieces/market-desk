@@ -835,3 +835,22 @@ test('tapeRow refuses phrase-token sources and accepts NA-prefixed real names (p
     assert.equal(tapeRow(referenceRow({ source: good })).source, good, `tapeRow accepts ${JSON.stringify(good)}`);
   }
 });
+
+test('NA-variant sources are refused by the source helpers and tapeRow (ADV8-3)', () => {
+  for (const bad of ['Example N A', 'Example n a', 'Example n_a', 'Example n-a', 'NA2']) {
+    assert.equal(isRealSource(bad), false, `isRealSource refuses ${JSON.stringify(bad)}`);
+    assert.throws(
+      () => tapeRow(referenceRow({ source: bad })),
+      (error) => {
+        assert.ok(error instanceof TypeError, `tapeRow refuses ${JSON.stringify(bad)}`);
+        assert.match(String(error.message), /S&P 500/);
+        assert.ok(String(error.message).length <= 200);
+        return true;
+      },
+    );
+  }
+  for (const good of ['NA Corp', 'N.A. Corp', 'N/A Corp', 'NA École', 'NA & Co', 'NA Corp2']) {
+    assert.equal(isRealSource(good), true, `isRealSource accepts ${JSON.stringify(good)}`);
+    assert.equal(tapeRow(referenceRow({ source: good })).source, good, `tapeRow accepts ${JSON.stringify(good)}`);
+  }
+});

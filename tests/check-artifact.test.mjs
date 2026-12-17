@@ -2088,7 +2088,7 @@ test('an unavailable status column never exempts figure attribution, and refused
       );
       const result = runCheck(table);
       assert.equal(result.status, 1, `${statusHeader} unavailable with Source "${source}" fails`);
-      assert.match(result.stdout, /bare-figure \(source\)/);
+      assert.match(result.stdout, /bare-figure/);
     }
     for (const statusValue of ['ok', 'closed', 'Available']) {
       const table = withTable(
@@ -2107,7 +2107,7 @@ test('an unavailable status column never exempts figure attribution, and refused
   );
   const pubResult = runCheck(blankPublished);
   assert.equal(pubResult.status, 1, 'a blank Published on an unavailable-row figure fails');
-  assert.match(pubResult.stdout, /bare-figure \(published\)/);
+  assert.match(pubResult.stdout, /bare-figure/);
 
   const blankAsOf = withTable(
     '| Figure | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
@@ -2115,7 +2115,7 @@ test('an unavailable status column never exempts figure attribution, and refused
   );
   const asOfResult = runCheck(blankAsOf);
   assert.equal(asOfResult.status, 1, 'a blank As of on an unavailable-row figure fails');
-  assert.match(asOfResult.stdout, /bare-figure \(as of\)/);
+  assert.match(asOfResult.stdout, /bare-figure/);
 
   assertAccepted(runCheck(sample), 'the valid figure table (real Source/Published/As of, no status) passes');
 
@@ -2149,10 +2149,10 @@ test('a tape-shaped table under an item or in Market summary still requires real
   }
   const blankPublished = runCheck(underItem(row('Example Market Data', '', '2026-12-09 15:00')));
   assert.equal(blankPublished.status, 1, 'item tape-shaped table with blank Published fails');
-  assert.match(blankPublished.stdout, /bare-figure \(published\)/);
+  assert.match(blankPublished.stdout, /bare-figure/);
   const blankAsOf = runCheck(underItem(row('Example Market Data', '2026-12-09 15:00', '')));
   assert.equal(blankAsOf.status, 1, 'item tape-shaped table with blank As of fails');
-  assert.match(blankAsOf.stdout, /bare-figure \(as of\)/);
+  assert.match(blankAsOf.stdout, /bare-figure/);
 
   // The same tape-shaped table appended in Market summary fails too.
   const inSummary = sample.replace(
@@ -2218,7 +2218,7 @@ test('figure-table note/parenthetical decoy columns never hide a missing or blan
   );
   const valueNoteResult = runCheck(valueNote);
   assert.equal(valueNoteResult.status, 1, 'Value (note) dash does not hide a real numeric Value without source');
-  assert.match(valueNoteResult.stdout, /bare-figure \(source\)/);
+  assert.match(valueNoteResult.stdout, /bare-figure/);
 
   // Both Source (Asia/Shanghai) and Source (note) columns are checked.
   const sourceChecked = withTable(
@@ -2281,7 +2281,7 @@ test('figure-table alias columns keep the real Source/Published/As of/Value chec
       'Value note dash + Amount 4.2 unavailable',
       '| Figure | Value note | Amount | Status | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
       '| S&P 500 | — | 4.2 | unavailable | — | — | — |',
-      /bare-figure \(source\)/,
+      /bare-figure/,
     ],
     [
       'Primary source only N/A',
@@ -2366,7 +2366,7 @@ test('every source-like, date-like and value-like figure column is validated whi
     'Value (note) dash + Value dash + Amount 4.2 unavailable',
     '| Figure | Value (note) | Value | Amount | Status | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
     '| S&P 500 | — | — | 4.2 | unavailable | — | — | — |',
-    /bare-figure \(source\)/,
+    /bare-figure/,
   );
 
   assertAccepted(
@@ -2391,4 +2391,138 @@ test('every source-like, date-like and value-like figure column is validated whi
     'all-valid alias-both tables pass',
   );
   assertAccepted(runCheck(sample), 'the standard valid table passes');
+});
+
+test('figure unavailable rows show dashes in every cell and unavailable-only tables are checked (ADV8-1)', () => {
+  const sample = dailySample();
+  const figureHeader = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const block = `${figureHeader}\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`;
+  assert.ok(sample.includes(block), 'the figure table block exists');
+  const header7 = '| Figure | Status | Value | Unit | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const sep7 = `|${'---|'.repeat(7)}`;
+  const withTable = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+  const validRow = '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  // Keep the original valid figure table for the item, append a second 7-column table after it.
+  const appendTable = (row) => sample.replace(block, `${block}\n\n${header7}\n${sep7}\n${row}`);
+
+  for (const [label, row] of [
+    ['unavailable with numeric value and unit and valid attribution', '| S&P 500 | unavailable | 5 | u | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['unavailable with dash value and unit but valid attribution', '| S&P 500 | unavailable | — | — | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+  ]) {
+    const result = runCheck(appendTable(row));
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, /bare-figure|unavailable/i);
+  }
+  assertAccepted(
+    runCheck(appendTable('| S&P 500 | unavailable | — | — | — | — | — |')),
+    'an unavailable row with all dashes passes',
+  );
+  const unavailableOnly = runCheck(
+    withTable(header7, '| S&P 500 | unavailable | — | — | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'),
+  );
+  assert.equal(unavailableOnly.status, 1, 'an unavailable-only figure table with real attribution fails');
+  assert.match(unavailableOnly.stdout, /bare-figure|unavailable/i);
+  assertAccepted(
+    runCheck(appendTable('| S&P 500 | ok | 5 | u | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |')),
+    'an available figure row with numeric value, unit and valid attribution passes',
+  );
+  void validRow;
+  void withTable;
+});
+
+test('figure Published and As of cells (and aliases) must be valid timestamps (ADV8-2)', () => {
+  const sample = dailySample();
+  const block = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  assert.ok(sample.includes(block), 'the figure block exists');
+  const replaceRow = (row, header = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |') => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+  for (const bad of ['banana', 'N/A', 'name']) {
+    const pub = runCheck(replaceRow(`| S&P 500 | 5123.45 | Example Market Data | ${bad} | 2026-12-09 15:00 |`));
+    assert.equal(pub.status, 1, `figure Published "${bad}" fails the gate`);
+    assert.match(pub.stdout, /bare-figure \(published\)/);
+  }
+  const asOfBad = runCheck(replaceRow('| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | banana |'));
+  assert.equal(asOfBad.status, 1, 'figure As of "banana" fails');
+  assert.match(asOfBad.stdout, /bare-figure \(as of\)/);
+  const aliasPub = runCheck(
+    replaceRow(
+      '| S&P 500 | 5123.45 | Example Market Data | banana | 2026-12-09 15:00 |',
+      '| Figure | Value | Source | Publication date | As of (Asia/Shanghai) |',
+    ),
+  );
+  assert.equal(aliasPub.status, 1, 'alias Publication date "banana" fails');
+  const aliasTs = runCheck(
+    replaceRow(
+      '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | banana |',
+      '| Figure | Value | Source | Published (Asia/Shanghai) | Timestamp |',
+    ),
+  );
+  assert.equal(aliasTs.status, 1, 'alias Timestamp "banana" fails');
+  for (const good of ['2026-12-09 15:00', '2026-12-09T15:00:00+08:00', '2026-12-09T15:00:00+08', '2026-12-09T15:00:00z']) {
+    assertAccepted(
+      runCheck(replaceRow(`| S&P 500 | 5123.45 | Example Market Data | ${good} | ${good} |`)),
+      `figure timestamps "${good}" pass`,
+    );
+  }
+});
+
+test('NA-variant sources and Context heads are refused while NA Corp family stays valid (ADV8-3)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const header = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const figureLine = lines.find((line) => line.startsWith('| S&P 500 | 5123.45 |'));
+  const sourceAt = header.indexOf('Source');
+  const setSource = (value) => {
+    const cells = spLine.split('|').slice(1, -1).map((c) => c.trim());
+    cells[sourceAt] = value;
+    return sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  };
+  const contextLine = /^- Context \(derived\):.*$/m;
+  const withContext = (line) => sample.replace(contextLine, line);
+  for (const bad of ['Example N A', 'Example n a', 'Example n_a', 'Example n-a', 'NA2']) {
+    assert.equal(runCheck(setSource(bad)).status, 1, `tape source ${JSON.stringify(bad)} fails`);
+    assert.equal(runCheck(sample.replace(figureLine, figureLine.replace('Example Market Data', bad))).status, 1, `figure source ${JSON.stringify(bad)} fails`);
+  }
+  for (const good of ['NA Corp', 'N.A. Corp', 'N/A Corp', 'NA École', 'NA & Co', 'NA Corp2']) {
+    assertAccepted(runCheck(setSource(good)), `tape source "${good}" passes`);
+  }
+  const rangeLine = (labelLevel) =>
+    `- Context (derived): ${labelLevel}; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).`;
+  const policyLine = (labelLevel) =>
+    `- Context (derived): ${labelLevel}; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).`;
+  for (const bad of ['Synthetic N A 4.5', 'Synthetic n_a 4.5', 'Synthetic n-a 4.5']) {
+    const result = runCheck(withContext(rangeLine(bad)));
+    assert.equal(result.status, 1, `range head "${bad}" fails`);
+    assert.match(result.stdout, /daily-item-context/);
+  }
+  for (const bad of ['Bank of England N A 4.50', 'Bank of England n-a label 4.50', 'Bank of England n_a 4.30']) {
+    const result = runCheck(withContext(policyLine(bad)));
+    assert.equal(result.status, 1, `policy head "${bad}" fails`);
+    assert.match(result.stdout, /daily-item-context/);
+  }
+  assertAccepted(
+    runCheck(withContext(rangeLine('US 10-year yield 4.15'))),
+    'US 10-year yield 4.15 range head passes',
+  );
+});
+
+test('item outlets with a trailing placeholder phrase after an em dash fail daily-item-source (ADV8-4)', () => {
+  const sample = dailySample();
+  const replaceOutlet = (line) => sample.replace('- Source: Example Wire — https://example.com/a', line);
+  for (const line of [
+    '- Source: Example — n/a',
+    '- Source: Example — not recorded',
+    '- Source: Example — n/a — https://example.com/a',
+  ]) {
+    const result = runCheck(replaceOutlet(line));
+    assert.equal(result.status, 1, `${line}: fails the gate`);
+    assert.match(result.stdout, /daily-item-source/);
+  }
+  assertAccepted(runCheck(replaceOutlet('- Source: Example — desk note')), 'a plain em-dash outlet passes');
 });

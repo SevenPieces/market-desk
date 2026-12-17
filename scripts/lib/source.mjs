@@ -29,6 +29,7 @@ const PLACEHOLDER_WORDS = new Set([
   'missing',
   'not recorded',
   'unavailable',
+  'n a',
 ]);
 
 const MULTI_WORD_PLACEHOLDERS = [...PLACEHOLDER_WORDS].filter((word) => word.includes(' '));
@@ -46,6 +47,20 @@ function canonicalPlaceholderToken(token) {
   return normalizePlaceholder(String(token ?? '').replace(/[.,;:_/\\—–]+/g, ' '));
 }
 
+/** A contiguous NA+digit token or NA variant immediately followed by a number. */
+function isNaNumberContiguous(value) {
+  const words = canonicalPlaceholderToken(value)
+    .split(' ')
+    .map((word) => word.replace(/[^a-z0-9]/g, ''))
+    .filter((word) => word.length > 0);
+  if (words.length === 0) return false;
+  if (/^na[0-9]/.test(words[0])) return true;
+  if (words[0] === 'na' && words[1] && /^[0-9]/.test(words[1])) return true;
+  if (words[0] === 'n' && words[1] && /^a[0-9]/.test(words[1])) return true;
+  if (words[0] === 'n' && words[1] === 'a' && words[2] && /^[0-9]/.test(words[2])) return true;
+  return false;
+}
+
 /** A single token/text is itself a placeholder word or punctuation variant. */
 function isPlaceholderTokenBasic(value) {
   if (typeof value !== 'string') return false;
@@ -55,6 +70,7 @@ function isPlaceholderTokenBasic(value) {
   if (normalized.length === 0) return true;
   if (/^[—–-]+$/.test(normalized)) return true;
   if (PLACEHOLDER_WORDS.has(normalized)) return true;
+  if (isNaNumberContiguous(trimmed)) return true;
   const canonical = canonicalPlaceholderToken(trimmed);
   if (canonical.length > 0 && PLACEHOLDER_WORDS.has(canonical)) return true;
   return false;
@@ -134,6 +150,9 @@ export function containsPlaceholderToken(tokens, { allowNamedPrefix = false } = 
     1,
   );
   for (let start = 0; start < canonicalWords.length; start += 1) {
+    // The allowed leading NA-variant carve-out may canonicalize to the pair
+    // 'n a'; skip that leading window only when the carve-out is active.
+    if (namedPrefixAllowed && start === 0) continue;
     for (
       let length = 2;
       length <= maxWords && start + length <= canonicalWords.length;

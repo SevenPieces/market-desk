@@ -541,7 +541,6 @@ function checkFigures(lines) {
     const headerCells = header.map((cell) => String(cell ?? '').trim());
     const rows = block.slice(2);
     if (!isFigureTable(header, rows)) continue;
-    if (!rows.some((line) => cellsOf(line).some((cell) => isNumericCell(cell)))) continue;
     const exactColumn = (name) =>
       headerCells.findIndex((cell) => cell.toLowerCase() === name);
     const suffixColumn = (pattern) => headerCells.findIndex((cell) => pattern.test(cell));
@@ -592,6 +591,20 @@ function checkFigures(lines) {
     const asOfColumns = columnsFor('as of', /^as of(?:\s*\([^)]*\))?$/i);
     const valueColumns = columnsFor('value', /^value(?:\s*\([^)]*\))?$/i);
     const unitColumns = columnsFor('unit', /^unit(?:\s*\([^)]*\))?$/i);
+    // A figure table is checked when it has any numeric cell OR any unavailable
+    // row (an unavailable-only table must not be skipped).
+    const hasUnavailableRow = rows.some((line) => {
+      const cells = cellsOf(line);
+      if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) return false;
+      const status = statusAt >= 0 ? (cells[statusAt] ?? '').trim().toLowerCase() : '';
+      return status === 'unavailable';
+    });
+    if (
+      !hasUnavailableRow &&
+      !rows.some((line) => cellsOf(line).some((cell) => isNumericCell(cell)))
+    ) {
+      continue;
+    }
     if (
       sourceColumns.length === 0 ||
       publishedColumns.length === 0 ||
@@ -604,19 +617,32 @@ function checkFigures(lines) {
     for (const line of block.slice(2)) {
       const cells = cellsOf(line);
       if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
-      if (!cells.some((cell) => isNumericCell(cell))) continue;
       const status = statusAt >= 0 ? (cells[statusAt] ?? '').trim().toLowerCase() : '';
       if (status === 'unavailable') {
-        // For every unavailable row (tape-shaped or figure) attribution checks
-        // skip only when every value/unit/attribution cell is dash or blank;
-        // otherwise the normal checks apply.
-        const blankOrDash = (index) => {
-          const cell = String(cells[index] ?? '').trim();
-          return cell === '' || /^[—–-]+$/.test(cell);
-        };
+        // An unavailable figure row must show dashes in EVERY value/unit and
+        // attribution cell (a fully dash/blank row passes). Non-dash value/unit
+        // reports bare-figure (unavailable); non-dash (or blank in a row that
+        // carries any content) attribution reports the matching attribution rule.
+        const cellText = (index) => String(cells[index] ?? '').trim();
+        const dashOnly = (index) => /^[—–-]+$/.test(cellText(index));
+        const blankOrDash = (index) => cellText(index) === '' || dashOnly(index);
         const cellsToCheck = [...valueColumns, ...unitColumns, ...attributionColumns];
         if (cellsToCheck.every((index) => blankOrDash(index))) continue;
+        if ([...valueColumns, ...unitColumns].some((index) => !blankOrDash(index))) {
+          problems.push('bare-figure (unavailable)');
+        }
+        for (const [columns, name] of [
+          [sourceColumns, 'source'],
+          [publishedColumns, 'published'],
+          [asOfColumns, 'as of'],
+        ]) {
+          if (columns.some((index) => !dashOnly(index))) {
+            problems.push(`bare-figure (${name})`);
+          }
+        }
+        continue;
       }
+      if (!cells.some((cell) => isNumericCell(cell))) continue;
       let rowProblem = false;
       for (const [columns, name] of [
         [sourceColumns, 'source'],
@@ -626,7 +652,11 @@ function checkFigures(lines) {
         for (const index of columns) {
           const cell = cells[index] ?? '';
           const invalid =
-            name === 'source' ? isPlaceholderSource(cell) : isBlankAttribution(cell);
+            name === 'source'
+              ? isPlaceholderSource(cell)
+              : isBlankAttribution(cell) ||
+                isPlaceholderSource(cell) ||
+                !isTimestampCell(String(cell).trim());
           if (invalid) {
             problems.push(`bare-figure (${name})`);
             rowProblem = true;
@@ -1022,14 +1052,19 @@ function checkDailyStructure(lines, cadence, sections) {
       let outletProblem = false;
       for (const segment of segments) {
         const trimmedSegment = segment.trim();
-        // The outlet label is all text before the LAST ' — ' (the URL
-        // separator), so a label containing ' — ' keeps its whole phrase for
-        // placeholder validation; a missing delimiter leaves the whole segment.
+        // The outlet label is all text before the LAST ' — ' only when the
+        // trailer is a real URL/safe link target (http(s)://...); otherwise
+        // there is no URL separator and the whole segment is the outlet label,
+        // so '- Source: Example — n/a' fails placeholder validation while
+        // '- Source: Example — desk note' stays a valid em-dash outlet.
         const lastSeparator = trimmedSegment.lastIndexOf(' — ');
-        const outlet =
-          lastSeparator >= 0
-            ? trimmedSegment.slice(0, lastSeparator).trim()
-            : trimmedSegment;
+        let outlet = trimmedSegment;
+        if (lastSeparator >= 0) {
+          const trailer = trimmedSegment.slice(lastSeparator + 3).trim();
+          if (/^https?:\/\/\S+$/i.test(trailer)) {
+            outlet = trimmedSegment.slice(0, lastSeparator).trim();
+          }
+        }
         labels.push(outlet);
         if (
           /^[—–\-]/.test(trimmedSegment) ||

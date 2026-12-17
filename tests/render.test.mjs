@@ -2050,3 +2050,45 @@ test('NA 2 / N.A. 2 sources are refused by builders while NA Corp is accepted (N
     );
   }
 });
+
+test('renderer and createItem refuse NA-variant sources and em-dash placeholder outlets (ADV8-3, ADV8-4)', () => {
+  for (const bad of ['Example N A', 'Example n a', 'Example n_a', 'Example n-a', 'NA2']) {
+    assert.throws(
+      () => createItem({ id: 'dev-x', headline: 'Item', domain: 'global_markets', reports: [wireReport({ outlet: bad })] }),
+      TypeError,
+      `createItem outlet ${JSON.stringify(bad)} throws`,
+    );
+    assert.throws(
+      () => createFigure({ label: 'L', value: 1, unit: 'u', source: bad, publicationTime: '2026-12-09T06:00:00Z', asOf: '2026-12-09T06:00:00Z' }),
+      TypeError,
+      `createFigure source ${JSON.stringify(bad)} throws`,
+    );
+    const base = makeArtifact();
+    const mutated = {
+      ...base,
+      marketSummary: base.marketSummary.map((row) =>
+        row.instrument === 'S&P 500' ? { ...row, source: bad } : row,
+      ),
+    };
+    assert.throws(() => renderArtifact(mutated), TypeError, `renderer tape source ${JSON.stringify(bad)} throws`);
+  }
+  for (const good of ['NA Corp', 'N.A. Corp', 'N/A Corp', 'NA École', 'NA & Co', 'NA Corp2']) {
+    assert.equal(
+      createItem({ id: 'dev-ok', headline: 'Ok', domain: 'global_markets', reports: [wireReport({ outlet: good })] }).primary.outlet,
+      good,
+      `createItem accepts ${JSON.stringify(good)}`,
+    );
+    assert.equal(
+      createFigure({ label: 'L', value: 1, unit: 'u', source: good, publicationTime: '2026-12-09T06:00:00Z', asOf: '2026-12-09T06:00:00Z' }).source,
+      good,
+      `createFigure accepts ${JSON.stringify(good)}`,
+    );
+  }
+  for (const badOutlet of ['Example — n/a', 'Example — not recorded']) {
+    assert.throws(
+      () => createItem({ id: 'dev-x', headline: 'Item', domain: 'global_markets', reports: [wireReport({ outlet: badOutlet })] }),
+      TypeError,
+      `createItem outlet ${JSON.stringify(badOutlet)} throws`,
+    );
+  }
+});
