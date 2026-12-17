@@ -1258,3 +1258,62 @@ test('blockCadence refuses a fabricated run without a held lock and leaves the l
   assert.equal(real.released, true);
   assert.equal(fs.existsSync(desk.paths.lock), false, 'the real run releases its lock');
 });
+
+test('blockCadence refuses a live lock token replayed under another cadence (ADV4-3)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'block-cross-cadence') });
+  const begun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW });
+  assert.equal(begun.acquired, true);
+  const lock = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+  assert.equal(lock.cadence, 'weekly');
+  const replay = { cadence: 'monthly', token: lock.token, id: lock.runId };
+  assert.throws(
+    () => STATE.blockCadence({ desk, run: replay, cadence: 'monthly', now: NOW2 }),
+    TypeError,
+    'a live token replayed under another cadence is refused',
+  );
+  assert.ok(fs.existsSync(desk.paths.lock), 'the live lock is untouched');
+  assert.equal(
+    STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
+    0,
+    'no gap record is written by the cross-cadence replay',
+  );
+  const real = STATE.blockCadence({ desk, run: begun.run, cadence: 'weekly', now: NOW2 });
+  assert.equal(real.blocked, true);
+  assert.equal(real.released, true);
+  assert.equal(fs.existsSync(desk.paths.lock), false);
+});
+
+test('the pendingAdmission helper validates and round-trips the documented item field (ADV4-6)', async (t) => {
+  const { pendingAdmission } = await import('../scripts/lib/learning.mjs');
+  assert.equal(typeof pendingAdmission, 'function', 'learning exports pendingAdmission');
+  const field = pendingAdmission({ conceptOrder: 4, at: '2026-12-09T10:00:00+08:00' });
+  assert.equal(Object.isFrozen(field), true, 'the pendingAdmission field is frozen');
+  assert.equal(field.conceptOrder, 4);
+  assert.equal(field.at, '2026-12-09T10:00:00+08:00');
+
+  for (const bad of [
+    { conceptOrder: 0, at: '2026-12-09T10:00:00+08:00' },
+    { conceptOrder: 13, at: '2026-12-09T10:00:00+08:00' },
+    { conceptOrder: 'x', at: '2026-12-09T10:00:00+08:00' },
+    { conceptOrder: 4, at: 'not-a-time' },
+    { conceptOrder: 4, at: undefined },
+  ]) {
+    assert.throws(
+      () => pendingAdmission(bad),
+      TypeError,
+      `pendingAdmission(${JSON.stringify(bad)}) throws a TypeError`,
+    );
+  }
+
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'pending-admission-helper') });
+  const written = STATE.writeRecord({
+    desk,
+    record: { kind: 'item', state: 'explained', itemId: 'item-1', pendingAdmission: field, createdAt: NOW },
+  });
+  const stored = STATE.readRecords({ desk }).find((record) => record.id === written.id);
+  assert.ok(stored, 'the item record is persisted');
+  assert.deepEqual(stored.pendingAdmission, { conceptOrder: 4, at: '2026-12-09T10:00:00+08:00' });
+  assert.equal(stored.pendingAdmission, field, 'the frozen pendingAdmission field round-trips');
+});

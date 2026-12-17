@@ -1391,3 +1391,28 @@ test('the daily gate rejects placeholder sources, nonnumeric context values, imp
   }
   assertAccepted(runCheck(sample), 'the valid daily sample passes');
 });
+
+test('the daily gate accepts policy-rate level strings and an S&P 5000 range label, while still rejecting true malformed contexts (ADV4-2)', () => {
+  const sample = dailySample();
+  const contextLine = /^- Context \(derived\):.*$/m;
+  const withContext = (line) => sample.replace(contextLine, line);
+  const accepted = [
+    ['per cent level', '- Context (derived): Fed funds target upper bound 4.50 per cent; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['percent sign level', '- Context (derived): Fed funds target upper bound 4.50%; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['S&P 5000 range label', '- Context (derived): S&P 5000; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+  ];
+  for (const [label, line] of accepted) {
+    assertAccepted(runCheck(withContext(line)), `a valid context passes: ${label}`);
+  }
+  const rejected = [
+    ['no level', '- Context (derived): S&P 500; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['range nonnumeric', '- Context (derived): S&P 500 5123.45; 60-day range abc–def, position 25% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['placeholder source', '- Context (derived): S&P 500 5123.45; 60-day range 4900–5200, position 74.5% — —, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['impossible date', '- Context (derived): S&P 500 5123.45; last changed 2026-02-30 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+  ];
+  for (const [label, line] of rejected) {
+    const result = runCheck(withContext(line));
+    assert.equal(result.status, 1, `a malformed context still fails: ${label}`);
+    assert.match(result.stdout, /daily-item-context/);
+  }
+});

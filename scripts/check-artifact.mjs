@@ -216,28 +216,32 @@ function isStructuredContextHead(head) {
   const labelLevel = text.slice(0, separator).trim();
   const rest = text.slice(separator + 2).trim();
   if (labelLevel.length === 0) return false;
-  // A level token follows the label ("<label> <level>"): the label and the
-  // level must both be present, and the level cannot be a dash placeholder.
-  const levelMatch = /^(.*\S)\s+(\S+)$/.exec(labelLevel);
-  if (levelMatch === null) return false;
-  const label = levelMatch[1].trim();
-  const level = levelMatch[2].trim();
-  if (label.length === 0 || level.length === 0 || isPlaceholderSource(level)) return false;
-  if (!isNumericText(level)) return false;
-  // A single-token label plus a bare integer is how a level-less multi-token
-  // label ("S&P 500; range ...") looks; require either a decimal level or an
-  // alphabetic single-token label ("gold 2650").
-  if (
-    labelLevel.split(/\s+/).length === 2 &&
-    !level.includes('.') &&
-    !/^[A-Za-z]+$/.test(label)
-  ) {
-    return false;
-  }
+  // A bare tape instrument name with no level is a level-less context
+  // ("S&P 500; 60-day range ...").
+  if (TAPE_INSTRUMENTS.includes(labelLevel)) return false;
   const lastChanged = /^last changed (.+)$/i.exec(rest);
-  if (lastChanged !== null) return isRealCalendarDate(lastChanged[1].trim());
+  if (lastChanged !== null) {
+    if (!isRealCalendarDate(lastChanged[1].trim())) return false;
+    // A policy-rate level may be a numeric string with a unit ("4.50 per
+    // cent", "4.50%"): label followed by a numeric-leading level token/phrase.
+    const levelMatch = /^(.*\S)\s+([+-]?\d+(?:\.\d+)?(?:\s*%|\s+per\s+cent)?)$/i.exec(
+      labelLevel,
+    );
+    if (levelMatch === null) return false;
+    const label = levelMatch[1].trim();
+    const level = levelMatch[2].trim();
+    if (label.length === 0 || level.length === 0 || isPlaceholderSource(level)) return false;
+    return true;
+  }
   const windowMatch = /^(60-day|52-week) range /i.exec(rest);
   if (windowMatch === null) return false;
+  // A range context needs a numeric level as the last token before ';' and a
+  // non-empty label prefix ("S&P 5000" → label "S&P", level 5000).
+  const levelTokens = labelLevel.split(/\s+/);
+  if (levelTokens.length < 2) return false;
+  const level = levelTokens[levelTokens.length - 1].trim();
+  const label = levelTokens.slice(0, -1).join(' ').trim();
+  if (label.length === 0 || isPlaceholderSource(level) || !isNumericText(level)) return false;
   const afterWindow = rest.slice(windowMatch[0].length);
   const dashAt = afterWindow.indexOf('–');
   if (dashAt < 0) return false;
@@ -951,6 +955,31 @@ function checkDailyStructure(lines, cadence, sections) {
   return problems;
 }
 
+/** The weekly Conflict/Corroboration prior-close part: value (source, published, as of). */
+function hasWeeklyPriorCloseAttribution(text) {
+  const marker = 'prior close ';
+  const markerAt = text.indexOf(marker);
+  if (markerAt < 0) return false;
+  const rest = text.slice(markerAt + marker.length);
+  const closeParen = rest.indexOf(')');
+  if (closeParen < 0) return false;
+  const segment = rest.slice(0, closeParen);
+  const open = segment.indexOf(' (');
+  if (open < 0) return false;
+  const value = segment.slice(0, open).trim();
+  if (!isNumericText(value)) return false;
+  const attributes = segment.slice(open + 2);
+  const pubSeparator = ', published ';
+  const asOfSeparator = ', as of ';
+  const pubAt = attributes.lastIndexOf(pubSeparator);
+  const asOfAt = attributes.lastIndexOf(asOfSeparator);
+  if (pubAt < 0 || asOfAt < 0 || asOfAt < pubAt) return false;
+  const source = attributes.slice(0, pubAt).trim();
+  const published = attributes.slice(pubAt + pubSeparator.length, asOfAt).trim();
+  const asOf = attributes.slice(asOfAt + asOfSeparator.length).trim();
+  return !isPlaceholderSource(source) && isTimestampCell(published) && isTimestampCell(asOf);
+}
+
 /** The weekly comparison must carry the named series and the normal-range bar columns. */
 function checkWeeklyComparison(cadence, sections) {
   const problems = [];
@@ -1051,6 +1080,9 @@ function checkWeeklyComparison(cadence, sections) {
       conflictProblem = true;
       continue;
     }
+    if (!hasWeeklyPriorCloseAttribution(trimmed)) {
+      conflictProblem = true;
+    }
     if (kind === 'conflict') {
       const asOfCount = (trimmed.match(/\bas of\b/gi) ?? []).length;
       if (
@@ -1073,8 +1105,9 @@ function checkWeeklyComparison(cadence, sections) {
   const gapsSection = sections.get('Explanation gaps') ?? '';
   for (const line of gapsSection.split('\n')) {
     const quoteMatch = /quote:\s*"([^"]*)"/i.exec(line);
-    if (quoteMatch !== null && isPlaceholderSource(quoteMatch[1])) {
-      problems.push('weekly-gap-quote');
+    if (quoteMatch !== null) {
+      const quote = quoteMatch[1].trim();
+      if (quote.length === 0 || /^[—–\-\s]+$/.test(quote)) problems.push('weekly-gap-quote');
     }
   }
   return problems;

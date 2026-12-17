@@ -911,7 +911,7 @@ function monthlyTransmissionLines(section) {
       ['Mechanism', ...indices],
       section.mechanisms.map((entry) => [
         labelCell(weeklyText(entry.mechanism)),
-        ...entry.transmissions.map((transmission) => transmission.transmission),
+        ...entry.transmissions.map((transmission) => showValue(transmission.transmission)),
       ]),
     ),
   ];
@@ -1114,7 +1114,7 @@ function renderMonthlyArtifact(artifact) {
     ['Mechanism', ...transmissionIndices],
     transmissionSection.mechanisms.map((entry) => [
       weeklyText(entry.mechanism),
-      ...entry.transmissions.map((transmission) => transmission.transmission),
+      ...entry.transmissions.map((transmission) => showValue(transmission.transmission)),
     ]),
   );
 
@@ -1313,7 +1313,8 @@ function weeklyGapText(entry) {
   if ('instrument' in entry) {
     return `${inlineText(weeklyText(entry.instrument))} — missing ${inlineText(weeklyText(entry.missing))} — source: ${inlineText(weeklyText(entry.source))} — recorded as ${inlineText(weeklyText(entry.record.kind))} ${inlineText(weeklyText(entry.record.id))} in state ${inlineText(weeklyText(entry.record.state))}.`;
   }
-  return `${inlineText(weeklyText(showValue(entry.itemId)))} — missing ${inlineText(weeklyText(entry.missing))}${entry.linkId ? ` (link ${inlineText(weeklyText(entry.linkId))})` : ''}${entry.quote ? ` — quote: "${inlineText(entry.quote)}"` : '.'}`;
+  const hasQuote = entry.quote !== null && entry.quote !== undefined;
+  return `${inlineText(weeklyText(showValue(entry.itemId)))} — missing ${inlineText(weeklyText(entry.missing))}${entry.linkId ? ` (link ${inlineText(weeklyText(entry.linkId))})` : ''}${hasQuote ? ` — quote: "${inlineText(entry.quote)}"` : '.'}`;
 }
 
 function weeklyGapLines(section) {
@@ -1372,6 +1373,7 @@ function weeklyConflictEntries(section) {
     entries.push({
       ambiguous: row.ambiguous === true,
       instrument: row.instrument,
+      priorClose: row.priorClose ?? null,
       value: row.currentValue,
       source: row.source,
       asOf: row.asOf,
@@ -1381,9 +1383,15 @@ function weeklyConflictEntries(section) {
   return entries;
 }
 
+function weeklyPriorCloseMarkdownText(prior) {
+  const entry = prior ?? {};
+  return `prior close ${showValue(entry.value)} (${labelText(boundedLabel(entry.source ?? '—', 120))}, published ${labelText(boundedLabel(entry.publicationTime ?? '—', 40))}, as of ${labelText(boundedLabel(entry.asOf ?? '—', 40))})`;
+}
+
 function weeklyConflictMarkdownLines(section) {
   const lines = [];
   for (const entry of weeklyConflictEntries(section)) {
+    const priorText = weeklyPriorCloseMarkdownText(entry.priorClose);
     if (entry.ambiguous) {
       const readings = entry.readings
         .map(
@@ -1392,12 +1400,12 @@ function weeklyConflictMarkdownLines(section) {
         )
         .join(' vs ');
       lines.push(
-        `- Conflict: ${labelText(boundedLabel(entry.instrument, 120))} — primary ${showValue(entry.value)} (${labelText(boundedLabel(entry.source ?? '—', 120))}, as of ${labelText(boundedLabel(entry.asOf ?? '—', 40))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
+        `- Conflict: ${labelText(boundedLabel(entry.instrument, 120))} — ${priorText} — primary ${showValue(entry.value)} (${labelText(boundedLabel(entry.source ?? '—', 120))}, as of ${labelText(boundedLabel(entry.asOf ?? '—', 40))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
       );
     } else {
       for (const reading of entry.readings) {
         lines.push(
-          `- Corroboration: ${labelText(boundedLabel(entry.instrument, 120))} — ${showValue(reading.value)} (${labelText(boundedLabel(reading.source, 120))}, as of ${labelText(boundedLabel(reading.asOf, 40))}); the other reading does not change qualification.`,
+          `- Corroboration: ${labelText(boundedLabel(entry.instrument, 120))} — ${priorText} — ${showValue(reading.value)} (${labelText(boundedLabel(reading.source, 120))}, as of ${labelText(boundedLabel(reading.asOf, 40))}); the other reading does not change qualification.`,
         );
       }
     }
@@ -1405,9 +1413,15 @@ function weeklyConflictMarkdownLines(section) {
   return lines;
 }
 
+function weeklyPriorCloseHtmlText(prior) {
+  const entry = prior ?? {};
+  return `prior close ${escapeHtml(showValue(entry.value))} (${escapeHtml(boundedLabel(entry.source ?? '—', 120))}, published ${escapeHtml(boundedLabel(entry.publicationTime ?? '—', 40))}, as of ${escapeHtml(boundedLabel(entry.asOf ?? '—', 40))})`;
+}
+
 function weeklyConflictHtml(section) {
   const items = [];
   for (const entry of weeklyConflictEntries(section)) {
+    const priorText = weeklyPriorCloseHtmlText(entry.priorClose);
     if (entry.ambiguous) {
       const readings = entry.readings
         .map(
@@ -1416,12 +1430,12 @@ function weeklyConflictHtml(section) {
         )
         .join(' vs ');
       items.push(
-        `Conflict: ${escapeHtml(boundedLabel(entry.instrument, 120))} — primary ${escapeHtml(showValue(entry.value))} (${escapeHtml(boundedLabel(entry.source ?? '—', 120))}, as of ${escapeHtml(boundedLabel(entry.asOf ?? '—', 40))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
+        `Conflict: ${escapeHtml(boundedLabel(entry.instrument, 120))} — ${priorText} — primary ${escapeHtml(showValue(entry.value))} (${escapeHtml(boundedLabel(entry.source ?? '—', 120))}, as of ${escapeHtml(boundedLabel(entry.asOf ?? '—', 40))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
       );
     } else {
       for (const reading of entry.readings) {
         items.push(
-          `Corroboration: ${escapeHtml(boundedLabel(entry.instrument, 120))} — ${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source, 120))}, as of ${escapeHtml(boundedLabel(reading.asOf, 40))}); the other reading does not change qualification.`,
+          `Corroboration: ${escapeHtml(boundedLabel(entry.instrument, 120))} — ${priorText} — ${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source, 120))}, as of ${escapeHtml(boundedLabel(reading.asOf, 40))}); the other reading does not change qualification.`,
         );
       }
     }

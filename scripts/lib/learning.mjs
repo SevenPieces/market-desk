@@ -189,6 +189,27 @@ function baseAdmission() {
  * successful explanation names the channel, at least one reacting actor and
  * contradicts no recorded move in the item's period.
  */
+/**
+ * Build the frozen pendingAdmission field recorded on an item record for a
+ * successful explanation of an unadmitted concept (ADV4-6): the concept order
+ * is an integer spine order and the explanation time is a real timestamp.
+ */
+export function pendingAdmission({ conceptOrder, at } = {}) {
+  if (
+    !Number.isInteger(conceptOrder) ||
+    conceptOrder < 1 ||
+    conceptOrder > SPINE.length
+  ) {
+    throw new TypeError(
+      `pendingAdmission requires a conceptOrder integer from 1 to ${SPINE.length}`,
+    );
+  }
+  if (typeof at !== 'string' || !isTimestamp(at)) {
+    throw new TypeError('pendingAdmission requires a real explanation timestamp at');
+  }
+  return Object.freeze({ conceptOrder, at });
+}
+
 export function reviewExplanation({
   item,
   attempt,

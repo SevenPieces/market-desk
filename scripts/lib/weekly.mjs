@@ -379,32 +379,38 @@ function comparisonSection({ tape, week, previousWeek }) {
         }
         return { value: reading.value, source: reading.source, publicationTime: reading.publicationTime, asOf: reading.asOf };
       });
-      let dailyPriorClose = null;
-      if (typeof row.priorClose === 'number' && Number.isFinite(row.priorClose)) {
-        dailyPriorClose = row.priorClose;
-      } else if (
-        row.priorClose !== null &&
-        typeof row.priorClose === 'object' &&
-        typeof row.priorClose.value === 'number' &&
-        Number.isFinite(row.priorClose.value)
-      ) {
-        if (
-          typeof row.priorClose.series === 'string' &&
-          typeof row.series === 'string' &&
-          row.priorClose.series !== row.series
-        ) {
-          throw new TypeError(
-            `${where}: priorClose.series must be the same named series as the quote`,
-          );
-        }
-        dailyPriorClose = row.priorClose.value;
-      }
-      if (dailyPriorClose === null) {
+      const priorClose = row.priorClose;
+      if (priorClose === null || typeof priorClose !== 'object' || Array.isArray(priorClose)) {
         throw new TypeError(
-          `${where}: priorClose must be a finite number (the latest daily prior close from the same series)`,
+          `${where}: priorClose must be the daily priorClose object (value, series, source, publicationTime, asOf)`,
         );
       }
-      priorCloseValue = dailyPriorClose;
+      if (typeof priorClose.value !== 'number' || !Number.isFinite(priorClose.value)) {
+        throw new TypeError(`${where}: priorClose.value must be a finite number`);
+      }
+      if (typeof priorClose.series !== 'string' || priorClose.series.trim().length === 0) {
+        throw new TypeError(`${where}: priorClose.series must be non-empty text`);
+      }
+      if (typeof row.series !== 'string' || priorClose.series !== row.series) {
+        throw new TypeError(`${where}: priorClose.series must equal the current series`);
+      }
+      if (typeof priorClose.source !== 'string' || priorClose.source.trim().length === 0) {
+        throw new TypeError(`${where}: priorClose.source must be non-empty text`);
+      }
+      if (!isTimestamp(priorClose.publicationTime)) {
+        throw new TypeError(`${where}: priorClose.publicationTime must be a valid timestamp`);
+      }
+      if (!isTimestamp(priorClose.asOf)) {
+        throw new TypeError(`${where}: priorClose.asOf must be a valid timestamp`);
+      }
+      const dailyPriorClose = priorClose.value;
+      priorCloseValue = Object.freeze({
+        value: priorClose.value,
+        series: priorClose.series,
+        source: priorClose.source,
+        publicationTime: priorClose.publicationTime,
+        asOf: priorClose.asOf,
+      });
       if (!Number.isFinite(currentValue) || normalRange === null) {
         throw new TypeError(
           `${where}: conflict requires a finite current value and a normal range`,

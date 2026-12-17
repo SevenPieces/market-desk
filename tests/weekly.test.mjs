@@ -2057,3 +2057,106 @@ test('the weekly gate rejects arbitrary covered-day changes, wrong ratio semanti
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('weekly conflict priorClose requires the full daily object and renders its attribution (ADV4-1)', () => {
+  const input = weeklyInput();
+  const series = 'Example Market Data S&P 500 daily closes';
+  const base = {
+    ...input.tape.current[0],
+    series,
+    priorClose: {
+      value: 5120,
+      source: 'Prior Source',
+      publicationTime: '2026-12-10T15:00:00+08:00',
+      asOf: '2026-12-10T16:00:00+08:00',
+      series,
+    },
+    conflict: {
+      ambiguous: true,
+      readings: [
+        { value: 5150, source: 'Other Wire', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+      ],
+    },
+  };
+  const namesInstrument = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+      assert.match(String(error.message), /S&P 500/, `${label}: names the instrument`);
+      return true;
+    });
+  };
+  for (const [label, priorClose] of [
+    ['bare number', 5120],
+    ['missing series', { value: 5120, source: 'Prior Source', publicationTime: '2026-12-10T15:00:00+08:00', asOf: '2026-12-10T16:00:00+08:00' }],
+    ['mismatched series', { value: 5120, source: 'Prior Source', publicationTime: '2026-12-10T15:00:00+08:00', asOf: '2026-12-10T16:00:00+08:00', series: 'Other series' }],
+    ['missing source', { value: 5120, publicationTime: '2026-12-10T15:00:00+08:00', asOf: '2026-12-10T16:00:00+08:00', series }],
+    ['missing publicationTime', { value: 5120, source: 'Prior Source', asOf: '2026-12-10T16:00:00+08:00', series }],
+    ['missing asOf', { value: 5120, source: 'Prior Source', publicationTime: '2026-12-10T15:00:00+08:00', series }],
+  ]) {
+    namesInstrument(label, () =>
+      artifact({ tape: { current: [{ ...base, priorClose }], previous: input.tape.previous } }),
+    );
+  }
+
+  const result = artifact({ tape: { current: [base], previous: input.tape.previous } });
+  const rendered = renderArtifact(result);
+  const conflictLine = rendered.markdown.split('\n').find((line) => /Conflict:/.test(line));
+  assert.ok(conflictLine, 'the weekly conflict line renders');
+  for (const expected of ['5120', 'Prior Source', '2026-12-10']) {
+    assert.ok(conflictLine.includes(expected), `the weekly conflict line names the prior close ${expected}`);
+  }
+  assert.match(rendered.html, /Prior Source/);
+
+  // Gate: the valid conflict weekly passes; a line missing the prior-close part fails.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-prior-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    assert.equal(check(rendered.markdown).status, 0, 'the valid weekly conflict with prior close passes');
+    const lines = rendered.markdown.split('\n');
+    const lineAt = lines.findIndex((line) => /Conflict:/.test(line));
+    const stripped = lines.map((line, index) =>
+      index === lineAt
+        ? line.replace(/5120/g, '').replace(/Prior Source/g, '').replace(/2026-12-10[T ]\d\d:\d\d/g, '')
+        : line,
+    );
+    const out = check(stripped.join('\n'));
+    assert.equal(out.status, 1, 'a weekly conflict line missing the prior-close part fails the gate');
+    assert.match(out.stdout, /weekly/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('weekly gap quotes none/unknown/n/a pass the gate, while empty or dash-only quotes fail (ADV4-4)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-quote-'));
+  const check = (quote) => {
+    const input = weeklyInput();
+    const result = artifact({
+      gaps: [
+        { kind: 'explanation_gap', itemId: 'item-2', linkId: 'l2', quote, missing: 'link' },
+      ],
+    });
+    const rendered = renderArtifact(result);
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, rendered.markdown, 'utf8');
+    void input;
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    for (const quote of ['none', 'unknown', 'n/a']) {
+      const result = check(quote);
+      assert.equal(result.status, 0, `the reader quote "${quote}" passes the weekly gate:\\n${result.stdout}${result.stderr}`);
+    }
+    for (const quote of ['', '—']) {
+      const result = check(quote);
+      assert.equal(result.status, 1, `the empty/dash quote "${quote}" fails the weekly gate`);
+      assert.match(result.stdout, /weekly-gap-quote/);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1138,3 +1138,46 @@ test('null monthly proxy whatMoved/transmission cells render a dash, while 300-c
   assert.equal(renderedValidRow['What moved'], validRow.whatMoved, 'a valid default whatMoved cell matches the content');
   assert.equal(renderedValidRow.Transmission, validRow.transmission, 'a valid default transmission cell matches the content');
 });
+
+test('a null Transmission map cell renders a dash in Markdown and HTML (ADV4-5)', () => {
+  const content = artifact();
+  const mechanisms = content.sections['Transmission map'].mechanisms.map((mechanism) => ({
+    ...mechanism,
+    transmissions: mechanism.transmissions.map((entry, index) =>
+      index === 0 ? { ...entry, transmission: null } : entry,
+    ),
+  }));
+  const mutated = {
+    ...content,
+    sections: {
+      ...content.sections,
+      'Transmission map': { ...content.sections['Transmission map'], mechanisms },
+    },
+  };
+  const rendered = renderArtifact(mutated);
+  const lines = rendered.markdown.split('\n');
+  const headingAt = lines.indexOf('## Transmission map');
+  assert.ok(headingAt >= 0, 'the Transmission map section renders');
+  const tableLines = [];
+  for (let index = headingAt + 1; index < lines.length; index += 1) {
+    if (lines[index].startsWith('|')) tableLines.push(lines[index]);
+    else if (tableLines.length > 0) break;
+  }
+  const headers = tableLines[0].split('|').slice(1, -1).map((cell) => cell.trim());
+  const firstIndexColumn = headers.findIndex((heading) => heading === mechanisms[0].transmissions[0].index);
+  assert.ok(firstIndexColumn >= 0, 'the transmission column for the first index renders');
+  const firstRowCells = tableLines[2].split('|').slice(1, -1).map((cell) => cell.trim());
+  assert.equal(firstRowCells[firstIndexColumn], '—', 'a null transmission renders as a dash in Markdown');
+  assert.ok(!/\bnull\b/.test(rendered.markdown), 'the Markdown never shows the literal null');
+  assert.ok(!/\bnull\b/.test(rendered.html), 'the HTML never shows the literal null');
+  assert.ok(!rendered.html.includes('<td>null</td>'), 'the HTML never renders a null cell');
+  assert.ok(rendered.html.includes('<td>—</td>'), 'the HTML renders the dash cell');
+  for (const line of tableLines.slice(2)) {
+    assert.ok(!line.includes('|  |'), 'no empty transmission cell is emitted');
+  }
+
+  // Valid transmission strings still render in full.
+  const valid = renderArtifact(artifact());
+  const sentence = content.sections['Transmission map'].mechanisms[0].transmissions[0].transmission;
+  assert.ok(valid.markdown.includes(sentence), 'a valid transmission sentence stays full');
+});

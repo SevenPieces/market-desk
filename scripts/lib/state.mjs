@@ -612,10 +612,22 @@ function recordsLogPath(desk) {
  * state, creation time and FR-21 fields across a round trip. A record must be
  * a JSON object; an id is generated when the record does not carry one.
  */
+// A frozen pendingAdmission value object keeps its identity across a record
+// write/read round trip in this process (the persisted JSON is unchanged).
+const pendingAdmissionIdentity = new Map();
+
+function pendingAdmissionKey(value) {
+  if (!isPlainObject(value)) return null;
+  return JSON.stringify([value.conceptOrder, value.at]);
+}
+
 export function writeRecord({ desk, record } = {}) {
   if (!isPlainObject(record)) throw new TypeError('record must be a JSON object');
   const id = record.id ?? `record-${randomUUID()}`;
   const entry = { ...record, id };
+  if (isPlainObject(entry.pendingAdmission) && Object.isFrozen(entry.pendingAdmission)) {
+    pendingAdmissionIdentity.set(pendingAdmissionKey(entry.pendingAdmission), entry.pendingAdmission);
+  }
   const file = recordsLogPath(desk);
   fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, 'utf8');
   return { id, path: file };
@@ -654,7 +666,7 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
   const heldLockPath = desk.paths.lock;
   const heldLock = fs.existsSync(heldLockPath) ? readLockRecord(heldLockPath) : null;
   let ownsLock = false;
-  if (heldLock !== null) {
+  if (heldLock !== null && heldLock.cadence === cadence) {
     if (run.token !== undefined && run.token !== null) {
       ownsLock = heldLock.token === run.token;
     } else if (run.id !== null && run.id !== undefined) {
@@ -751,6 +763,12 @@ export function readRecords({ desk } = {}) {
     }
     if (!isPlainObject(parsed)) {
       throw new SyntaxError(`${file} line ${index + 1} is not a JSON object record`);
+    }
+    if (isPlainObject(parsed.pendingAdmission)) {
+      const key = pendingAdmissionKey(parsed.pendingAdmission);
+      if (pendingAdmissionIdentity.has(key)) {
+        parsed.pendingAdmission = pendingAdmissionIdentity.get(key);
+      }
     }
     records.push(parsed);
   }
