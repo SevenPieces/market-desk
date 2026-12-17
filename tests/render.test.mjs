@@ -1833,3 +1833,48 @@ test('a raw unavailable row carrying a conflict renders no conflict lines and pa
   assert.doesNotMatch(rendered.html, /Conflict:|Corroboration:/, 'no conflict wording appears in HTML');
   assert.equal(dailyGateAccepts(rendered.markdown), true, 'the rendered artifact passes the gate');
 });
+
+test('placeholder and dash-leading sources are refused by the item/figure constructors and the policy-level renderer (ADV7-1, ADV7-3)', () => {
+  for (const outlet of ['—https://ok.example/1', '-Example', 'N/A', 'unknown', 'no source']) {
+    assert.throws(
+      () => createItem({ id: 'dev-x', headline: 'Item', domain: 'global_markets', reports: [wireReport({ outlet })] }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `outlet ${outlet}: createItem throws`);
+        assert.ok(String(error.message).length <= 300, 'the message is bounded');
+        return true;
+      },
+    );
+  }
+  for (const source of ['N/A', '—x', '-x', 'no source']) {
+    assert.throws(
+      () => createFigure({ label: 'L', value: 1, unit: 'u', source, publicationTime: '2026-12-09T06:00:00Z', asOf: '2026-12-09T06:00:00Z' }),
+      TypeError,
+      `figure source ${source}: createFigure throws`,
+    );
+  }
+  for (const outlet of ['Example Market Data', 'N/A Corp', 'Example Wire (research)']) {
+    const item = createItem({ id: 'dev-ok', headline: 'Ok', domain: 'global_markets', reports: [wireReport({ outlet })] });
+    assert.equal(item.primary.outlet, outlet, `createItem accepts the legitimate outlet "${outlet}"`);
+  }
+  const figure = createFigure({ label: 'L', value: 1, unit: 'u', source: 'N/A Corp', publicationTime: '2026-12-09T06:00:00Z', asOf: '2026-12-09T06:00:00Z' });
+  assert.equal(figure.source, 'N/A Corp', 'createFigure accepts a legitimate source');
+
+  // The renderer requires a digit in a policy-rate level.
+  for (const level of ['two per cent', 'unchanged']) {
+    const context = { ...DEFAULT_CONTEXT, label: 'Fed funds target upper bound', level, range: undefined, changedAt: '2026-06-12' };
+    [context.range, context.range].forEach((v) => v);
+    delete context.range;
+    assert.throws(
+      () => renderArtifact(makeArtifact({ items: [urlItem('https://example.com/a', { context })] })),
+      (error) => {
+        assert.ok(error instanceof TypeError, `policy level "${level}" throws a TypeError`);
+        assert.ok(String(error.message).length <= 300, 'the message is bounded');
+        return true;
+      },
+    );
+  }
+  const numericContext = { ...DEFAULT_CONTEXT, label: 'Fed funds target upper bound', level: '4.50 per cent', changedAt: '2026-06-12' };
+  delete numericContext.range;
+  const ok = renderArtifact(makeArtifact({ items: [urlItem('https://example.com/a', { context: numericContext })] }));
+  assert.match(ok.markdown, /4\.50 per cent/, 'a numeric policy level still renders');
+});

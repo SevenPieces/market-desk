@@ -14,6 +14,7 @@
 import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { qualifies } from './market.mjs';
 import { createRecord } from './records.mjs';
+import { isRealSource } from './source.mjs';
 import { isTimestamp, toMillis } from './time.mjs';
 
 /** The 9.8 calendar bodies whose scheduled releases and decisions the week lists, in 9.8 order. */
@@ -183,13 +184,6 @@ function hasText(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function isPlaceholderSource(value) {
-  if (!hasText(value)) return true;
-  const text = value.trim();
-  if (/^[—–\-\s]+$/.test(text)) return true;
-  return /^(?:n\/?a|na|none|null|nil|unknown|tbd|todo|placeholder|not available|no source)$/i.test(text);
-}
-
 /** A rendered numeric figure carries its source, publication time and as-of time (FR-1). */
 function requireFigureAttribution(label, value) {
   const missing = [];
@@ -253,7 +247,7 @@ function comparisonSection({ tape, week, previousWeek }) {
         asOf: null,
       });
     }
-    if (typeof row.source !== 'string' || isPlaceholderSource(row.source)) {
+    if (!isRealSource(row.source)) {
       throw new TypeError(`${where}: source must be a real source, not a placeholder`);
     }
     if (!isTimestamp(row.publicationTime)) {
@@ -265,7 +259,7 @@ function comparisonSection({ tape, week, previousWeek }) {
     const previousRow = previousByInstrument.get(row.instrument);
     const previousValue = previousRow === undefined ? null : (previousRow.value ?? null);
     if (Number.isFinite(previousValue)) {
-      if (typeof previousRow.source !== 'string' || isPlaceholderSource(previousRow.source)) {
+      if (!isRealSource(previousRow.source)) {
         throw new TypeError(`${where}: previous source must be a real source, not a placeholder`);
       }
       if (!isTimestamp(previousRow.publicationTime)) {
@@ -320,7 +314,7 @@ function comparisonSection({ tape, week, previousWeek }) {
       if (typeof rawRange !== 'number' || !Number.isFinite(rawRange)) {
         throw new TypeError(`weekly comparison ${boundedValue(row.instrument)}: normalRange must be a finite number`);
       }
-      if (typeof row.normalRangeSource !== 'string' || isPlaceholderSource(row.normalRangeSource)) {
+      if (!isRealSource(row.normalRangeSource)) {
         throw new TypeError(
           `weekly comparison ${boundedValue(row.instrument)}: normalRangeSource must be a real source, not a placeholder`,
         );
@@ -407,7 +401,7 @@ function comparisonSection({ tape, week, previousWeek }) {
         if (typeof reading.value !== 'number' || !Number.isFinite(reading.value)) {
           throw new TypeError(`${where}: ${field}.value must be a finite number`);
         }
-        if (typeof reading.source !== 'string' || isPlaceholderSource(reading.source)) {
+        if (!isRealSource(reading.source)) {
           throw new TypeError(`${where}: ${field}.source must be a real source, not a placeholder`);
         }
         if (!isTimestamp(reading.publicationTime)) {
@@ -433,7 +427,7 @@ function comparisonSection({ tape, week, previousWeek }) {
       if (typeof row.series !== 'string' || priorClose.series !== row.series) {
         throw new TypeError(`${where}: priorClose.series must equal the current series`);
       }
-      if (typeof priorClose.source !== 'string' || isPlaceholderSource(priorClose.source)) {
+      if (!isRealSource(priorClose.source)) {
         throw new TypeError(`${where}: priorClose.source must be a real source, not a placeholder`);
       }
       if (!isTimestamp(priorClose.publicationTime)) {

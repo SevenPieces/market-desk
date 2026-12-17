@@ -1709,3 +1709,85 @@ test('daily Context policy-rate last-changed rejects a no-level non-tape label a
     'the range US 10 label+level stays accepted',
   );
 });
+
+test('the daily gate refuses dash-leading and placeholder sources in tape, figure, prior and bar cells (ADV7-1)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const header = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const figureLine = lines.find((line) => line.startsWith('| S&P 500 | 5123.45 |'));
+  const col = (prefix) => header.findIndex((h) => h.startsWith(prefix));
+  const setCell = (line, index, value) => {
+    const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+    cells[index] = value;
+    return sample.replace(line, `| ${cells.join(' | ')} |`);
+  };
+  const sourceAt = col('Source');
+  const priorAt = col('Prior close');
+  const barAt = col('Normal-range bar');
+  for (const bad of ['—Example', '-Example', 'N/A', 'unknown', 'no source']) {
+    const current = runCheck(setCell(spLine, sourceAt, bad));
+    assert.equal(current.status, 1, `current tape source ${bad} fails`);
+    assert.match(current.stdout, /daily-tape-attribution|source/i);
+    const prior = runCheck(setCell(spLine, priorAt, `5100 — ${bad}, published 2026-12-09 14:00, as of 2026-12-09 15:00`));
+    assert.equal(prior.status, 1, `prior source ${bad} fails`);
+    assert.match(prior.stdout, /daily-tape-context|daily-tape-attribution/i);
+    const bar = runCheck(setCell(spLine, barAt, `2 — series — ${bad}, published 2026-12-09 14:00, as of 2026-12-09 15:00`));
+    assert.equal(bar.status, 1, `bar source ${bad} fails`);
+    assert.match(bar.stdout, /daily-tape-context|daily-tape-attribution/i);
+    const figure = runCheck(sample.replace(figureLine, figureLine.replace('Example Market Data', bad)));
+    assert.equal(figure.status, 1, `figure source ${bad} fails`);
+    assert.match(figure.stdout, /source|figure|bare-figure/i);
+  }
+  for (const good of ['Example Market Data', 'N/A Corp', 'Example Wire (research)']) {
+    assertAccepted(runCheck(setCell(spLine, sourceAt, good)), `current source "${good}" passes`);
+    assertAccepted(runCheck(setCell(spLine, priorAt, `5100 — ${good}, published 2026-12-09 14:00, as of 2026-12-09 15:00`)), `prior source "${good}" passes`);
+    assertAccepted(runCheck(setCell(spLine, barAt, `2 — series — ${good}, published 2026-12-09 14:00, as of 2026-12-09 15:00`)), `bar source "${good}" passes`);
+    assertAccepted(runCheck(sample.replace(figureLine, figureLine.replace('Example Market Data', good))), `figure source "${good}" passes`);
+  }
+});
+
+test('daily Context rejects placeholder variants, a leading-dash label and a dash inside the level (ADV7-3)', () => {
+  const sample = dailySample();
+  const contextLine = /^- Context \(derived\):.*$/m;
+  const withContext = (line) => sample.replace(contextLine, line);
+  for (const level of [
+    '4.50 per cent',
+    '4.50%',
+    '4.50 percent',
+    '4.50 pct',
+    '4.50 per cent.',
+    'easing bias 4.50',
+    'Fed funds 4.50 per cent',
+    'Fed holds rates — signals cuts 4.50',
+  ]) {
+    assertAccepted(
+      runCheck(
+        withContext(
+          `- Context (derived): Fed funds target upper bound ${level}; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).`,
+        ),
+      ),
+      `policy level "${level}" passes`,
+    );
+  }
+  assertAccepted(
+    runCheck(
+      withContext(
+        '- Context (derived): Bank of England 2; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+      ),
+    ),
+    'Bank of England 2 is accepted as label + level 2',
+  );
+  for (const [label, line] of [
+    ['N.A. placeholder', '- Context (derived): Bank of England Bank Rate N.A. 4.50; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['parenthesised n/a', '- Context (derived): Bank of England Bank Rate (n/a) 4.50; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['n/a. placeholder', '- Context (derived): Bank of England Bank Rate n/a. 4.50; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['leading-dash label', '- Context (derived): — 4.50; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['dash adjacent to digit', '- Context (derived): Fed funds target upper bound 4.50 — per cent; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['bare tape name', '- Context (derived): S&P 500; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+  ]) {
+    const result = runCheck(withContext(line));
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, /daily-item-context/);
+  }
+});

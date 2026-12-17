@@ -9,6 +9,7 @@
  */
 import { DECLARED_TIME_ZONE, REQUIRED_SECTIONS, toDeclaredZone } from './contract.mjs';
 import { TAPE_INSTRUMENTS } from './parameters.mjs';
+import { isRealSource, policyRateHeadIssue } from './source.mjs';
 
 // Adapted from the family renderer's HTML-escape chain; see reuse.md (same escape order keeps rendered HTML safe).
 function escapeHtml(value) {
@@ -286,19 +287,8 @@ function requireContextText(value, where, field) {
   return value;
 }
 
-function isPlaceholderSource(value) {
-  const text = String(value ?? '').trim();
-  if (text.length === 0) return true;
-  if (/^[—–\-\s]+$/.test(text)) return true;
-  return /^(?:n\/?a|na|none|null|nil|unknown|tbd|todo|placeholder|not available|no source)$/i.test(text);
-}
-
 function requireSource(value, where, field) {
-  if (
-    typeof value !== 'string' ||
-    isPlaceholderSource(value) ||
-    /^[—–\-]/.test(value.trim())
-  ) {
+  if (!isRealSource(value)) {
     throw new TypeError(`${where}: ${field} must be a real source, not a placeholder`);
   }
   return value;
@@ -556,6 +546,15 @@ function validateItemContext(item, index) {
       (typeof context.level === 'string' && context.level.trim().length > 0);
     if (!levelOk) {
       throw new TypeError(`${where}: context.level must be a number or non-empty text`);
+    }
+    const policyLevel = String(context.level).trim();
+    if (!/[0-9]/.test(policyLevel)) {
+      throw new TypeError(`${where}: context.level for a policy rate must contain a digit`);
+    }
+    const headTokens = `${label} ${policyLevel}`.split(/\s+/).filter((token) => token.length > 0);
+    const headIssue = policyRateHeadIssue(headTokens);
+    if (headIssue !== null) {
+      throw new TypeError(`${where}: policy-rate context ${headIssue}`);
     }
   }
   return {
@@ -1489,7 +1488,7 @@ function weeklyComparisonLines(section) {
         labelCell(row.unavailable === true ? 'unavailable' : weeklyText(row.currentValue)),
         labelCell(weeklyText(row.change)),
         labelCell(weeklyCoveredDayCell(row)),
-        labelCell(row.ambiguous ? 'yes' : 'no'),
+        labelCell(row.unavailable === true ? '—' : row.ambiguous ? 'yes' : 'no'),
         labelCell(weeklyText(row.direction)),
         labelCell(weeklyText(row.series)),
         labelCell(weeklyComparisonBarText(row)),
@@ -1646,7 +1645,7 @@ function weeklyComparisonHtml(section) {
       row.unavailable === true ? 'unavailable' : weeklyText(row.currentValue),
       weeklyText(row.change),
       weeklyCoveredDayCell(row),
-      row.ambiguous ? 'yes' : 'no',
+      row.unavailable === true ? '—' : row.ambiguous ? 'yes' : 'no',
       weeklyText(row.direction),
       weeklyText(row.series),
       weeklyComparisonBarText(row),

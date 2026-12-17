@@ -7,6 +7,7 @@
  * the missing-data view. Pure functions over caller-supplied values: no I/O
  * and no ambient clock.
  */
+import { isRealSource } from './source.mjs';
 import { DECLARED_TIME_ZONE as ZONE } from './parameters.mjs';
 import { isTimestamp, toMillis } from './time.mjs';
 
@@ -112,8 +113,8 @@ export function createFigure({
   publicationTime,
   asOf,
 } = {}) {
-  if (typeof source !== 'string' || source.trim().length === 0) {
-    throw new TypeError('a figure needs its source');
+  if (!isRealSource(source)) {
+    throw new TypeError('a figure needs a real source, not a placeholder');
   }
   if (publicationTime === undefined || publicationTime === null) {
     throw new TypeError('a figure needs its publication time');
@@ -132,6 +133,15 @@ export function createFigure({
 }
 
 function normalizeReport(report) {
+  if (report === null || typeof report !== 'object' || Array.isArray(report)) {
+    throw new TypeError('a report must be an object');
+  }
+  if (!isRealSource(report.outlet)) {
+    throw new TypeError('a report needs a real outlet');
+  }
+  if (report.source !== undefined && report.source !== null && !isRealSource(report.source)) {
+    throw new TypeError('a report source must be a real source');
+  }
   return Object.freeze({
     ...report,
     publicationTime: toDeclaredZone(report.publicationTime),
@@ -231,6 +241,9 @@ export function itemsFromReports(reports) {
  * claims (FR-1).
  */
 export function inaccessibleReport({ headline, outlet, url } = {}) {
+  if (!isRealSource(outlet)) {
+    throw new TypeError('an inaccessible report needs a real outlet');
+  }
   return Object.freeze({
     headline,
     outlet,

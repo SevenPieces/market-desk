@@ -2202,3 +2202,106 @@ test('a weekly comparison with an unavailable tape row builds, renders dashes an
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('weekly gate refuses dash-leading sources and enforces unavailable-row cells and Current dash handling (ADV7-1, ADV7-2)', () => {
+  const rendered = renderArtifact(artifact());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-adv7-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    const lines = rendered.markdown.split('\n');
+    const headerAt = lines.findIndex((line) => /^\| Instrument \| Previous \| Current \|/.test(line));
+    const headers = lines[headerAt].split('|').slice(1, -1).map((c) => c.trim());
+    const rowAt = lines.findIndex((line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'));
+    const at = (name) => headers.findIndex((h) => new RegExp(`^${name}`, 'i').test(h));
+    const row = (mutate) => {
+      const cells = lines[rowAt].split('|').slice(1, -1).map((c) => c.trim());
+      mutate(cells);
+      const next = [...lines];
+      next[rowAt] = `| ${cells.join(' | ')} |`;
+      return next.join('\n');
+    };
+    const currentAt = at('current');
+    const sourceAt = at('source');
+    const barAt = at('normal-range bar');
+    const coveredAt = at('covered-day changes');
+    const previousAt = at('previous');
+    const seriesAt = at('series');
+    const driverAt = at('driver');
+    const publishedAt = at('published');
+    const asOfAt = at('as of');
+
+    // Dash-leading and placeholder sources fail the weekly gate.
+    for (const bad of ['—Example', '-Example', 'N/A', 'unknown', 'no source']) {
+      const source = check(row((cells) => { cells[sourceAt] = bad; }));
+      assert.equal(source.status, 1, `weekly current source ${bad} fails`);
+      assert.match(source.stdout, /weekly-comparison|bare-figure|source/i);
+      const previous = check(row((cells) => { cells[previousAt] = `5090 — ${bad}, published 2026-12-04 15:00, as of 2026-12-04 16:00`; }));
+      assert.equal(previous.status, 1, `weekly previous source ${bad} fails`);
+      const bar = check(row((cells) => { cells[barAt] = `20 — series — ${bad}, published 2026-12-11 14:00, as of 2026-12-11 15:00`; }));
+      assert.equal(bar.status, 1, `weekly bar source ${bad} fails`);
+    }
+    for (const good of ['Example Market Data', 'N/A Corp', 'Example Wire (research)']) {
+      assert.equal(check(row((cells) => { cells[sourceAt] = good; })).status, 0, `weekly current source "${good}" passes`);
+    }
+
+    // The weekly builder refuses a dash-leading current source with a bounded TypeError.
+    const input = weeklyInput();
+    for (const bad of ['—Example', '-Example']) {
+      const current = input.tape.current.map((entry, index) => (index === 0 ? { ...entry, source: bad } : entry));
+      assert.throws(
+        () => artifact({ tape: { current, previous: input.tape.previous } }),
+        (error) => {
+          assert.ok(error instanceof TypeError, `builder refuses source ${bad}`);
+          assert.ok(String(error.message).length <= 300, 'the builder message is bounded');
+          return true;
+        },
+      );
+    }
+
+    // Unavailable row: Current 'unavailable' with garbage other cells fails.
+    const garbage = row((cells) => {
+      cells[currentAt] = 'unavailable';
+      cells[coveredAt] = 'banana';
+      cells[barAt] = 'garbage — series — source, published 2026-12-11 14:00, as of 2026-12-11 15:00';
+      cells[sourceAt] = 'Example Market Data';
+    });
+    const garbageResult = check(garbage);
+    assert.equal(garbageResult.status, 1, 'an unavailable row with real/garbage other cells fails');
+    assert.match(garbageResult.stdout, /weekly-comparison-row/);
+
+    // Unavailable row with Current 'unavailable' and all other cells dashes passes.
+    const dashed = row((cells) => {
+      cells[currentAt] = 'unavailable';
+      const changeAt = at('change');
+      const directionAt = at('direction');
+      const heldOutAt = at('held out');
+      for (const index of [
+        previousAt,
+        changeAt,
+        directionAt,
+        seriesAt,
+        barAt,
+        coveredAt,
+        heldOutAt,
+        driverAt,
+        sourceAt,
+        publishedAt,
+        asOfAt,
+      ]) {
+        assert.ok(index >= 0, 'the unavailable-row column exists');
+        cells[index] = '—';
+      }
+    });
+    assert.equal(check(dashed).status, 0, 'an unavailable row with dashes in its other cells passes');
+
+    // A current dash with real source/bar/covered is not treated as unavailable.
+    const dashCurrent = row((cells) => { cells[currentAt] = '—'; });
+    assert.equal(check(dashCurrent).status, 1, 'Current — with real source/bar/covered fails');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -7,6 +7,7 @@
  * one the design fixes in 9.8; the human contracts state the same values.
  */
 import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
+import { isRealSource } from './source.mjs';
 import { isTimestamp, toMillis } from './time.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -220,15 +221,8 @@ function requireText(value, where, field) {
   return value;
 }
 
-function isPlaceholderSource(value) {
-  const text = String(value ?? '').trim();
-  if (text.length === 0) return true;
-  if (/^[—–\-\s]+$/.test(text)) return true;
-  return /^(?:n\/?a|na|none|null|nil|unknown|tbd|todo|placeholder|not available|no source)$/i.test(text);
-}
-
 function requireSource(value, where, field) {
-  if (typeof value !== 'string' || isPlaceholderSource(value)) {
+  if (!isRealSource(value)) {
     throw new TypeError(`${where}: ${field} must be a real source, not a placeholder`);
   }
   return value;
