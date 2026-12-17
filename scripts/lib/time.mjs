@@ -33,6 +33,15 @@ function fractionToMillis(fraction) {
  * objects are JSON-stringified safely (`{}` for plain objects), throwing
  * getters/toString/toJSON become `[unprintable]`.
  */
+/** Exception-safe text coercion for caller values: uncoercible values become [unprintable]. */
+export function safeText(value) {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
+
 export function boundedValue(value, limit = 40) {
   let text;
   if (typeof value === 'string') text = value;

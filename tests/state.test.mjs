@@ -1414,3 +1414,66 @@ test('state completion, lock, run and record functions are exception-safe with h
     STATE.finishRun({ desk, run: { ...run2, cadence: hostile }, period: { start: NOW, end: NOW2 } }),
   );
 });
+
+test('finishRun period getters and abortRun run.id getter are exception-safe (ADV20-2 remaining)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'hostile-period') });
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const assertSafe = (label, fn) => {
+    let error = null;
+    let result;
+    try {
+      result = fn();
+    } catch (caught) {
+      error = caught;
+    }
+    if (error !== null) {
+      const message = String(error.message);
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent from error`);
+      assert.ok(!/A{64}/.test(message), `${label}: no 64-char run in error`);
+      return;
+    }
+    let text = '';
+    try { text = JSON.stringify(result) ?? ''; } catch { text = ''; }
+    assert.ok(!text.includes(canary), `${label}: canary absent from result`);
+    assert.ok(!/A{64}/.test(text), `${label}: no 64-char run in result`);
+  };
+  const getterObject = (name) => {
+    const object = { start: NOW, end: NOW2 };
+    Object.defineProperty(object, name, {
+      enumerable: true,
+      get() {
+        throw new Error(long);
+      },
+    });
+    return object;
+  };
+
+  const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-1', now: NOW });
+  const run = begun.run ?? begun;
+  assertSafe('finishRun hostile period.end getter', () =>
+    STATE.finishRun({ desk, run, period: getterObject('end') }),
+  );
+  const begun2 = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-2', now: NOW2 });
+  const run2 = begun2.run ?? begun2;
+  assertSafe('finishRun hostile period.uncovered getter', () =>
+    STATE.finishRun({
+      desk,
+      run: run2,
+      period: { start: NOW, end: NOW2, uncovered: getterObject('end') },
+    }),
+  );
+  const begun3 = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-3', now: NOW2 });
+  const run3 = begun3.run ?? begun3;
+  const runWithGetter = { ...run3 };
+  Object.defineProperty(runWithGetter, 'id', {
+    enumerable: true,
+    get() {
+      throw new Error(long);
+    },
+  });
+  assertSafe('abortRun hostile run.id getter', () => STATE.abortRun({ desk, run: runWithGetter }));
+});

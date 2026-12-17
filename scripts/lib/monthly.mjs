@@ -187,6 +187,23 @@ function monthOverMonth({ tape, monthKey }) {
   });
 }
 
+/** Exception-safe numeric key for learning-order sorting/comparison. */
+function safeOrderNumber(value) {
+  try {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  } catch {
+    return null;
+  }
+}
+
+function compareOrders(a, b) {
+  const left = safeOrderNumber(a);
+  const right = safeOrderNumber(b);
+  if (left === null || right === null) return 0;
+  return left - right;
+}
+
 function learningProgress({ learning }) {
   const input = learning !== null && typeof learning === 'object' ? learning : {};
   const concepts = Array.isArray(input.concepts) ? input.concepts : [];
@@ -195,11 +212,11 @@ function learningProgress({ learning }) {
   const demonstrated = concepts
     .filter((concept) => concept !== null && typeof concept === 'object' && concept.state === 'demonstrated')
     .map((concept) => concept.order)
-    .sort((a, b) => a - b);
+    .sort(compareOrders);
   const openRetries = retries
     .filter((retry) => retry !== null && typeof retry === 'object' && retry.state !== 'closed')
     .map((retry) => retry.conceptOrder)
-    .sort((a, b) => a - b);
+    .sort(compareOrders);
   const reoffers = new Map(
     deferred
       .filter((entry) => entry !== null && typeof entry === 'object')
@@ -216,7 +233,7 @@ function learningProgress({ learning }) {
     }
   }
   const deferredReoffers = [...reoffers.entries()]
-    .sort((a, b) => a[0] - b[0])
+    .sort((a, b) => compareOrders(a[0], b[0]))
     .map(([order, reason]) => Object.freeze({ order, reason }));
   return Object.freeze({
     demonstrated: Object.freeze(demonstrated),

@@ -9,7 +9,7 @@
  */
 import { isRealSource } from './source.mjs';
 import { DECLARED_TIME_ZONE as ZONE } from './parameters.mjs';
-import { boundedValue, isTimestamp, toMillis } from './time.mjs';
+import { boundedValue, isTimestamp, safeText, toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 
@@ -154,7 +154,7 @@ function publicationOrder(a, b) {
   const timeA = toMillis(a.publicationTime, 'publicationTime');
   const timeB = toMillis(b.publicationTime, 'publicationTime');
   if (timeA !== timeB) return timeA - timeB;
-  return String(a.outlet ?? '').localeCompare(String(b.outlet ?? ''));
+  return safeText(a.outlet ?? '').localeCompare(safeText(b.outlet ?? ''));
 }
 
 function latestAsOf(reports, figures) {

@@ -532,8 +532,16 @@ export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {})
  */
 export function finishRun({ desk, run, period } = {}) {
   const cadenceValue = runCadenceKey(run, 'finishRun');
-  const marker = isTimestamp(period.end) ? declaredZoneTimestamp(period.end) : period.end;
-  const uncovered = period.uncovered ? declaredZonePeriod(period.uncovered) : null;
+  let periodEnd;
+  let periodUncovered;
+  try {
+    periodEnd = period?.end;
+    periodUncovered = period?.uncovered;
+  } catch {
+    throw new TypeError('finishRun: invalid period [unprintable]');
+  }
+  const marker = isTimestamp(periodEnd) ? declaredZoneTimestamp(periodEnd) : periodEnd;
+  const uncovered = periodUncovered ? declaredZonePeriod(periodUncovered) : null;
   try {
     if (uncovered) {
       writeRecord({
@@ -585,7 +593,7 @@ export function finishRun({ desk, run, period } = {}) {
   }
   // The persisted forms are in the declared zone; the API return keeps the
   // caller's covered period unchanged.
-  return { completed: true, marker: period.end, uncovered: period.uncovered ?? null };
+  return { completed: true, marker: periodEnd, uncovered: periodUncovered ?? null };
 }
 
 /**
@@ -635,7 +643,13 @@ export function failRun({ desk, run, reason, stoppedAt } = {}) {
  */
 export function abortRun({ desk, run } = {}) {
   releaseLock({ desk, run });
-  return { aborted: true, run: run.id };
+  let runId;
+  try {
+    runId = run?.id;
+  } catch {
+    throw new TypeError('abortRun: invalid run id [unprintable]');
+  }
+  return { aborted: true, run: runId };
 }
 
 /** Render one instant in the declared zone (+08:00) rather than UTC `Z`. */

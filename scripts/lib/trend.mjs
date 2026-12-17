@@ -15,7 +15,7 @@
  * label; guidance language is never used.
  */
 import { BASE_RATE, DOMAINS } from './parameters.mjs';
-import { boundedValue } from './time.mjs';
+import { boundedValue, safeText } from './time.mjs';
 
 
 function deepFreeze(value) {
@@ -376,20 +376,22 @@ export function baseRate({ history = [], decisions = [], series, month } = {}) {
 export function countBarClearingItems({ items = [], month, domains = DOMAINS } = {}) {
   const monthKey = monthText(month);
   const source = Array.isArray(items) ? items : [];
+  const list = Array.isArray(domains) ? domains : DOMAINS;
   return Object.freeze(
-    domains.map((domain) => {
+    list.map((domain) => {
+      const normalised = normaliseTrendDomain(domain);
       const count = source.filter(
         (item) =>
           item !== null &&
           typeof item === 'object' &&
-          item.domain === domain.label &&
+          item.domain === normalised.label &&
           item.month === monthKey &&
           item.clearedBar === true,
       ).length;
       return Object.freeze({
-        domainId: domain.id,
-        domain: domain.label,
-        market: domain.market === true,
+        domainId: normalised.id,
+        domain: normalised.label,
+        market: normalised.market,
         count,
       });
     }),
@@ -433,8 +435,34 @@ function expectationSection(entries) {
   });
 }
 
+/** Normalize one caller domain safely; uncoercible fields become bounded errors. */
+function normaliseTrendDomain(domain) {
+  let id;
+  let label;
+  let market;
+  try {
+    id = domain?.id;
+    label = domain?.label;
+    market = domain?.market;
+  } catch {
+    throw new TypeError('invalid trend domain: [unprintable]');
+  }
+  if (typeof id !== 'string' || typeof label !== 'string') {
+    throw new TypeError(`invalid trend domain: ${boundedValue(id ?? label)}`);
+  }
+  return { id, label, market: market === true };
+}
+
 function marketView({ domain, month, history, decisions, expectations }) {
-  const entries = SERIES_BY_DOMAIN[domain.id].map((series) => {
+  const domainId = domain.id;
+  const domainLabel = safeText(domain.label);
+  const seriesForDomain = Object.prototype.hasOwnProperty.call(SERIES_BY_DOMAIN, domainId)
+    ? SERIES_BY_DOMAIN[domainId]
+    : null;
+  if (!Array.isArray(seriesForDomain)) {
+    throw new TypeError(`unknown trend domain: ${boundedValue(domainId)}`);
+  }
+  const entries = seriesForDomain.map((series) => {
     const label = regimeLabelForSeries({ decisions, series, month });
     const direction = monthlyDirection({ history, series, month });
     const rate = baseRate({ history, decisions, series, month });
@@ -450,19 +478,21 @@ function marketView({ domain, month, history, decisions, expectations }) {
     });
   });
   return {
-    domain: domain.label,
-    domainId: domain.id,
+    domain: domainLabel,
+    domainId,
     market: true,
     series: Object.freeze(entries),
-    uncertainty: `The ${domain.label} reading is uncertain because a monthly direction is one observation and the recorded label may not capture the full stance.`,
+    uncertainty: `The ${safeText(domainLabel)} reading is uncertain because a monthly direction is one observation and the recorded label may not capture the full stance.`,
     whatWouldChangeIt: `A completed month whose direction contradicts this one, or a recorded policy-rate decision that changes the home-area label, would change this reading.`,
-    expectations: expectationSection(expectationEntries({ expectations, domainLabel: domain.label })),
+    expectations: expectationSection(expectationEntries({ expectations, domainLabel })),
   };
 }
 
 function nonMarketView({ domain, month, items, domains, history, decisions, expectations }) {
-  const count = countForDomain({ items, month, domains, domainId: domain.id });
-  const prior = countForDomain({ items, month: previousMonth(month), domains, domainId: domain.id });
+  const domainId = domain.id;
+  const domainLabel = safeText(domain.label);
+  const count = countForDomain({ items, month, domains, domainId });
+  const prior = countForDomain({ items, month: previousMonth(month), domains, domainId });
   const anyRecorded = (Array.isArray(items) ? items : []).some(
     (item) => item !== null && typeof item === 'object' && (item.month === month || item.month === previousMonth(month)),
   );
@@ -472,16 +502,16 @@ function nonMarketView({ domain, month, items, domains, history, decisions, expe
     else if (count.count < prior.count) direction = 'down';
     else direction = 'flat';
   }
-  const area = domain.id === 'china_macro_and_policy' ? 'CNY' : 'USD';
+  const area = domainId === 'china_macro_and_policy' ? 'CNY' : 'USD';
   const label = regimeLabel({ decisions, area, month });
-  const rate = baseRate({ history, decisions, series: domain.label, month });
+  const rate = baseRate({ history, decisions, series: domainLabel, month });
   return {
-    domain: domain.label,
-    domainId: domain.id,
+    domain: domainLabel,
+    domainId,
     market: false,
     series: Object.freeze([
       Object.freeze({
-        series: domain.label,
+        series: domainLabel,
         kind: 'item_count',
         count: count.count,
         direction,
@@ -492,9 +522,9 @@ function nonMarketView({ domain, month, items, domains, history, decisions, expe
         baseRate: rate,
       }),
     ]),
-    uncertainty: `The count of items clearing the bar in ${domain.label} depends on the bar applied and on coverage; a quiet month is not evidence that nothing happened.`,
+    uncertainty: `The count of items clearing the bar in ${safeText(domainLabel)} depends on the bar applied and on coverage; a quiet month is not evidence that nothing happened.`,
     whatWouldChangeIt: `A month with a different count of bar-clearing items, or a recorded policy-rate decision that changes the ${area} label, would change this reading.`,
-    expectations: expectationSection(expectationEntries({ expectations, domainLabel: domain.label })),
+    expectations: expectationSection(expectationEntries({ expectations, domainLabel })),
   };
 }
 
@@ -516,7 +546,8 @@ export function buildTrendView({
 } = {}) {
   const monthKey = monthText(month);
   parseMonth(monthKey);
-  const covered = Array.isArray(domains) ? domains : DOMAINS;
+  const coveredRaw = Array.isArray(domains) ? domains : DOMAINS;
+  const covered = coveredRaw.map((domain) => normaliseTrendDomain(domain));
   const views = covered.map((domain) => {
     const view = domain.market === true
       ? marketView({ domain, month: monthKey, history, decisions, expectations })

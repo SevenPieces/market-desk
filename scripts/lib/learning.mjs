@@ -14,6 +14,23 @@
  */
 import { RETRY_SPACING, SPINE } from './parameters.mjs';
 import { boundedValue, isTimestamp, toMillis } from './time.mjs';
+/** Exception-safe numeric comparator for spine/order sorting. */
+function safeOrderNumber(value) {
+  try {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  } catch {
+    return null;
+  }
+}
+
+function compareOrders(left, right) {
+  const a = safeOrderNumber(left);
+  const b = safeOrderNumber(right);
+  if (a === null || b === null) return 0;
+  return a - b;
+}
+
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -568,7 +585,7 @@ export function quarterlyRecheck({ conceptOrder, route, passed, at, concepts }) 
         prerequisiteClosure(concept.order).has(conceptOrder),
     )
     .map((concept) => concept.order)
-    .sort((left, right) => left - right);
+    .sort(compareOrders);
 
   return {
     conceptOrder,
@@ -652,7 +669,7 @@ export function diagnosticPlacement({ outcomes = [], priorConcepts = [] }) {
 
   return {
     placement,
-    demonstrated: [...demonstrated].sort((left, right) => left - right),
+    demonstrated: [...demonstrated].sort(compareOrders),
     admitted: [],
     revoked: [],
     retriesReopened: [],

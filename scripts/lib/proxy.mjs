@@ -10,10 +10,11 @@
  * the reader's holdings, and practice exposure is never money.
  */
 import { SPINE } from './parameters.mjs';
+import { safeText } from './time.mjs';
 
 /** Bound an index name embedded in a builder-generated sentence (120 + run collapse). */
 function boundedIndexName(value) {
-  const text = String(value ?? '');
+  const text = safeText(value ?? '');
   if (text.length <= 120) return text;
   const collapsed = text.replace(/(.)\1{31,}/g, (match, ch) => `${ch.repeat(16)}...`);
   return collapsed.length <= 120 ? collapsed : `${collapsed.slice(0, 120)}...`;

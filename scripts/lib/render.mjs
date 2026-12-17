@@ -8,16 +8,26 @@
  * network, no external asset and no I/O at render time.
  */
 import { DECLARED_TIME_ZONE, REQUIRED_SECTIONS, toDeclaredZone } from './contract.mjs';
-import { boundedValue } from './time.mjs';
+import { boundedValue, safeText } from './time.mjs';
 import { TAPE_INSTRUMENTS } from './parameters.mjs';
 import { containsPlaceholderToken, isRealSource, policyRateHeadIssue } from './source.mjs';
 
-/** Exception-safe text coercion: uncoercible values become [unprintable]. */
-function safeString(value) {
+const safeString = safeText;
+
+function safeField(target, key) {
   try {
-    return String(value);
+    return target === null || target === undefined ? undefined : target[key];
   } catch {
     return '[unprintable]';
+  }
+}
+
+function safeFiniteNumber(value) {
+  try {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  } catch {
+    return null;
   }
 }
 
@@ -773,9 +783,11 @@ function correctionsHtml(corrections) {
 
 function baseRateCell(rate) {
   if (rate.computable) {
-    return `${(rate.value * 100).toFixed(1)}% (${rate.sameDirectionCount} of ${rate.observations} months)`;
+    const value = safeFiniteNumber(rate.value);
+    if (value === null) return '—';
+    return `${(value * 100).toFixed(1)}% (${safeString(rate.sameDirectionCount)} of ${safeString(rate.observations)} months)`;
   }
-  return `cannot be computed (${rate.observations} observations)`;
+  return `cannot be computed (${safeString(rate.observations)} observations)`;
 }
 
 function expectationLine(entry) {
@@ -884,20 +896,20 @@ function monthlyLearningLines(section) {
   const list = (values, format) =>
     values.length === 0 ? 'none' : values.map(format).join(', ');
   return [
-    `- Demonstrated concepts: ${list(section.demonstrated, (order) => `order ${order}`)}.`,
-    `- Open retries: ${list(section.openRetries, (order) => `order ${order}`)}.`,
+    `- Demonstrated concepts: ${list(section.demonstrated, (order) => `order ${safeString(order)}`)}.`,
+    `- Open retries: ${list(section.openRetries, (order) => `order ${safeString(order)}`)}.`,
     `- Deferred concepts re-offered this month: ${
       section.deferredReoffers.length === 0
         ? 'none'
         : section.deferredReoffers
-            .map((entry) => `order ${entry.order} — ${inlineText(entry.reason || 'reason not recorded')}`)
+            .map((entry) => `order ${safeString(entry.order)} — ${inlineText(entry.reason || 'reason not recorded')}`)
             .join('; ')
     }.`,
   ];
 }
 
 function monthlyClaimsLines(section) {
-  const lines = [`Claims due next month: ${section.count}.`];
+  const lines = [`Claims due next month: ${safeString(section.count)}.`];
   if (section.count === 0) {
     lines.push('- No claim falls due next month.');
   } else {
@@ -1260,7 +1272,7 @@ function outcomeWord(value) {
 }
 
 function weeklyClaimsLines(section) {
-  const lines = [`Claims resolved since the previous weekly: ${section.count}.`];
+  const lines = [`Claims resolved since the previous weekly: ${safeString(section.count)}.`];
   if (section.count === 0) {
     lines.push('- No claim resolved in the covered week.');
   } else {
@@ -1338,7 +1350,7 @@ function weeklyGapText(entry) {
 }
 
 function weeklyGapLines(section) {
-  const lines = [`Explanation gaps recorded in the covered week: ${section.count}.`];
+  const lines = [`Explanation gaps recorded in the covered week: ${safeString(section.count)}.`];
   if (section.count === 0) {
     lines.push('- None was recorded.');
   } else {
@@ -1398,7 +1410,7 @@ function weeklyCoveredDayCell(row) {
       : change === 0
         ? '0'
         : `${change > 0 ? '+' : ''}${change}`;
-    return `${dates[index] ?? '—'} ${signed}`;
+    return `${safeString(dates[index] ?? '—')} ${signed}`;
   });
   return parts.join('; ');
 }
@@ -1502,7 +1514,7 @@ function weeklyComparisonLines(section) {
   const movedText =
     section.moved.length === 0
       ? 'none'
-      : `${section.moved.map((name) => inlineText(weeklyText(name))).join('; ')} (${section.movedCount} of ${section.rows.length})`;
+      : `${section.moved.map((name) => inlineText(weeklyText(name))).join('; ')} (${safeString(section.movedCount)} of ${safeString(section.rows.length)})`;
   return [
     `Covered week: ${inlineText(showValue(section.week?.start))} to ${inlineText(showValue(section.week?.end))}; previous week: ${inlineText(showValue(section.previousWeek?.start))} to ${inlineText(showValue(section.previousWeek?.end))}.`,
     '',
@@ -1539,7 +1551,7 @@ function weeklyAccountLines(section) {
     '',
     `Instruments addressed: ${section.addressed.length === 0 ? 'none' : section.addressed.map((name) => inlineText(weeklyText(name))).join('; ')}.`,
     `Instruments that moved beyond normal range: ${section.moved.length === 0 ? 'none' : section.moved.map((name) => inlineText(weeklyText(name))).join('; ')}.`,
-    `Addressed and moved: ${section.addressedMoved} of ${section.movedCount}; score: ${showValue(section.score)}.`,
+    `Addressed and moved: ${safeString(section.addressedMoved)} of ${safeString(section.movedCount)}; score: ${showValue(section.score)}.`,
     '',
     `Unread bar items: ${section.unreadBarItems.length}.`,
   ];
@@ -1662,7 +1674,7 @@ function weeklyComparisonHtml(section) {
   const movedText =
     section.moved.length === 0
       ? 'none'
-      : `${section.moved.map((name) => weeklyText(name)).join('; ')} (${section.movedCount} of ${section.rows.length})`;
+      : `${section.moved.map((name) => weeklyText(name)).join('; ')} (${safeString(section.movedCount)} of ${safeString(section.rows.length)})`;
   return `<p>Covered week: ${escapeHtml(showValue(section.week?.start))} to ${escapeHtml(showValue(section.week?.end))}; previous week: ${escapeHtml(showValue(section.previousWeek?.start))} to ${escapeHtml(showValue(section.previousWeek?.end))}.</p>${htmlTable(
     ['Instrument', 'Previous', 'Current', 'Change', 'Covered-day changes', 'Held out', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     section.rows.map((row) => [
@@ -1827,10 +1839,10 @@ function yearlyDiffLines(section) {
   const lines = [
     `From ${inlineText(weeklyText(section.fromVersion))} to ${inlineText(weeklyText(section.toVersion))}.`,
     '',
-    `Added (${section.counts.added}): ${addedText}.`,
-    `Removed (${section.counts.removed}): ${removedText}.`,
-    `Changed (${section.counts.changed}): ${changedText}.`,
-    `Unchanged (${section.counts.unchanged}): ${unchangedText}.`,
+    `Added (${safeString(safeField(section.counts, 'added'))}): ${addedText}.`,
+    `Removed (${safeString(safeField(section.counts, 'removed'))}): ${removedText}.`,
+    `Changed (${safeString(safeField(section.counts, 'changed'))}): ${changedText}.`,
+    `Unchanged (${safeString(safeField(section.counts, 'unchanged'))}): ${unchangedText}.`,
   ];
   if (section.changed.length > 0) {
     lines.push(
@@ -1932,7 +1944,7 @@ function yearlySectionLines(heading, section, artifact) {
 function yearlyDiffHtml(section, artifact) {
   const parts = [
     `<p>From ${escapeHtml(weeklyText(section.fromVersion))} to ${escapeHtml(weeklyText(section.toVersion))}.</p>`,
-    `<ul><li>Added (${escapeHtml(showValue(section.counts.added))}): ${escapeHtml(section.added.length === 0 ? 'none' : section.added.map((entry) => weeklyText(entry.id)).join('; '))}.</li><li>Removed (${escapeHtml(showValue(section.counts.removed))}): ${escapeHtml(section.removed.length === 0 ? 'none' : section.removed.map((entry) => weeklyText(entry.id)).join('; '))}.</li><li>Changed (${escapeHtml(showValue(section.counts.changed))}): ${escapeHtml(section.changed.length === 0 ? 'none' : section.changed.map((entry) => weeklyText(entry.id)).join('; '))}.</li><li>Unchanged (${escapeHtml(showValue(section.counts.unchanged))}): ${escapeHtml(section.unchanged.length === 0 ? 'none' : section.unchanged.map((entry) => weeklyText(entry)).join('; '))}.</li></ul>`,
+    `<ul><li>Added (${escapeHtml(showValue(safeField(section.counts, 'added')))}): ${escapeHtml(section.added.length === 0 ? 'none' : section.added.map((entry) => weeklyText(entry.id)).join('; '))}.</li><li>Removed (${escapeHtml(showValue(safeField(section.counts, 'removed')))}): ${escapeHtml(section.removed.length === 0 ? 'none' : section.removed.map((entry) => weeklyText(entry.id)).join('; '))}.</li><li>Changed (${escapeHtml(showValue(safeField(section.counts, 'changed')))}): ${escapeHtml(section.changed.length === 0 ? 'none' : section.changed.map((entry) => weeklyText(entry.id)).join('; '))}.</li><li>Unchanged (${escapeHtml(showValue(safeField(section.counts, 'unchanged')))}): ${escapeHtml(section.unchanged.length === 0 ? 'none' : section.unchanged.map((entry) => weeklyText(entry)).join('; '))}.</li></ul>`,
   ];
   if (section.changed.length > 0) {
     parts.push(
@@ -2095,27 +2107,33 @@ const QUARTERLY_EXCLUDED_LABELS = Object.freeze({
 });
 
 function quarterlyExcludedText(excluded) {
-  return Object.entries(excluded ?? {})
-    .filter(([, count]) => count > 0)
-    .map(
-      ([key, count]) =>
-        `${count} ${QUARTERLY_EXCLUDED_LABELS[key] ?? key}${count === 1 ? '' : 's'}`,
-    )
-    .join('; ');
+  const parts = [];
+  for (const [key, count] of Object.entries(excluded ?? {})) {
+    const numeric = safeFiniteNumber(count);
+    if (numeric === null || !(numeric > 0)) continue;
+    parts.push(
+      `${safeString(count)} ${QUARTERLY_EXCLUDED_LABELS[key] ?? safeString(key)}${numeric === 1 ? '' : 's'}`,
+    );
+  }
+  return parts.join('; ');
 }
 
 function quarterlyRateText(band) {
   if (band.hitRate === null || band.hitRate === undefined) return '—';
-  return `${(band.hitRate * 100).toFixed(1)}%`;
+  const rate = safeFiniteNumber(band.hitRate);
+  if (rate === null) return '—';
+  return `${(rate * 100).toFixed(1)}%`;
 }
 
 function quarterlyScoreText(band) {
   if (band.brierScore === null || band.brierScore === undefined) return '—';
-  return band.brierScore.toFixed(3);
+  const score = safeFiniteNumber(band.brierScore);
+  if (score === null) return '—';
+  return score.toFixed(3);
 }
 
 function quarterlyCountText(values) {
-  return values.length === 0 ? 'none' : values.join(', ');
+  return !Array.isArray(values) || values.length === 0 ? 'none' : values.map(safeString).join(', ');
 }
 
 function quarterlyCalibrationLines(section) {
@@ -2223,10 +2241,13 @@ function hasRealAttribution(value) {
 }
 
 function quarterlyExpectationLines(section) {
-  const comparedCount = section.comparedCount ?? section.entries.filter((entry) => entry.compared).length;
-  const notComparedCount = section.entries.length - comparedCount;
+  const rawCompared =
+    section.comparedCount ?? section.entries.filter((entry) => entry.compared).length;
+  const comparedNumeric = safeFiniteNumber(rawCompared);
+  const comparedCount = comparedNumeric === null ? 0 : comparedNumeric;
+  const notComparedCount = Math.max(0, section.entries.length - comparedCount);
   const lines = [
-    `Entries compared: ${comparedCount}${notComparedCount > 0 ? ` (${notComparedCount} not compared: no outcome recorded)` : ''}.`,
+    `Entries compared: ${safeString(rawCompared)}${notComparedCount > 0 ? ` (${safeString(notComparedCount)} not compared: no outcome recorded)` : ''}.`,
   ];
   if (section.entries.length === 0) return [...lines, '', '- None was recorded for the quarter.'];
   lines.push('');
@@ -2340,9 +2361,12 @@ function quarterlyClaimRecordHtml(section) {
 }
 
 function quarterlyExpectationHtml(section) {
-  const comparedCount = section.comparedCount ?? section.entries.filter((entry) => entry.compared).length;
-  const notComparedCount = section.entries.length - comparedCount;
-  const intro = `<p>Entries compared: ${escapeHtml(String(comparedCount))}${notComparedCount > 0 ? ` (${escapeHtml(String(notComparedCount))} not compared: no outcome recorded)` : ''}.</p>`;
+  const rawCompared =
+    section.comparedCount ?? section.entries.filter((entry) => entry.compared).length;
+  const comparedNumeric = safeFiniteNumber(rawCompared);
+  const comparedCount = comparedNumeric === null ? 0 : comparedNumeric;
+  const notComparedCount = Math.max(0, section.entries.length - comparedCount);
+  const intro = `<p>Entries compared: ${escapeHtml(safeString(rawCompared))}${notComparedCount > 0 ? ` (${escapeHtml(safeString(notComparedCount))} not compared: no outcome recorded)` : ''}.</p>`;
   if (section.entries.length === 0) {
     return `${intro}<p>None was recorded for the quarter.</p>`;
   }
@@ -2497,7 +2521,7 @@ export function renderArtifact(artifact = {}) {
   }
   const carryCount = artifact.carry?.count ?? 0;
   if (!Number.isInteger(carryCount) || carryCount < 0 || carryCount > 5) {
-    throw new TypeError(`daily carry queue is capped at five, saw ${carryCount}`);
+    throw new TypeError(`daily carry queue is capped at five, saw ${safeString(carryCount)}`);
   }
   if (Array.isArray(artifact.carry?.items) && artifact.carry.items.length > 5) {
     throw new TypeError(`daily carry queue is capped at five, saw ${artifact.carry.items.length} items`);

@@ -17,7 +17,16 @@
 import { randomUUID } from 'node:crypto';
 import { CLAIM_LIMITS as FIXED_CLAIM_LIMITS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { normalizeClaimState } from './records.mjs';
-import { toMillis } from './time.mjs';
+import { safeText, toMillis } from './time.mjs';
+
+/** Read a claim id safely, mapping throwing getters to a bounded placeholder. */
+function safeReadId(claim) {
+  try {
+    return claim?.id;
+  } catch {
+    return '[unprintable]';
+  }
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -127,7 +136,11 @@ function missingFields(input) {
 }
 
 function cloneClaim(claim, overrides = {}) {
-  return Object.freeze({ ...claim, ...overrides });
+  try {
+    return Object.freeze({ ...claim, ...overrides });
+  } catch {
+    throw new TypeError('claim content could not be read: invalid or unprintable value');
+  }
 }
 
 function frozenSource(source) {
@@ -140,7 +153,11 @@ function frozenSource(source) {
 
 function frozenReading(reading) {
   if (reading === null || typeof reading !== 'object') return Object.freeze({ status: 'not_published' });
-  return Object.freeze({ ...reading });
+  try {
+    return Object.freeze({ ...reading });
+  } catch {
+    throw new TypeError('reading content could not be read: invalid or unprintable value');
+  }
 }
 
 function voidRecord(claim, reason, now) {
@@ -226,13 +243,23 @@ function appliedSettlement(claim, reading, now, version) {
 }
 
 function result(claim, status, reason, extra = {}) {
+  let settlement = null;
+  let evidence = Object.freeze([]);
+  let amendments = Object.freeze([]);
+  try {
+    settlement = claim?.settlement ?? null;
+    evidence = claim?.evidence ?? Object.freeze([]);
+    amendments = claim?.amendments ?? Object.freeze([]);
+  } catch {
+    throw new TypeError('claim result fields could not be read: invalid or unprintable value');
+  }
   return Object.freeze({
     claim,
     status,
     reason: reason ?? null,
-    settlement: claim.settlement ?? null,
-    evidence: claim.evidence ?? Object.freeze([]),
-    amendments: claim.amendments ?? Object.freeze([]),
+    settlement,
+    evidence,
+    amendments,
     reopened: false,
     ...extra,
   });
@@ -521,7 +548,13 @@ export function settleDueClaims({ claims = [], now, readings = {} } = {}) {
  */
 export function settleClaim({ claim, now, reading } = {}) {
   const read = frozenReading(reading);
-  const state = normalizeClaimState(claim.state);
+  let rawState;
+  try {
+    rawState = claim?.state;
+  } catch {
+    throw new TypeError('claim state could not be read: [unprintable]');
+  }
+  const state = normalizeClaimState(rawState);
 
   if (state === 'voided') {
     return result(claim, 'voided', 'post_void_publication_does_not_reopen');
@@ -542,7 +575,7 @@ export function settleClaim({ claim, now, reading } = {}) {
   }
 
   if (state !== 'active') {
-    return result(claim, 'unchanged', `claim_${state}`);
+    return result(claim, 'unchanged', `claim_${safeText(state)}`);
   }
 
   if (toMillis(claim.resolutionTime, 'resolution') > toMillis(now, 'run')) {
@@ -634,11 +667,17 @@ export function resolveOpenOutcome({ claim, reading, confirmed = false, now } = 
  * exclude it from calibration until resolved (FR-22, A.6).
  */
 export function disputeClaim({ claim, evidence, now } = {}) {
+  let claimId;
+  try {
+    claimId = claim?.id;
+  } catch {
+    throw new TypeError('disputeClaim: invalid claim id [unprintable]');
+  }
   const record = Object.freeze({
-    id: `dispute-${claim.id}-${randomUUID()}`,
+    id: `dispute-${safeText(claimId)}-${randomUUID()}`,
     kind: 'dispute',
     state: 'recorded',
-    claimId: claim.id,
+    claimId,
     evidence,
     createdAt: now,
     scored: false,
@@ -970,7 +1009,7 @@ export function rehearsalOutcome({
     now: answer?.now ?? now,
   });
   const record = Object.freeze({
-    id: assessment.claim === null ? null : `rehearsal-${assessment.claim.id}`,
+    id: assessment.claim === null ? null : `rehearsal-${safeText(safeReadId(assessment.claim))}`,
     kind: 'rehearsal',
     state: 'answered',
     trigger: rehearsal?.trigger ?? null,

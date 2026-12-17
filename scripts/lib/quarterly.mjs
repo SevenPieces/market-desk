@@ -291,7 +291,19 @@ export function subscriptionReview({ subscriptions = [] } = {}) {
       keep: requirement.length > 0,
     });
   });
-  const totalMonthlyUsd = entries.reduce((sum, entry) => sum + entry.monthlyUsd, 0);
+  let totalMonthlyUsd = 0;
+  for (const entry of entries) {
+    let amount;
+    try {
+      amount = Number(entry.monthlyUsd);
+    } catch {
+      throw new TypeError('subscription monthlyUsd must be a finite number');
+    }
+    if (!Number.isFinite(amount)) {
+      throw new TypeError('subscription monthlyUsd must be a finite number');
+    }
+    totalMonthlyUsd += amount;
+  }
   const missingRequirement = entries
     .filter((entry) => !entry.keep)
     .map((entry) => entry.name);
