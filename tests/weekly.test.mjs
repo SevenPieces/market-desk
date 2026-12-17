@@ -2389,3 +2389,81 @@ test('weekly Previous attributed cells accept percent values and refuse comma-gr
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('weekly conflict readings and covered-day changes accept scientific and dot numeric forms (weekly numeric forms)', () => {
+  const input = weeklyInput();
+  const base = {
+    ...input.tape.current[0],
+    priorClose: {
+      value: 5120,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-10T15:00:00+08:00',
+      asOf: '2026-12-10T16:00:00+08:00',
+      series: input.tape.current[0].series,
+    },
+  };
+  const built = artifact({
+    tape: {
+      current: [
+        {
+          ...base,
+          conflict: {
+            ambiguous: true,
+            readings: [
+              {
+                value: 1e-7,
+                source: 'Other Wire',
+                publicationTime: '2026-12-11T15:00:00+08:00',
+                asOf: '2026-12-11T16:00:00+08:00',
+              },
+            ],
+          },
+        },
+        ...input.tape.current.slice(1),
+      ],
+      previous: input.tape.previous,
+    },
+  });
+  const rendered = renderArtifact(built);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-num-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    assert.equal(check(rendered.markdown).status, 0, 'a weekly conflict reading 1e-7 passes the gate');
+
+    for (const good of [1e-7, 1e21, 0.5]) {
+      const current = input.tape.current.map((entry, index) =>
+        index === 0 ? { ...entry, dailyChanges: [good, 5], dailyChangeDates: ['2026-12-07', '2026-12-08'] } : entry,
+      );
+      const covered = artifact({ tape: { current, previous: input.tape.previous } });
+      assert.equal(
+        check(renderArtifact(covered).markdown).status,
+        0,
+        `a weekly covered-day change ${good} passes the gate`,
+      );
+    }
+
+    const lines = rendered.markdown.split('\n');
+    const headerAt = lines.findIndex((line) => /^\| Instrument \| Previous \| Current \|/.test(line));
+    const headers = lines[headerAt].split('|').slice(1, -1).map((c) => c.trim());
+    const rowAt = lines.findIndex((line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'));
+    const coveredAt = headers.findIndex((h) => /^covered-day changes/i.test(h));
+    assert.ok(coveredAt >= 0, 'the Covered-day changes column exists');
+    for (const bad of ['1,000', 'banana']) {
+      const cells = lines[rowAt].split('|').slice(1, -1).map((c) => c.trim());
+      cells[coveredAt] = bad;
+      const next = [...lines];
+      next[rowAt] = `| ${cells.join(' | ')} |`;
+      const result = check(next.join('\n'));
+      assert.equal(result.status, 1, `covered-day change ${JSON.stringify(bad)} fails`);
+      assert.match(result.stdout, /weekly-comparison-row|covered|value/i);
+    }
+    // Coverage cell in the unprefixed rendered fixture with a conflict line.
+    assert.equal(check(renderArtifact(artifact()).markdown).status, 0, 'the ordinary weekly sample is unchanged');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -35,7 +35,7 @@ import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
 import { proposeProxySet } from '../scripts/lib/proxy.mjs';
 import { buildQuarterlyArtifact } from '../scripts/lib/quarterly.mjs';
 import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
-import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
+import { tapeSummaryRows, TAPE_PRIOR_CLOSE } from './helpers/tape-fixture.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact-html.mjs', import.meta.url));
 const MARKDOWN_CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
@@ -1713,6 +1713,48 @@ test('item outlets with phrase tokens or NA+digit/dash forms are refused by the 
         `outlet ${JSON.stringify(good)}: Markdown gate`,
       );
       assertPass(runGate([htmlFile]), `outlet ${JSON.stringify(good)}: HTML gate`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rendered daily conflict readings 1e-7 and 1e+21 pass both gates (conflict numeric forms)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-conflict-num-'));
+  try {
+    for (const value of [1e-7, 1e21]) {
+      const artifact = {
+        ...dailyArtifact(),
+        marketSummary: tapeSummaryRows({
+          'S&P 500': {
+            status: 'open',
+            value: 5123.45,
+            priorClose: { ...TAPE_PRIOR_CLOSE, value },
+            conflict: {
+              ambiguous: true,
+              readings: [
+                {
+                  value,
+                  source: 'Other Wire',
+                  publicationTime: `${DATE}T14:00:00+08:00`,
+                  asOf: `${DATE}T15:00:00+08:00`,
+                },
+              ],
+            },
+          },
+          copper: { status: 'unavailable' },
+        }),
+      };
+      const rendered = renderArtifact(artifact);
+      const mdFile = path.join(dir, `${DATE}-conflict-${value}.md`);
+      const htmlFile = path.join(dir, `${DATE}-conflict-${value}.html`);
+      fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+      fs.writeFileSync(htmlFile, rendered.html, 'utf8');
+      assertPass(
+        spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+        `rendered conflict reading ${value}: Markdown gate`,
+      );
+      assertPass(runGate([htmlFile]), `rendered conflict reading ${value}: HTML gate`);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

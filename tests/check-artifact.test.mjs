@@ -3221,3 +3221,20 @@ test('derived tape change/ratio/bar numeric forms and scientific context levels 
   );
   assertAccepted(runCheck(sample), 'ordinary fixtures are unchanged');
 });
+
+test('daily Conflict readings accept valid numeric forms and refuse placeholders (conflict numeric forms)', () => {
+  const sample = dailySample();
+  const conflictLine = (reading) =>
+    `- Conflict: S&P 500 — primary 5123.45 (Example Market Data, as of 2026-12-09T15:00:00+08:00) vs ${reading} (Other Wire, as of 2026-12-09T15:00:00+08:00); marked ambiguous and held out from selection until resolved.`;
+  const withConflict = (reading) =>
+    sample.replace('\n## Selected items', `\n${conflictLine(reading)}\n\n## Selected items`);
+  for (const good of ['.5', '5.', '1e3']) {
+    assertAccepted(runCheck(withConflict(good)), `conflict reading "${good}" passes`);
+  }
+  for (const bad of ['1,000', '5%', 'banana']) {
+    const result = runCheck(withConflict(bad));
+    assert.equal(result.status, 1, `conflict reading "${bad}" fails`);
+    assert.match(result.stdout, /daily-conflict/);
+  }
+  assertAccepted(runCheck(sample), 'the ordinary daily sample is unchanged');
+});

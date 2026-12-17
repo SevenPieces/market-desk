@@ -337,7 +337,13 @@ function pieceSequenceValid(region, minimumPieces) {
     const separator = text.indexOf(' vs ', from);
     if (separator < 0) break;
     const after = text.slice(separator + 4);
-    if (/^[+-]?\d+(?:\.\d+)? \(/.test(after)) candidates.push(separator);
+    const openAt = after.indexOf(' (');
+    if (openAt > 0) {
+      const candidate = after.slice(0, openAt).trim();
+      if (isNumericText(candidate) && parseSignedNumber(candidate) !== null) {
+        candidates.push(separator);
+      }
+    }
     from = separator + 1;
   }
   const failed = new Set();
@@ -1356,19 +1362,6 @@ function parseWeeklyPriorCloseSegment(segment) {
   return !isPlaceholderSource(source) && isTimestampCell(published) && isTimestampCell(asOf);
 }
 
-/** The '(' opening a reading/primary attribution before ', as of ': preceded by a numeric value. */
-function attributionOpenBefore(text, asOfAt) {
-  let index = asOfAt - 1;
-  while (index >= 0) {
-    const open = text.lastIndexOf('(', index);
-    if (open < 0) return -1;
-    const before = text.slice(0, open);
-    if (/\s$/.test(before) && /[+-]?\d+(?:\.\d+)?$/.test(before.trimEnd())) return open;
-    index = open - 1;
-  }
-  return -1;
-}
-
 /** Every "(<source>, as of <time>)" part in the suffix has a real source and time. */
 function hasValidAttributionParts(text) {
   if (text.length > 4000) return false;
@@ -1398,13 +1391,13 @@ function findWeeklyPriorCloseBoundary(text) {
     // Cut before the primary piece at the structural ' — primary <number> ('
     // marker while keeping the prior-close closing ') — ' for the candidate
     // scan; a prior-close source containing ' vs ' stays whole.
-    const primaryPattern = / — primary [+-]?\d+(?:\.\d+)? \(/g;
+    const primaryPattern = / — primary [+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)? \(/g;
     let match;
     let markerAt2 = -1;
     while ((match = primaryPattern.exec(rest)) !== null) markerAt2 = match.index;
     if (markerAt2 >= 0) region = rest.slice(0, markerAt2 + 3);
     else {
-      const vsPattern = / vs [+-]?\d+(?:\.\d+)? \(/g;
+      const vsPattern = / vs [+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)? \(/g;
       let vsMatch;
       let vsAt = -1;
       while ((vsMatch = vsPattern.exec(rest)) !== null) vsAt = vsMatch.index;
@@ -1521,7 +1514,9 @@ function checkWeeklyComparison(cadence, sections) {
       const pairsValid =
         pairs.length > 0 &&
         pairs.every((pair) => {
-          const match = /^(\d{4}-\d{2}-\d{2})\s+([+-]?\d+(?:\.\d+)?)$/.exec(pair.trim());
+          const match = /^(\d{4}-\d{2}-\d{2})\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)$/.exec(
+            pair.trim(),
+          );
           return (
             match !== null &&
             isRealCalendarDate(match[1]) &&
