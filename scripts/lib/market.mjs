@@ -477,7 +477,9 @@ export function tapeRow({
     if (value !== undefined) {
       throw new TypeError('an unavailable row cannot carry a figure');
     }
-    const validatedConflict = validateConflict(conflict, where);
+    if (conflict !== null && conflict !== undefined) {
+      throw new TypeError('an unavailable row cannot carry a conflict');
+    }
     return Object.freeze({
       instrument,
       status,
@@ -495,8 +497,8 @@ export function tapeRow({
       change: null,
       normalRangeRatio: null,
       moved: false,
-      conflict: validatedConflict,
-      ambiguous: validatedConflict?.ambiguous === true,
+      conflict: null,
+      ambiguous: false,
     });
   }
   throw new TypeError(`unknown tape status: ${boundedValue(status)}`);

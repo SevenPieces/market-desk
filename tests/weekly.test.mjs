@@ -2164,7 +2164,10 @@ test('weekly gap quotes none/unknown/n/a pass the gate, while empty or dash-only
 
 test('a weekly comparison with an unavailable tape row builds, renders dashes and passes the gate (ADV6-1)', () => {
   const input = weeklyInput();
-  const unavailable = tapeRow({ instrument: 'S&P 500', status: 'unavailable' });
+  const unavailable = {
+    ...tapeRow({ instrument: 'S&P 500', status: 'unavailable' }),
+    driver: 'Asset prices supplied',
+  };
   const result = buildWeeklyArtifact({
     ...input,
     tape: { current: [unavailable, ...input.tape.current.slice(1)], previous: input.tape.previous },
@@ -2178,13 +2181,23 @@ test('a weekly comparison with an unavailable tape row builds, renders dashes an
   assert.ok(line, 'the unavailable comparison row renders');
   assert.ok(line.includes('unavailable'), 'the row states unavailable');
   assert.ok(!line.includes('N/A'), 'no supplied source is echoed');
+  assert.ok(!line.includes('Asset prices supplied'), 'no supplied driver is echoed');
   assert.match(line, /—/, 'the row carries dashes');
+  assert.ok(!rendered.markdown.includes('Asset prices supplied'), 'the supplied driver appears nowhere');
+  assert.ok(!rendered.html.includes('Asset prices supplied'), 'the supplied driver appears nowhere in HTML');
+  const driverAt = line.split('|').slice(1, -1).map((cell) => cell.trim()).findIndex((cell, position) => position >= 0 && cell === 'Asset prices');
+  assert.equal(driverAt, -1, 'no supplied driver cell is rendered');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-unavailable-'));
   try {
     const file = path.join(dir, '2026-12-13-weekly.md');
     fs.writeFileSync(file, rendered.markdown, 'utf8');
     const out = spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
     assert.equal(out.status, 0, `the weekly with an unavailable row passes the gate:\n${out.stdout}${out.stderr}`);
+    const htmlCli = fileURLToPath(new URL('../scripts/check-artifact-html.mjs', import.meta.url));
+    const htmlFile = path.join(dir, '2026-12-13-weekly.html');
+    fs.writeFileSync(htmlFile, rendered.html, 'utf8');
+    const htmlOut = spawnSync(process.execPath, [htmlCli, '--check', htmlFile], { encoding: 'utf8' });
+    assert.equal(htmlOut.status, 0, `the weekly HTML with an unavailable row passes the gate:\n${htmlOut.stdout}${htmlOut.stderr}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

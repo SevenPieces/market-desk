@@ -1793,3 +1793,43 @@ test('daily unavailable rows render dashes, a missing primary or a dash-leading 
     assert.ok(control.markdown.includes('Source:'), `${outlet}: renders its Source line`);
   }
 });
+
+test('a raw unavailable row carrying a conflict renders no conflict lines and passes the gate (ADV6-1)', () => {
+  const base = makeArtifact();
+  const rawUnavailable = {
+    instrument: 'copper',
+    status: 'unavailable',
+    value: null,
+    source: null,
+    publicationTime: null,
+    asOf: null,
+    conflict: {
+      ambiguous: true,
+      readings: [
+        {
+          value: 4.2,
+          source: 'Other Wire',
+          publicationTime: '2026-12-09T15:00:00+08:00',
+          asOf: '2026-12-09T16:00:00+08:00',
+        },
+      ],
+    },
+  };
+  const artifact = {
+    ...base,
+    marketSummary: base.marketSummary.map((row) =>
+      row.instrument === 'copper' ? rawUnavailable : row,
+    ),
+  };
+  let rendered = null;
+  try {
+    rendered = renderArtifact(artifact);
+  } catch (error) {
+    assert.ok(error instanceof TypeError, 'if the renderer refuses the row it throws a TypeError');
+    assert.ok(String(error.message).length <= 200, 'the refusal message is bounded');
+    return;
+  }
+  assert.doesNotMatch(rendered.markdown, /^- (?:Conflict|Corroboration):/m, 'no Conflict/Corroboration line renders');
+  assert.doesNotMatch(rendered.html, /Conflict:|Corroboration:/, 'no conflict wording appears in HTML');
+  assert.equal(dailyGateAccepts(rendered.markdown), true, 'the rendered artifact passes the gate');
+});

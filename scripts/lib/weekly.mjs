@@ -232,7 +232,7 @@ function comparisonSection({ tape, week, previousWeek }) {
         currentValue: null,
         change: null,
         direction: null,
-        driver: row.driver ?? null,
+        driver: null,
         dailyChanges: Object.freeze([]),
         dailyChangeDates: Object.freeze([]),
         series: null,

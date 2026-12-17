@@ -758,3 +758,26 @@ test('tapeRow refuses placeholder sources with a bounded TypeError naming the in
   const unavailable = tapeRow({ instrument: 'copper', status: 'unavailable' });
   assert.equal(unavailable.status, 'unavailable', 'an unavailable row with no source still builds');
 });
+
+test('an unavailable tape row carrying a conflict is refused (ADV6-1)', () => {
+  const reading = {
+    value: 4.2,
+    source: 'Other Wire',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T16:00:00+08:00',
+  };
+  for (const conflict of [
+    { ambiguous: true, readings: [reading] },
+    { ambiguous: false, readings: [reading] },
+  ]) {
+    assert.throws(
+      () => tapeRow({ instrument: 'copper', status: 'unavailable', conflict }),
+      (error) => {
+        assert.ok(error instanceof TypeError, 'an unavailable row with a conflict throws');
+        assert.match(String(error.message), /an unavailable row cannot carry a conflict/);
+        assert.ok(String(error.message).length <= 200, 'the message is bounded');
+        return true;
+      },
+    );
+  }
+});

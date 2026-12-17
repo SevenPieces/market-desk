@@ -346,7 +346,7 @@ function buildDailyTapeRow(row, index) {
   // long value is cut to 40 chars so no long payload reaches the artifact.
   const displayTime = (value) => boundedLabel(showTime(value), 40);
   const status = dailyStatus(row?.status);
-  const conflict = validateTapeConflict(row?.conflict, where);
+  const conflict = status === 'unavailable' ? null : validateTapeConflict(row?.conflict, where);
   if (status === 'unavailable') {
     return {
       instrument: name,
@@ -1493,7 +1493,7 @@ function weeklyComparisonLines(section) {
         labelCell(weeklyText(row.direction)),
         labelCell(weeklyText(row.series)),
         labelCell(weeklyComparisonBarText(row)),
-        labelCell(weeklyText(row.driver)),
+        labelCell(weeklyText(row.unavailable === true ? null : row.driver)),
         labelCell(weeklyText(row.source)),
         labelCell(weeklyTimeText(row.publicationTime)),
         labelCell(weeklyTimeText(row.asOf)),
@@ -1650,7 +1650,7 @@ function weeklyComparisonHtml(section) {
       weeklyText(row.direction),
       weeklyText(row.series),
       weeklyComparisonBarText(row),
-      weeklyText(row.driver),
+      weeklyText(row.unavailable === true ? null : row.driver),
       weeklyText(row.source),
       weeklyTimeText(row.publicationTime),
       weeklyTimeText(row.asOf),
