@@ -300,6 +300,45 @@ function isSignedChangeCell(cell) {
   return /^[+-]\d+(?:\.\d+)?$/.test(text) || /^0(?:\.0+)?$/.test(text);
 }
 
+/** One conflict side: `<numeric value> (<non-placeholder source>, as of <valid time>)`. */
+function conflictPieceValid(piece) {
+  const text = piece.trim();
+  const open = text.indexOf(' (');
+  if (open < 0 || !text.endsWith(')')) return false;
+  const value = text.slice(0, open).trim();
+  if (!isNumericText(value)) return false;
+  const attributes = text.slice(open + 2, -1);
+  const asOfAt = attributes.lastIndexOf(', as of ');
+  if (asOfAt < 0) return false;
+  const source = attributes.slice(0, asOfAt).trim();
+  const asOf = attributes.slice(asOfAt + 8).trim();
+  return !isPlaceholderSource(source) && isTimestampCell(asOf);
+}
+
+/**
+ * A Conflict line's source/reading part, split at ' vs ' before the ';' tail,
+ * must validate every piece: the primary piece and each reading piece carries a
+ * numeric value, a non-placeholder source and a calendar-valid as-of time.
+ */
+function conflictSidesValid(text) {
+  if (text.length > 4000) return false;
+  const marker = 'primary ';
+  let searchFrom = text.length;
+  while (searchFrom >= 0) {
+    const at = text.lastIndexOf(marker, searchFrom);
+    if (at < 0) return false;
+    const pieceStart = at + marker.length;
+    let region = text.slice(pieceStart);
+    const semi = region.indexOf(';');
+    if (semi >= 0) region = region.slice(0, semi);
+    region = region.trim();
+    const pieces = region.split(' vs ');
+    if (pieces.length >= 2 && pieces.every((piece) => conflictPieceValid(piece))) return true;
+    searchFrom = at - 1;
+  }
+  return false;
+}
+
 function hasAttributedCells(cell) {
   const text = String(cell ?? '');
   return /\bpublished\b/i.test(text) && /\bas of\b/i.test(text) && text.includes('—');
@@ -925,7 +964,8 @@ function checkDailyStructure(lines, cadence, sections) {
         !/\bvs\b/i.test(trimmed) ||
         !/marked ambiguous/i.test(trimmed) ||
         !/held out[^.;]*until resolved/i.test(trimmed) ||
-        asOfCount < 2
+        asOfCount < 2 ||
+        !conflictSidesValid(trimmed)
       ) {
         conflictProblem = true;
       }
@@ -1163,7 +1203,8 @@ function checkWeeklyComparison(cadence, sections) {
         !/\bvs\b/i.test(trimmed) ||
         !/marked ambiguous/i.test(trimmed) ||
         !/held out[^.;]*until resolved/i.test(trimmed) ||
-        asOfCount < 2
+        asOfCount < 2 ||
+        !conflictSidesValid(trimmed)
       ) {
         conflictProblem = true;
       }

@@ -986,6 +986,25 @@ test('weekly conflict accepts parenthesised, plain, comma and em-dash sources an
     assert.equal(badReading.md.status, 1, 'a conflict line missing the boundary reading source fails');
     assert.match(badReading.md.stdout, /weekly-conflict/);
 
+    // Removing the reading or primary attribution from a valid Conflict line fails.
+    const plainRendered = renderArtifact(buildWeekly('Example Market Data', 'Other Wire'));
+    const plainLines = plainRendered.markdown.split('\n');
+    const plainAt = plainLines.findIndex((line) => /Conflict:/.test(line));
+    assert.ok(plainAt >= 0, 'the plain conflict line renders');
+    const plainLine = plainLines[plainAt];
+    const attributionCases = [
+      ['reading attribution removed', plainLine.replace(/5150 \(Other Wire, as of [^)]*\)/, '5150')],
+      ['primary attribution removed', plainLine.replace(/primary 5123\.45 \(Example Market Data, as of [^)]*\)/, 'primary 5123.45')],
+    ];
+    for (const [label, replacement] of attributionCases) {
+      assert.notEqual(replacement, plainLine, `${label}: the line was mutated`);
+      const next = [...plainLines];
+      next[plainAt] = replacement;
+      const mdResult = runBoth(next.join('\n'), plainRendered.html).md;
+      assert.equal(mdResult.status, 1, `${label}: fails the Markdown gate`);
+      assert.match(mdResult.stdout, /weekly-conflict/, `${label}: reports weekly-conflict`);
+    }
+
     // A crafted very long conflict line is refused linearly.
     const longLine = [...readingLines];
     longLine[readingAt] = readingLines[readingAt].replace(

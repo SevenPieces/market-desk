@@ -1416,3 +1416,23 @@ test('the daily gate accepts policy-rate level strings and an S&P 5000 range lab
     assert.match(result.stdout, /daily-item-context/);
   }
 });
+
+test('the daily gate rejects a multi-reading Conflict line with a reading attribution removed (daily-conflict)', () => {
+  const sample = dailySample();
+  const insert = (line) => sample.replace('\n## Selected items', `\n${line}\n\n## Selected items`);
+  const valid =
+    '- Conflict: S&P 500 — primary 5123.45 (Example Market Data, as of 2026-12-09T15:00:00+08:00) vs 5150 (Other Wire, as of 2026-12-09T15:00:00+08:00) vs 5140 (Third Source, as of 2026-12-09T15:00:00+08:00); marked ambiguous and held out from selection until resolved.';
+  assertAccepted(runCheck(insert(valid)), 'a valid multi-reading Conflict line passes');
+
+  const missingReadingAttribution =
+    '- Conflict: S&P 500 — primary 5123.45 (Example Market Data, as of 2026-12-09T15:00:00+08:00) vs 5150 (Other Wire, as of 2026-12-09T15:00:00+08:00) vs 5140; marked ambiguous and held out from selection until resolved.';
+  const missing = runCheck(insert(missingReadingAttribution));
+  assert.equal(missing.status, 1, 'a reading without attribution fails the daily gate');
+  assert.match(missing.stdout, /daily-conflict/);
+
+  const missingPrimaryAttribution =
+    '- Conflict: S&P 500 — primary 5123.45 vs 5150 (Other Wire, as of 2026-12-09T15:00:00+08:00); marked ambiguous and held out from selection until resolved.';
+  const missingPrimary = runCheck(insert(missingPrimaryAttribution));
+  assert.equal(missingPrimary.status, 1, 'a primary without attribution fails the daily gate');
+  assert.match(missingPrimary.stdout, /daily-conflict/);
+});
