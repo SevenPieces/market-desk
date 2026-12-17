@@ -3562,3 +3562,70 @@ test('metric/reading/measure/series value-optional tables validate comparison co
   );
   assertAccepted(runCheck(sample), 'the ordinary sample is unchanged');
 });
+
+test('Figure-headed comparison tables without Value report missing rules together with value failures (ADV14-1b)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const row = (header, cells) => {
+    const cols = header.split('|').length - 2;
+    return `${header}\n|${'---|'.repeat(cols)}\n| ${cells.join(' | ')} |`;
+  };
+  const expectBoth = (label, tableText, patterns) => {
+    const result = runCheck(append(tableText));
+    assert.equal(result.status, 1, `${label}: fails`);
+    for (const pattern of patterns) {
+      assert.match(result.stdout, pattern, `${label}: reports ${pattern}`);
+    }
+    return result;
+  };
+
+  expectBoth(
+    'Figure|Current|Previous|Change banana/4.75/-0.25',
+    row('| Figure | Current | Previous | Change |', ['S&P 500', 'banana', '4.75', '-0.25']),
+    [/missing-value-column/, /missing-attribution-columns/, /bare-figure \(value\)/],
+  );
+
+  const cases = [
+    ['Figure|Current banana', '| Figure | Current |', ['S&P 500', 'banana']],
+    ['Figure|Current|Previous|Change|Source banana', '| Figure | Current | Previous | Change | Source |', ['S&P 500', 'banana', '4.75', '-0.25', 'Example Market Data']],
+    ['Figure|Source|Current banana', '| Figure | Source | Current |', ['S&P 500', 'Example Market Data', 'banana']],
+    ['Instrument|Source|Current banana', '| Instrument | Source | Current |', ['S&P 500', 'Example Market Data', 'banana']],
+    ['Instrument|Current|Source banana', '| Instrument | Current | Source |', ['S&P 500', 'banana', 'Example Market Data']],
+    ['Figure|Current|Direction banana no attribution', '| Figure | Current | Direction |', ['S&P 500', 'banana', 'up']],
+    ['Instrument|Reading|Current Reading 5 Current banana', '| Instrument | Reading | Current |', ['S&P 500', '5', 'banana']],
+  ];
+  for (const [label, header, cells] of cases) {
+    expectBoth(label, row(header, cells), [/bare-figure \(value\)/, /missing-value-column|missing-attribution-columns/]);
+  }
+
+  expectBoth(
+    'Figure|Value|Current 5%% no attribution',
+    row('| Dimension | Value | Current |', ['Policy stance', '5', '5%%']),
+    [/missing-attribution-columns/, /bare-figure \(value\)/],
+  );
+  expectBoth(
+    'Figure|Current 5%% no attribution',
+    row('| Figure | Current |', ['S&P 500', '5%%']),
+    [/missing-value-column|missing-attribution-columns/, /bare-figure \(value\)/],
+  );
+
+  const numericControl = runCheck(append(row('| Figure | Current |', ['S&P 500', '5'])));
+  assert.equal(numericControl.status, 1, 'Figure|Current numeric without Value still fails missing checks');
+  assert.match(numericControl.stdout, /missing-value-column|missing-attribution-columns/);
+  assert.doesNotMatch(numericControl.stdout, /bare-figure \(value\)/, 'a numeric Current does not report value');
+  const numericDimension = runCheck(append(row('| Dimension | Value | Current |', ['Policy stance', '5', '4.5'])));
+  assert.equal(numericDimension.status, 1, 'Dimension|Value|Current numeric no attribution fails missing attribution');
+  assert.match(numericDimension.stdout, /bare-figure \(missing-attribution-columns\)/);
+  assert.doesNotMatch(numericDimension.stdout, /bare-figure \(value\)/, 'numeric controls report no value');
+
+  const attributedBanana = runCheck(
+    append(row('| Figure | Value | Current | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |', ['S&P 500', '5', 'banana', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'])),
+  );
+  assert.equal(attributedBanana.status, 1, 'attributed banana Current fails');
+  assert.match(attributedBanana.stdout, /bare-figure \(value\)/);
+  assert.doesNotMatch(attributedBanana.stdout, /missing-/, 'attributed banana reports no missing rule');
+  assertAccepted(
+    runCheck(append(row('| Figure | Value | Current | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |', ['S&P 500', '5', '4.5', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00']))),
+    'attributed numeric control passes',
+  );
+});

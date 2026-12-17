@@ -683,8 +683,23 @@ function checkFigures(lines) {
       for (const line of block.slice(2)) {
         const cells = cellsOf(line);
         if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
-        for (const index of comparisonColumns) {
-          if (!comparisonCellValid(index, String(cells[index] ?? '').trim())) return true;
+        const trimmedCells = comparisonColumns.map((index) =>
+          String(cells[index] ?? '').trim(),
+        );
+        const markerPosition = trimmedCells.findIndex(
+          (cell) => cell.toLowerCase() === 'unavailable',
+        );
+        if (markerPosition >= 0) {
+          for (let position = 0; position < comparisonColumns.length; position += 1) {
+            if (position === markerPosition) continue;
+            const value = trimmedCells[position];
+            if (value !== '' && !/^[—–-]+$/.test(value)) return true;
+          }
+          continue;
+        }
+        for (let position = 0; position < comparisonColumns.length; position += 1) {
+          const index = comparisonColumns[position];
+          if (!comparisonCellValid(index, trimmedCells[position])) return true;
         }
       }
       return false;
@@ -702,6 +717,9 @@ function checkFigures(lines) {
         problems.push('bare-figure (missing-value-column)');
         if (!hasAttribution) {
           problems.push('bare-figure (missing-attribution-columns)');
+          if (comparisonColumns.length > 0 && comparisonCellsBad()) {
+            problems.push('bare-figure (value)');
+          }
           continue;
         }
         // Fall through so the row attribution checks still run even though the
@@ -723,7 +741,12 @@ function checkFigures(lines) {
         }
       } else if (!hasAttribution) {
         // Numeric table without attribution (e.g. Instrument/Reading) fails.
-        if (hasNumericCell) problems.push('bare-figure (missing-attribution-columns)');
+        if (hasNumericCell) {
+          problems.push('bare-figure (missing-attribution-columns)');
+          if (comparisonColumns.length > 0 && comparisonCellsBad()) {
+            problems.push('bare-figure (value)');
+          }
+        }
         continue;
       }
     } else if (!hasAttribution) {
