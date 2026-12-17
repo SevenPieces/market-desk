@@ -591,26 +591,42 @@ function checkFigures(lines) {
     const asOfColumns = columnsFor('as of', /^as of(?:\s*\([^)]*\))?$/i);
     const valueColumns = columnsFor('value', /^value(?:\s*\([^)]*\))?$/i);
     const unitColumns = columnsFor('unit', /^unit(?:\s*\([^)]*\))?$/i);
-    // Do not skip figure tables by numeric-cell or unavailable-row presence:
-    // every figure-table row is validated (an all-dash figure table with bad
-    // attribution must still fail). A table with neither any figure column nor
-    // any numeric cell (e.g. a supplementary Instrument/Status table) is not a
-    // figure table.
     const hasNumericCell = rows.some((line) =>
       cellsOf(line).some((cell) => isNumericCell(cell)),
     );
-    const hasFigureColumns =
-      valueColumns.length > 0 ||
+    const hasFigureHeader = headerCells.some((cell) =>
+      /^figure(?:\s*\([^)]*\))?$/i.test(cell),
+    );
+    const hasValueColumn = valueColumns.length > 0;
+    const hasAttribution =
+      sourceColumns.length > 0 && publishedColumns.length > 0 && asOfColumns.length > 0;
+    const hasOtherFigureColumns =
       unitColumns.length > 0 ||
       sourceColumns.length > 0 ||
       publishedColumns.length > 0 ||
       asOfColumns.length > 0;
-    if (!hasFigureColumns && !hasNumericCell) continue;
-    if (
-      sourceColumns.length === 0 ||
-      publishedColumns.length === 0 ||
-      asOfColumns.length === 0
-    ) {
+    const hasAnyFigureColumn = hasValueColumn || hasOtherFigureColumns;
+    // Supplementary no-figure/no-numeric tables (Instrument/Status, Note/Value
+    // text tables) are not figure tables.
+    if (!hasAnyFigureColumn && !hasNumericCell && !hasFigureHeader) continue;
+    // Comparison tables (weekly/monthly tape comparisons, with Previous/Current/
+    // Change columns) keep attribution checks but do not require a Value column.
+    const isComparisonTable = headerCells.some((cell) =>
+      /^(?:previous|current|change)(?:\b|\s|$)/i.test(cell),
+    );
+    if (!hasValueColumn) {
+      if ((hasFigureHeader || hasOtherFigureColumns) && !isComparisonTable) {
+        problems.push('bare-figure (missing-value-column)');
+        if (!hasAttribution) problems.push('bare-figure (missing-attribution-columns)');
+        continue;
+      }
+      // A value-less comparison table proceeds with attribution checks; any
+      // other numeric table without attribution fails missing attribution.
+      if (!hasAttribution) {
+        if (hasNumericCell) problems.push('bare-figure (missing-attribution-columns)');
+        continue;
+      }
+    } else if (!hasAttribution) {
       problems.push('bare-figure (missing-attribution-columns)');
       continue;
     }
@@ -619,14 +635,14 @@ function checkFigures(lines) {
       const cells = cellsOf(line);
       if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
       const status = statusAt >= 0 ? (cells[statusAt] ?? '').trim().toLowerCase() : '';
+      const cellText = (index) => String(cells[index] ?? '').trim();
+      const dashOnly = (index) => /^[—–-]+$/.test(cellText(index));
+      const blankOrDash = (index) => cellText(index) === '' || dashOnly(index);
       if (status === 'unavailable') {
         // An unavailable figure row must show dashes in EVERY value/unit and
         // attribution cell (a fully dash/blank row passes). Non-dash value/unit
         // reports bare-figure (unavailable); non-dash (or blank in a row that
         // carries any content) attribution reports the matching attribution rule.
-        const cellText = (index) => String(cells[index] ?? '').trim();
-        const dashOnly = (index) => /^[—–-]+$/.test(cellText(index));
-        const blankOrDash = (index) => cellText(index) === '' || dashOnly(index);
         const cellsToCheck = [...valueColumns, ...unitColumns, ...attributionColumns];
         if (cellsToCheck.every((index) => blankOrDash(index))) continue;
         if ([...valueColumns, ...unitColumns].some((index) => !blankOrDash(index))) {
@@ -645,41 +661,53 @@ function checkFigures(lines) {
       }
       // Every non-unavailable figure row is validated. A fully dash/blank row
       // (value, unit and all attribution cells dash/blank) passes; otherwise
-      // source must be real and published/as-of must be valid timestamps.
-      const rowText = (index) => String(cells[index] ?? '').trim();
-      const rowDashOnly = (index) => /^[—–-]+$/.test(rowText(index));
-      const rowBlankOrDash = (index) => rowText(index) === '' || rowDashOnly(index);
+      // value cells must be numeric or dash (not blank), source must be real,
+      // and published/as-of must be valid timestamps.
       const rowCells = [...valueColumns, ...unitColumns, ...attributionColumns];
       const hasValueUnitColumns = valueColumns.length > 0 || unitColumns.length > 0;
       const rowHasNumeric = cells.some((cell) => isNumericCell(cell));
       if (
-        rowCells.every((index) => rowBlankOrDash(index)) &&
+        rowCells.every((index) => blankOrDash(index)) &&
         (hasValueUnitColumns || !rowHasNumeric)
       ) {
         continue;
       }
-      let rowProblem = false;
-      for (const [columns, name] of [
-        [sourceColumns, 'source'],
-        [publishedColumns, 'published'],
-        [asOfColumns, 'as of'],
-      ]) {
-        for (const index of columns) {
-          const cell = cells[index] ?? '';
-          const invalid =
-            name === 'source'
-              ? isPlaceholderSource(cell)
-              : isBlankAttribution(cell) ||
-                isPlaceholderSource(cell) ||
-                !isTimestampCell(String(cell).trim());
-          if (invalid) {
-            problems.push(`bare-figure (${name})`);
-            rowProblem = true;
-            break;
-          }
-        }
-        if (rowProblem) break;
+      let valueBad = false;
+      let sourceBad = false;
+      let publishedBad = false;
+      let asOfBad = false;
+      for (const index of valueColumns) {
+        const trimmed = cellText(index);
+        const validValue = isNumericText(trimmed) || /^[—–-]+$/.test(trimmed);
+        if (!validValue) valueBad = true;
       }
+      for (const index of sourceColumns) {
+        if (isPlaceholderSource(cells[index] ?? '')) sourceBad = true;
+      }
+      for (const index of publishedColumns) {
+        const cell = cells[index] ?? '';
+        if (
+          isBlankAttribution(cell) ||
+          isPlaceholderSource(cell) ||
+          !isTimestampCell(String(cell).trim())
+        ) {
+          publishedBad = true;
+        }
+      }
+      for (const index of asOfColumns) {
+        const cell = cells[index] ?? '';
+        if (
+          isBlankAttribution(cell) ||
+          isPlaceholderSource(cell) ||
+          !isTimestampCell(String(cell).trim())
+        ) {
+          asOfBad = true;
+        }
+      }
+      if (valueBad) problems.push('bare-figure (value)');
+      if (sourceBad) problems.push('bare-figure (source)');
+      if (publishedBad) problems.push('bare-figure (published)');
+      if (asOfBad) problems.push('bare-figure (as of)');
     }
   }
   return problems;

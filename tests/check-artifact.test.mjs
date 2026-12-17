@@ -2608,3 +2608,107 @@ test('spaced-initial NA variants stay refused while the NA Corp family passes th
     assertAccepted(runCheck(setSource(good)), `tape source ${JSON.stringify(good)} passes`);
   }
 });
+
+test('figure Value cells must be numeric or a dash, and unavailable rows stay all-dash (ADV10-1)', () => {
+  const sample = dailySample();
+  const block = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  assert.ok(sample.includes(block), 'the figure block exists');
+  const withTable = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+  const standard = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  for (const bad of ['banana', 'N/A', 'not recorded', '', '1,000', '5%']) {
+    const result = runCheck(withTable(standard, `| S&P 500 | ${bad} | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`));
+    assert.equal(result.status, 1, `figure Value ${JSON.stringify(bad)} fails`);
+    assert.match(result.stdout, /bare-figure \(value\)/, `figure Value ${JSON.stringify(bad)} reports bare-figure (value)`);
+  }
+  assertAccepted(
+    runCheck(withTable(standard, '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |')),
+    'a numeric Value passes',
+  );
+  assertAccepted(
+    runCheck(withTable(standard, '| S&P 500 | — | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |')),
+    'a dash Value with valid attribution passes',
+  );
+
+  const withStatus = '| Figure | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  assertAccepted(
+    runCheck(withTable(withStatus, '| S&P 500 | unavailable | — | — | — | — |')),
+    'an all-dash unavailable row passes',
+  );
+  const unavailableNumeric = runCheck(
+    withTable(withStatus, '| S&P 500 | unavailable | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'),
+  );
+  assert.equal(unavailableNumeric.status, 1, 'Status unavailable with numeric value fails');
+  assert.match(unavailableNumeric.stdout, /bare-figure|unavailable/);
+
+  const valueAndSource = runCheck(
+    withTable(standard, '| S&P 500 | banana | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |'),
+  );
+  assert.equal(valueAndSource.status, 1, 'Value banana + Source N/A fails');
+  assert.match(valueAndSource.stdout, /bare-figure \(value\)/);
+  assert.match(valueAndSource.stdout, /bare-figure \(source\)/);
+
+  assertAccepted(runCheck(sample), 'the sample daily passes');
+});
+
+test('figure tables without a Value column fail, while valid and supplementary tables pass (ADV10-2)', () => {
+  const sample = dailySample();
+  const block = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  assert.ok(sample.includes(block), 'the figure block exists');
+  const withTable = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+
+  const noValue = runCheck(
+    withTable(
+      '| Figure | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ),
+  );
+  assert.equal(noValue.status, 1, 'a figure table with no Value column fails');
+  assert.match(noValue.stdout, /bare-figure \(missing-value-column\)/);
+
+  const unitNoValue = runCheck(
+    withTable(
+      '| Figure | Unit | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | points | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ),
+  );
+  assert.equal(unitNoValue.status, 1, 'a figure table with Unit but no Value column fails');
+  assert.match(unitNoValue.stdout, /bare-figure \(missing-value-column\)/);
+
+  const figureOnly = runCheck(withTable('| Figure |', '| S&P 500 |'));
+  assert.equal(figureOnly.status, 1, 'a Figure-only table fails');
+  assert.match(figureOnly.stdout, /bare-figure|missing-value-column/);
+
+  assertAccepted(
+    runCheck(withTable(
+      '| Figure | Value | Unit | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | 5123.45 | points | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    )),
+    'a valid Figure|Value|Unit table passes',
+  );
+  assertAccepted(runCheck(sample), 'the standard valid figure table passes');
+
+  // A supplementary Instrument/Status table (no figure columns, no numeric) is skipped/passes.
+  const supplementary = `${sample}\n| Instrument | Status |\n|---|---|\n| S&P 500 | open |\n`;
+  assertAccepted(runCheck(supplementary), 'a supplementary Instrument/Status table passes');
+
+  // Instrument/Reading numeric without attribution still fails missing-attribution-columns.
+  const numericNoAttribution = `${sample}\n| Instrument | Reading |\n|---|---|\n| S&P 500 | 5123.45 |\n`;
+  const numericResult = runCheck(numericNoAttribution);
+  assert.equal(numericResult.status, 1, 'an unattributed numeric Instrument/Reading table fails');
+  assert.match(numericResult.stdout, /missing-attribution-columns|bare-figure/);
+
+  const sourceNA = runCheck(
+    withTable(
+      '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | 5123.45 | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ),
+  );
+  assert.equal(sourceNA.status, 1, 'a figure Value table with Source N/A fails');
+  assert.match(sourceNA.stdout, /bare-figure \(source\)/);
+});
