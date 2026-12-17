@@ -3826,3 +3826,67 @@ test('Figure|Status|Value tables with unavailable status report missing-attribut
 
   assertAccepted(runCheck(sample), 'the ordinary sample is unchanged');
 });
+
+test('comparison tables allow at most one unavailable marker and validate sibling cells (ADV14-2d)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const row = (header, cells) => {
+    const cols = header.split('|').length - 2;
+    return `${header}\n|${'---|'.repeat(cols)}\n| ${cells.join(' | ')} |`;
+  };
+  const statusHeader = '| Dimension | Status | Value | Current | Previous | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+
+  const twoMarkers = runCheck(
+    append(row(statusHeader, ['Policy stance', 'unavailable', '—', 'unavailable', 'unavailable', '—', '—', '—'])),
+  );
+  assert.equal(twoMarkers.status, 1, 'two unavailable markers fail');
+  assert.match(twoMarkers.stdout, /bare-figure \(value\)/);
+
+  const mixedCase = runCheck(
+    append(row(statusHeader, ['Policy stance', 'unavailable', '—', 'Unavailable', 'unavailable', '—', '—', '—'])),
+  );
+  assert.equal(mixedCase.status, 1, 'case-variant two markers fail');
+  assert.match(mixedCase.stdout, /bare-figure \(value\)/);
+
+  const noValueHeader = '| Dimension | Status | Current | Previous | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const noValueTwo = runCheck(
+    append(row(noValueHeader, ['Policy stance', 'unavailable', 'unavailable', 'unavailable', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'])),
+  );
+  assert.equal(noValueTwo.status, 1, 'no-Value full-attribution two markers fails');
+  assert.match(noValueTwo.stdout, /bare-figure/);
+
+  assertAccepted(
+    runCheck(append(row(statusHeader, ['Policy stance', 'unavailable', '—', 'unavailable', '—', '—', '—', '—']))),
+    'Status unavailable single marker with dashes passes',
+  );
+
+  const siblingNumeric = runCheck(
+    append(row(statusHeader, ['Policy stance', 'unavailable', '—', 'unavailable', '5', '—', '—', '—'])),
+  );
+  assert.equal(siblingNumeric.status, 1, 'marker with sibling 5 fails');
+  assert.match(siblingNumeric.stdout, /bare-figure \(value\)/);
+
+  const validAttribution = runCheck(
+    append(row(statusHeader, ['Policy stance', 'unavailable', '—', 'unavailable', '—', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'])),
+  );
+  assert.equal(validAttribution.status, 1, 'marker with valid attribution fails attribution rules');
+  assert.match(validAttribution.stdout, /bare-figure \(source\)/);
+  assert.match(validAttribution.stdout, /bare-figure \(published\)/);
+  assert.match(validAttribution.stdout, /bare-figure \(as of\)/);
+  assert.doesNotMatch(validAttribution.stdout, /bare-figure \(value\)/, 'no value failure for the marker row');
+
+  const noAttrHeader = '| Dimension | Status | Value | Current | Previous |';
+  const noAttrTwo = runCheck(
+    append(row(noAttrHeader, ['Policy stance', 'unavailable', '—', 'unavailable', 'unavailable'])),
+  );
+  assert.equal(noAttrTwo.status, 1, 'no-attribution Status unavailable two markers fails');
+  assert.match(noAttrTwo.stdout, /bare-figure \(missing-attribution-columns\)/);
+  assert.match(noAttrTwo.stdout, /bare-figure \(value\)/);
+
+  const normalHeader = '| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const normalTwo = runCheck(
+    append(row(normalHeader, ['Policy stance', 'unavailable', 'unavailable', '—', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'])),
+  );
+  assert.equal(normalTwo.status, 1, 'non-Status two markers fail');
+  assert.match(normalTwo.status === 1 ? normalTwo.stdout : '', /bare-figure \(value\)/);
+});

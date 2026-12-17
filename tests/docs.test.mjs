@@ -171,3 +171,18 @@ test('the reader-asked cadence rule is stated in SKILL, README and the reference
     );
   }
 });
+
+test('the reference contracts document the single-unavailable-marker allowance in comparison tables (ADV14-2d)', () => {
+  const texts = [
+    ['SKILL.md', read('../SKILL.md')],
+    ['reference/operations.md', read('../reference/operations.md')],
+    ['reference/output-contract.md', read('../reference/output-contract.md')],
+  ];
+  for (const [name, text] of texts) {
+    assert.match(
+      text,
+      /(?:single|one|at most one|only one)[^\n]{0,120}`?unavailable`?(?:\s+marker|\s+cell)|`?unavailable`?\s+marker[^\n]{0,120}(?:single|one|two|more than one)|two[^\n]{0,80}unavailable[^\n]{0,80}marker/i,
+      `${name} mentions the single unavailable marker allowance`,
+    );
+  }
+});

@@ -748,10 +748,12 @@ function checkFigures(lines) {
         ) {
           found.push('bare-figure (unavailable)');
         }
+        const markerAt = comparisonColumns.find(
+          (index) => textAt(index).toLowerCase() === 'unavailable',
+        );
         if (
           comparisonColumns.some(
-            (index) =>
-              textAt(index).toLowerCase() !== 'unavailable' && !blankOrDashAt(index),
+            (index) => index !== markerAt && !blankOrDashAt(index),
           )
         ) {
           found.push('bare-figure (value)');
@@ -859,10 +861,12 @@ function checkFigures(lines) {
         ) {
           problems.push('bare-figure (unavailable)');
         }
+        const markerAt = comparisonColumns.find(
+          (index) => cellText(index).toLowerCase() === 'unavailable',
+        );
         if (
           comparisonColumns.some(
-            (index) =>
-              cellText(index).toLowerCase() !== 'unavailable' && !blankOrDash(index),
+            (index) => index !== markerAt && !blankOrDash(index),
           )
         ) {
           problems.push('bare-figure (value)');
