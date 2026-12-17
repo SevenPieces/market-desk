@@ -78,6 +78,7 @@ import {
   tapeRow,
   selectableTapeRows,
 } from '../scripts/lib/market.mjs';
+import { isRealSource, isPlaceholderText } from '../scripts/lib/source.mjs';
 
 // 60 changes: 15 each of -2, -1, +1, +2. Sorted, the middle 30 values
 // (indices 15..44) span -1..+1, so the middle-50-per-cent width is 2.
@@ -779,5 +780,58 @@ test('an unavailable tape row carrying a conflict is refused (ADV6-1)', () => {
         return true;
       },
     );
+  }
+});
+
+test('isRealSource and isPlaceholderText refuse phrase tokens and NA+digit/dash forms (ADV7-1 follow-up)', () => {
+  for (const refused of [
+    'Wire not recorded',
+    'Example not recorded',
+    'NA Corp not recorded',
+    'NA 2',
+    'N.A. 2',
+    'NA - 2',
+    'NA — 2',
+    'NA—2',
+    'NA.2',
+    'NA;2',
+    '(N.A.) 2',
+    'NA 2 Corp',
+    'NA',
+    'N.A.',
+    'N/A',
+  ]) {
+    assert.equal(isRealSource(refused), false, `isRealSource refuses ${JSON.stringify(refused)}`);
+    assert.equal(isPlaceholderText(refused), true, `isPlaceholderText refuses ${JSON.stringify(refused)}`);
+  }
+  for (const accepted of [
+    'NA Corp',
+    'N.A. Corp',
+    'N/A Corp',
+    'NA École',
+    'NA & Co',
+    'NA Corp2',
+    'Example — Wire',
+    'Example Wire (research)',
+  ]) {
+    assert.equal(isRealSource(accepted), true, `isRealSource accepts ${JSON.stringify(accepted)}`);
+    assert.equal(isPlaceholderText(accepted), false, `isPlaceholderText accepts ${JSON.stringify(accepted)}`);
+  }
+});
+
+test('tapeRow refuses phrase-token sources and accepts NA-prefixed real names (phrase sources)', () => {
+  for (const bad of ['Wire not recorded', 'Example not recorded', 'NA Corp not recorded']) {
+    assert.throws(
+      () => tapeRow(referenceRow({ source: bad })),
+      (error) => {
+        assert.ok(error instanceof TypeError, `tapeRow source ${JSON.stringify(bad)}: throws`);
+        assert.match(String(error.message), /S&P 500/);
+        assert.ok(String(error.message).length <= 200);
+        return true;
+      },
+    );
+  }
+  for (const good of ['NA École', 'NA & Co', 'NA Corp2']) {
+    assert.equal(tapeRow(referenceRow({ source: good })).source, good, `tapeRow accepts ${JSON.stringify(good)}`);
   }
 });

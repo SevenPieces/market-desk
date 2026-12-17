@@ -2305,3 +2305,55 @@ test('weekly gate refuses dash-leading sources and enforces unavailable-row cell
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('weekly builder and gate refuse phrase-token sources while NA-prefixed names pass (phrase sources)', () => {
+  const input = weeklyInput();
+  for (const bad of ['Wire not recorded', 'Example not recorded', 'NA Corp not recorded']) {
+    const current = input.tape.current.map((entry, index) => (index === 0 ? { ...entry, source: bad } : entry));
+    assert.throws(
+      () => artifact({ tape: { current, previous: input.tape.previous } }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `weekly builder refuses source ${JSON.stringify(bad)}`);
+        assert.match(String(error.message), /S&P 500/);
+        assert.ok(String(error.message).length <= 300);
+        return true;
+      },
+    );
+  }
+  const rendered = renderArtifact(artifact());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-phrase-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    const lines = rendered.markdown.split('\n');
+    const headerAt = lines.findIndex((line) => /^\| Instrument \| Previous \| Current \|/.test(line));
+    const headers = lines[headerAt].split('|').slice(1, -1).map((c) => c.trim());
+    const rowAt = lines.findIndex((line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'));
+    const sourceAt = headers.findIndex((h) => /^source$/i.test(h));
+    const rowWith = (value) => {
+      const cells = lines[rowAt].split('|').slice(1, -1).map((c) => c.trim());
+      cells[sourceAt] = value;
+      const next = [...lines];
+      next[rowAt] = `| ${cells.join(' | ')} |`;
+      return next.join('\n');
+    };
+    for (const bad of ['Wire not recorded', 'Example not recorded']) {
+      const result = check(rowWith(bad));
+      assert.equal(result.status, 1, `weekly gate rejects source ${JSON.stringify(bad)}`);
+      assert.match(result.stdout, /weekly-comparison-row/);
+    }
+    for (const good of ['NA École', 'NA & Co', 'NA Corp2']) {
+      assert.equal(check(rowWith(good)).status, 0, `weekly gate accepts source ${JSON.stringify(good)}`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  for (const good of ['NA École', 'NA & Co', 'NA Corp2']) {
+    const current = input.tape.current.map((entry, index) => (index === 0 ? { ...entry, source: good } : entry));
+    const built = artifact({ tape: { current, previous: input.tape.previous } });
+    assert.ok(built.sections['Week-over-week comparison'], `weekly builder accepts source ${JSON.stringify(good)}`);
+  }
+});

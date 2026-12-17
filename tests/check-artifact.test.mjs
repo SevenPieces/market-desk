@@ -1954,3 +1954,29 @@ test('daily Context policy head still refuses NA Corp as a level/placeholder phr
   );
   assertAccepted(valid, 'the numeric policy head still passes');
 });
+
+test('the daily gate refuses phrase-token sources in tape and figure cells while NA-prefixed names pass (phrase sources)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const header = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const figureLine = lines.find((line) => line.startsWith('| S&P 500 | 5123.45 |'));
+  const sourceAt = header.indexOf('Source');
+  const setSource = (value) => {
+    const cells = spLine.split('|').slice(1, -1).map((c) => c.trim());
+    cells[sourceAt] = value;
+    return sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  };
+  for (const bad of ['Wire not recorded', 'Example not recorded', 'NA Corp not recorded']) {
+    const tape = runCheck(setSource(bad));
+    assert.equal(tape.status, 1, `tape source ${JSON.stringify(bad)} fails`);
+    assert.match(tape.stdout, /daily-tape-attribution|source/i);
+    const figure = runCheck(sample.replace(figureLine, figureLine.replace('Example Market Data', bad)));
+    assert.equal(figure.status, 1, `figure source ${JSON.stringify(bad)} fails`);
+    assert.match(figure.stdout, /bare-figure|source|figure/i);
+  }
+  for (const good of ['NA École', 'NA & Co', 'NA Corp2']) {
+    assertAccepted(runCheck(setSource(good)), `tape source ${JSON.stringify(good)} passes`);
+    assertAccepted(runCheck(sample.replace(figureLine, figureLine.replace('Example Market Data', good))), `figure source ${JSON.stringify(good)} passes`);
+  }
+});

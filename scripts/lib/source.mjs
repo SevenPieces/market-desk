@@ -1,12 +1,16 @@
 /**
- * Market Desk — the one shared source/label validator (ADV7-1, ADV7-3).
+ * Market Desk — the one shared source/label validator (ADV7-1, ADV7-3, 2b-12).
  *
- * A real source is trimmed non-empty text, does not start with a dash
- * (`—`, `–`, `-`, even glued to a word or URL), and is not a placeholder word
- * or punctuation/bracket/case variant of one (`N/A`, `N.A.`, `(n/a)`,
- * `N/A.`, `none`, `unknown`, `TBD`, `no source`, ...). Ordinary names such as
- * `Example Market Data`, `N/A Corp` or `Example Wire (research)` stay valid.
- * One rule for builders, renderer and the static gate.
+ * A real source is trimmed non-empty text, does not start with a dash (`—`,
+ * `–`, `-`, even glued to a word or URL), and contains no placeholder token or
+ * multi-word placeholder phrase anywhere (including punctuation-glued, em/en
+ * dash, underscore, slash, colon, semicolon, backslash and case variants).
+ * The one NA-prefix carve-out is a named organisation (`NA Corp`, `N.A. Corp`,
+ * `NA École`, `NA & Co`, `NA Corp2`): a leading N/A variant is allowed only
+ * when the next token is a non-numeric, non-dash, non-placeholder word/symbol
+ * token; standalone `NA`/`N.A.`/`N/A` and a leading N/A variant followed by a
+ * numeric token (`NA 2`, `NA - 2`, `NA — 2`, `NA—2`, `NA.2`, `NA;2`,
+ * `(N.A.) 2`, `NA 2 Corp`) are refused everywhere.
  */
 
 const PLACEHOLDER_WORDS = new Set([
@@ -27,6 +31,8 @@ const PLACEHOLDER_WORDS = new Set([
   'unavailable',
 ]);
 
+const MULTI_WORD_PLACEHOLDERS = [...PLACEHOLDER_WORDS].filter((word) => word.includes(' '));
+
 function normalizePlaceholder(value) {
   let text = String(value ?? '').trim().toLowerCase();
   if (text.length === 0) return '';
@@ -36,53 +42,85 @@ function normalizePlaceholder(value) {
   return text;
 }
 
-/** Whether a token/text is a placeholder word or a punctuation/bracket variant. */
-export function isPlaceholderText(value) {
+function canonicalPlaceholderToken(token) {
+  return normalizePlaceholder(String(token ?? '').replace(/[.,;:_/\\—–]+/g, ' '));
+}
+
+/** A single token/text is itself a placeholder word or punctuation variant. */
+function isPlaceholderTokenBasic(value) {
   if (typeof value !== 'string') return false;
-  if (value.trim().length === 0) return false;
-  const normalized = normalizePlaceholder(value);
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  const normalized = normalizePlaceholder(trimmed);
   if (normalized.length === 0) return true;
   if (/^[—–-]+$/.test(normalized)) return true;
   if (PLACEHOLDER_WORDS.has(normalized)) return true;
-  // Also test the canonical punctuation-split form so glued variants
-  // ("not.recorded", "no.source", "not_recorded", "not,recorded", "not/recorded",
-  // "not:recorded", "not;recorded", "not\\recorded", "not—recorded",
-  // "not–recorded", "(not.recorded)", "NOT.RECORDED", "not..recorded",
-  // "not, recorded", "not.recorded.") are placeholder sources too.
-  const canonical = canonicalPlaceholderToken(value);
+  const canonical = canonicalPlaceholderToken(trimmed);
   if (canonical.length > 0 && PLACEHOLDER_WORDS.has(canonical)) return true;
-  // A leading N/A variant followed by a numeric token ("NA 2", "N.A. 2") is a
-  // placeholder, matching the gate's outlet digit guard.
-  const tokens = value.trim().split(/\s+/);
-  if (tokens.length >= 2) {
-    const firstNormalized = normalizePlaceholder(tokens[0]);
-    if (/^(?:na|n\/?a)$/i.test(firstNormalized) && /^[0-9]/.test(tokens[1])) return true;
-  }
   return false;
 }
 
-const MULTI_WORD_PLACEHOLDERS = [...PLACEHOLDER_WORDS].filter((word) => word.includes(' '));
+/** Detect a leading N/A variant and its remainder (raw/canonical tokens). */
+function leadingNaState(rawTokens) {
+  if (!Array.isArray(rawTokens) || rawTokens.length === 0) {
+    return { variant: false, remainder: [] };
+  }
+  const first = String(rawTokens[0] ?? '');
+  const firstNormalized = normalizePlaceholder(first);
+  if (/^(?:na|n\/a)$/i.test(firstNormalized)) {
+    return { variant: true, remainder: rawTokens.slice(1) };
+  }
+  const firstWords = canonicalPlaceholderToken(first).split(' ').filter(Boolean);
+  if (firstWords[0] === 'na') {
+    return { variant: true, remainder: [...firstWords.slice(1), ...rawTokens.slice(1)] };
+  }
+  if (firstWords.length >= 2 && firstWords[0] === 'n' && firstWords[1] === 'a') {
+    return { variant: true, remainder: [...firstWords.slice(2), ...rawTokens.slice(1)] };
+  }
+  return { variant: false, remainder: rawTokens };
+}
 
 /**
- * The shared placeholder-token check for a head/label token list: a token that
- * is a placeholder word or punctuation/bracket/case variant, or a multi-word
- * placeholder phrase ("not recorded", "not available", "no source") split over
- * adjacent tokens (punctuation and extra whitespace tolerated). Interior dash
- * punctuation (e.g. "US — cash 4.50") is allowed; a leading/trailing dash token
- * is a placeholder. Returns null when clean, else a short reason.
+ * The shared placeholder-token check for a token list. With allowNamedPrefix
+ * (source validation) the unified NA-prefix carve-out is honoured; without it
+ * (heads: policy-rate/range Context) a leading NA token is a placeholder.
  */
 export function containsPlaceholderToken(tokens, { allowNamedPrefix = false } = {}) {
   if (!Array.isArray(tokens)) return null;
   const list = tokens.map((token) => String(token ?? '')).filter((token) => token.length > 0);
-  // Canonicalize punctuation glued inside a token to spaces so variants like
-  // "not.recorded", "not,recorded", "not/recorded", "no.source", "not_recorded"
-  // and "not-recorded" become the placeholder phrase words.
-  const namedPrefixAllowed =
-    allowNamedPrefix &&
-    list.length > 1 &&
-    /^(?:na|n\/?a)$/i.test(normalizePlaceholder(list[0])) &&
-    /^[A-Za-z]/.test(list[1]) &&
-    !/[0-9]/.test(list[1]);
+  if (list.length === 0) return null;
+
+  let namedPrefixAllowed = false;
+  let remainder = null;
+  if (allowNamedPrefix) {
+    const na = leadingNaState(list);
+    if (na.variant) {
+      remainder = na.remainder;
+      if (remainder.length === 0) return 'contains a placeholder';
+      const nextToken = String(remainder[0] ?? '');
+      const nextWords = canonicalPlaceholderToken(nextToken).split(' ').filter(Boolean);
+      if (nextWords.length === 0) return 'contains a placeholder';
+      const nextWord = nextWords[0];
+      if (
+        /^[0-9]/.test(nextWord) ||
+        /^[—–-]/.test(nextWord) ||
+        isPlaceholderTokenBasic(nextWord)
+      ) {
+        return 'contains a placeholder';
+      }
+      namedPrefixAllowed = true;
+    }
+  }
+
+  if (namedPrefixAllowed) {
+    for (const token of remainder) {
+      if (token.length === 0) continue;
+      if (/^[—–-]+$/.test(token)) continue;
+      if (/^[()[\]{}"'.,;:!?&/\\|]+$/.test(token) && list.length > 1) continue;
+      if (isPlaceholderTokenBasic(token)) return 'contains a placeholder';
+    }
+  }
+
   const canonical = list
     .map((token) => canonicalPlaceholderToken(token))
     .filter((word) => word.length > 0);
@@ -96,33 +134,46 @@ export function containsPlaceholderToken(tokens, { allowNamedPrefix = false } = 
     1,
   );
   for (let start = 0; start < canonicalWords.length; start += 1) {
-    for (let length = 2; length <= maxWords && start + length <= canonicalWords.length; length += 1) {
+    for (
+      let length = 2;
+      length <= maxWords && start + length <= canonicalWords.length;
+      length += 1
+    ) {
       const candidate = canonicalWords.slice(start, start + length).join(' ');
       if (MULTI_WORD_PLACEHOLDERS.includes(candidate)) return 'contains a placeholder';
     }
   }
   for (let index = 0; index < list.length; index += 1) {
-    const token = list[index];
-    if (!isPlaceholderText(token)) continue;
-    // A dash token inside a label is punctuation ("US — cash 4.50"); leading
-    // or trailing dash placeholders are refused.
-    if (/^[—–-]+$/.test(token) && index > 0 && index < list.length - 1) continue;
-    // Outlet labels may be a named organisation starting with a punctuation
-    // variant of N/A ("N.A. Corp", "N/A Corp"); allow that only as the first
-    // token of a multi-token label followed by an ordinary non-numeric word.
     if (namedPrefixAllowed && index === 0) continue;
+    const token = list[index];
+    if (!isPlaceholderTokenBasic(token)) continue;
+    // A dash or bracket/punctuation token inside a label is punctuation
+    // ("US — cash 4.50", "Desk ) — primary note"); leading/trailing dash
+    // placeholders are refused.
+    if (/^[—–-]+$/.test(token) && index > 0 && index < list.length - 1) continue;
+    if (/^[()[\]{}"'.,;:!?&/\\|]+$/.test(token) && list.length > 1) continue;
     return 'contains a placeholder';
   }
   return null;
 }
 
-function canonicalPlaceholderToken(token) {
-  return normalizePlaceholder(String(token ?? '').replace(/[.,;:_/\\—–]+/g, ' '));
-}
-
 /** Whether text starts with a dash, even glued to a word or URL. */
 export function isDashLeading(value) {
   return typeof value === 'string' && /^[—–-]/.test(value.trim());
+}
+
+/**
+ * Whether text is a placeholder phrase or carries any placeholder token or
+ * multi-word placeholder phrase anywhere (the unified source rule; the NA
+ * named-organisation prefix carve-out is honoured).
+ */
+export function isPlaceholderText(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  if (isPlaceholderTokenBasic(trimmed)) return true;
+  const tokens = trimmed.split(/\s+/).filter((token) => token.length > 0);
+  return containsPlaceholderToken(tokens, { allowNamedPrefix: true }) !== null;
 }
 
 /** The one real-source rule shared by builders, renderer and gate. */
@@ -169,7 +220,7 @@ export function policyRateHeadIssue(tokens) {
       }
       continue;
     }
-    if (isPlaceholderText(token)) return 'contains a placeholder';
+    if (isPlaceholderTokenBasic(token)) return 'contains a placeholder';
   }
   return null;
 }
