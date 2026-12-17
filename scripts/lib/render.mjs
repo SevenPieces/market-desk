@@ -9,7 +9,7 @@
  */
 import { DECLARED_TIME_ZONE, REQUIRED_SECTIONS, toDeclaredZone } from './contract.mjs';
 import { TAPE_INSTRUMENTS } from './parameters.mjs';
-import { isRealSource, policyRateHeadIssue } from './source.mjs';
+import { containsPlaceholderToken, isRealSource, policyRateHeadIssue } from './source.mjs';
 
 // Adapted from the family renderer's HTML-escape chain; see reuse.md (same escape order keeps rendered HTML safe).
 function escapeHtml(value) {
@@ -516,6 +516,11 @@ function validateItemContext(item, index) {
     }
     if (typeof context.level !== 'number' || !Number.isFinite(context.level)) {
       throw new TypeError(`${where}: context.level must be a finite number when range is stated`);
+    }
+    const rangeTokens = `${label} ${String(context.level)}`.split(/\s+/).filter((token) => token.length > 0);
+    const rangeIssue = containsPlaceholderToken(rangeTokens);
+    if (rangeIssue !== null) {
+      throw new TypeError(`${where}: context ${rangeIssue}`);
     }
     normalizedRange = { window: range.window, low: range.low, high: range.high };
   }

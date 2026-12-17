@@ -46,6 +46,41 @@ export function isPlaceholderText(value) {
   return PLACEHOLDER_WORDS.has(normalized);
 }
 
+const MULTI_WORD_PLACEHOLDERS = [...PLACEHOLDER_WORDS].filter((word) => word.includes(' '));
+
+/**
+ * The shared placeholder-token check for a head/label token list: a token that
+ * is a placeholder word or punctuation/bracket/case variant, or a multi-word
+ * placeholder phrase ("not recorded", "not available", "no source") split over
+ * adjacent tokens (punctuation and extra whitespace tolerated). Interior dash
+ * punctuation (e.g. "US — cash 4.50") is allowed; a leading/trailing dash token
+ * is a placeholder. Returns null when clean, else a short reason.
+ */
+export function containsPlaceholderToken(tokens) {
+  if (!Array.isArray(tokens)) return null;
+  const list = tokens.map((token) => String(token ?? '')).filter((token) => token.length > 0);
+  const normalized = list.map((token) => normalizePlaceholder(token));
+  const maxWords = MULTI_WORD_PLACEHOLDERS.reduce(
+    (longest, phrase) => Math.max(longest, phrase.split(' ').length),
+    1,
+  );
+  for (let start = 0; start < normalized.length; start += 1) {
+    for (let length = 2; length <= maxWords && start + length <= normalized.length; length += 1) {
+      const candidate = normalized.slice(start, start + length).join(' ');
+      if (MULTI_WORD_PLACEHOLDERS.includes(candidate)) return 'contains a placeholder';
+    }
+  }
+  for (let index = 0; index < list.length; index += 1) {
+    const token = list[index];
+    if (!isPlaceholderText(token)) continue;
+    // A dash token inside a label is punctuation ("US — cash 4.50"); leading
+    // or trailing dash placeholders are refused.
+    if (/^[—–-]+$/.test(token) && index > 0 && index < list.length - 1) continue;
+    return 'contains a placeholder';
+  }
+  return null;
+}
+
 /** Whether text starts with a dash, even glued to a word or URL. */
 export function isDashLeading(value) {
   return typeof value === 'string' && /^[—–-]/.test(value.trim());
@@ -69,8 +104,8 @@ export function isRealSource(value) {
 export function policyRateHeadIssue(tokens) {
   if (!Array.isArray(tokens) || tokens.length < 2) return 'needs a label and level';
   if (/^[—–-]/.test(String(tokens[0] ?? ''))) return 'label must not start with a dash';
-  const joined = tokens.join(' ');
-  if (/\bnot\s+available\b|\bno\s+source\b/i.test(joined)) return 'contains a placeholder';
+  const phraseIssue = containsPlaceholderToken(tokens);
+  if (phraseIssue !== null) return phraseIssue;
   if (!tokens.some((token) => /[0-9]/.test(token))) return 'level must contain a digit';
   for (let index = 0; index < tokens.length; index += 1) {
     const token = String(tokens[index] ?? '');

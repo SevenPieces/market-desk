@@ -13,7 +13,7 @@ import fs from 'node:fs';
 
 import { REQUIRED_SECTIONS } from './lib/contract.mjs';
 import { TAPE_INSTRUMENTS } from './lib/parameters.mjs';
-import { isPlaceholderText, isRealSource, policyRateHeadIssue } from './lib/source.mjs';
+import { containsPlaceholderToken, isPlaceholderText, isRealSource, policyRateHeadIssue } from './lib/source.mjs';
 import { isTimestamp, toMillis } from './lib/time.mjs';
 
 const DAILY_SECTIONS = REQUIRED_SECTIONS.daily;
@@ -229,6 +229,7 @@ function isStructuredContextHead(head) {
   // non-empty label prefix ("S&P 5000" → label "S&P", level 5000).
   const levelTokens = labelLevel.split(/\s+/);
   if (levelTokens.length < 2) return false;
+  if (containsPlaceholderToken(levelTokens) !== null) return false;
   const level = levelTokens[levelTokens.length - 1].trim();
   const label = levelTokens.slice(0, -1).join(' ').trim();
   if (label.length === 0 || isPlaceholderText(level) || !isNumericText(level)) return false;

@@ -1878,3 +1878,28 @@ test('placeholder and dash-leading sources are refused by the item/figure constr
   const ok = renderArtifact(makeArtifact({ items: [urlItem('https://example.com/a', { context: numericContext })] }));
   assert.match(ok.markdown, /4\.50 per cent/, 'a numeric policy level still renders');
 });
+
+test('the renderer refuses a recorded-placeholder policy level phrase with a bounded TypeError (not recorded)', () => {
+  for (const level of ['not recorded 4.50']) {
+    const context = {
+      ...DEFAULT_CONTEXT,
+      label: 'Bank of England Bank Rate',
+      level,
+      changedAt: '2026-06-12',
+    };
+    delete context.range;
+    assert.throws(
+      () => renderArtifact(makeArtifact({ items: [urlItem('https://example.com/a', { context })] })),
+      (error) => {
+        assert.ok(error instanceof TypeError, `level "${level}": throws a TypeError`);
+        assert.match(String(error.message), /Bank of England Bank Rate|Item|headline/i, 'the message names the item/context');
+        assert.ok(String(error.message).length <= 300, 'the message is bounded');
+        return true;
+      },
+    );
+  }
+  const valid = { ...DEFAULT_CONTEXT, label: 'Bank of England Bank Rate', level: '4.75', changedAt: '2026-06-12' };
+  delete valid.range;
+  const rendered = renderArtifact(makeArtifact({ items: [urlItem('https://example.com/a', { context: valid })] }));
+  assert.match(rendered.markdown, /Bank of England Bank Rate 4\.75/, 'a valid policy level still renders');
+});

@@ -1791,3 +1791,35 @@ test('daily Context rejects placeholder variants, a leading-dash label and a das
     assert.match(result.stdout, /daily-item-context/);
   }
 });
+
+test('daily Context refuses recorded-placeholder level phrases in policy and range heads (not recorded)', () => {
+  const sample = dailySample();
+  const contextLine = /^- Context \(derived\):.*$/m;
+  const withContext = (line) => sample.replace(contextLine, line);
+  const policyLine = (labelLevel) =>
+    `- Context (derived): ${labelLevel}; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).`;
+  const rangeLine = (labelLevel) =>
+    `- Context (derived): ${labelLevel}; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).`;
+
+  for (const [label, line] of [
+    ['policy not recorded level', policyLine('Bank of England Bank Rate not recorded 4.50')],
+    ['policy double-space not recorded', policyLine('Bank of England Bank Rate not  recorded 4.50')],
+    ['range n/a label', rangeLine('Synthetic n/a 4.5')],
+    ['range not recorded label', rangeLine('Synthetic not recorded 4.5')],
+  ]) {
+    assert.ok(line.startsWith('- Context (derived):'), `${label}: fixture built`);
+    const result = runCheck(withContext(line));
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, /daily-item-context/, `${label}: daily-item-context`);
+  }
+
+  for (const [label, line] of [
+    ['policy Bank of England 4.75', policyLine('Bank of England Bank Rate 4.75')],
+    ['policy Bank of England 2', policyLine('Bank of England 2')],
+    ['range US 10', rangeLine('US 10')],
+    ['range S&P 5000', rangeLine('S&P 5000')],
+    ['range gold 2650', rangeLine('gold 2650')],
+  ]) {
+    assertAccepted(runCheck(withContext(line)), `${label}: passes the gate`);
+  }
+});
