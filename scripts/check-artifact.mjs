@@ -957,25 +957,37 @@ function checkDailyStructure(lines, cadence, sections) {
 
 /** The weekly Conflict/Corroboration prior-close part: value (source, published, as of). */
 function hasWeeklyPriorCloseAttribution(text) {
+  if (text.length > 4000) return false;
   const marker = 'prior close ';
   const markerAt = text.indexOf(marker);
   if (markerAt < 0) return false;
   const rest = text.slice(markerAt + marker.length);
-  const closeParen = rest.indexOf(')');
-  if (closeParen < 0) return false;
-  const segment = rest.slice(0, closeParen);
+  // The prior-close part ends at the ')' before ' — primary' or ' — ' (the
+  // reading value); locate that boundary from the structure, not the first ')'.
+  let boundary = rest.indexOf(') — primary ');
+  if (boundary < 0) boundary = rest.indexOf(') vs ');
+  if (boundary < 0) {
+    boundary = rest.indexOf(' — primary ');
+    if (boundary < 0) boundary = rest.indexOf(' — ');
+  }
+  if (boundary < 0) return false;
+  let segment = rest.slice(0, boundary);
+  if (segment.endsWith(')')) segment = segment.slice(0, -1);
   const open = segment.indexOf(' (');
   if (open < 0) return false;
   const value = segment.slice(0, open).trim();
   if (!isNumericText(value)) return false;
+  // Split the attribution from the right so parentheses and commas inside the
+  // source ("Yahoo Finance (COMEX copper HG=F)") stay inside the source.
   const attributes = segment.slice(open + 2);
   const pubSeparator = ', published ';
   const asOfSeparator = ', as of ';
-  const pubAt = attributes.lastIndexOf(pubSeparator);
   const asOfAt = attributes.lastIndexOf(asOfSeparator);
-  if (pubAt < 0 || asOfAt < 0 || asOfAt < pubAt) return false;
-  const source = attributes.slice(0, pubAt).trim();
-  const published = attributes.slice(pubAt + pubSeparator.length, asOfAt).trim();
+  if (asOfAt < 0) return false;
+  const publishedBoundary = attributes.lastIndexOf(pubSeparator, asOfAt);
+  if (publishedBoundary < 0) return false;
+  const source = attributes.slice(0, publishedBoundary).trim();
+  const published = attributes.slice(publishedBoundary + pubSeparator.length, asOfAt).trim();
   const asOf = attributes.slice(asOfAt + asOfSeparator.length).trim();
   return !isPlaceholderSource(source) && isTimestampCell(published) && isTimestampCell(asOf);
 }

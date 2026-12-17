@@ -851,3 +851,121 @@ test('weekly and daily sources containing commas and parentheses render and pass
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('weekly conflict accepts parenthesised, plain, comma and em-dash sources and rejects malformed prior-close attribution (weekly-conflict)', () => {
+  const series = 'Example Market Data S&P 500 daily closes';
+  const buildWeekly = (priorSource, readingSource) =>
+    buildWeeklyArtifact({
+      date: '2026-12-13',
+      week: { start: '2026-12-07T00:00:00+08:00', end: '2026-12-13T23:59:59+08:00' },
+      previousWeek: { start: '2026-11-30T00:00:00+08:00', end: '2026-12-06T23:59:59+08:00' },
+      recordedAt: '2026-12-13T20:00:00+08:00',
+      claims: [],
+      deepTreatment: null,
+      calendar: { retrieved: false, statement: 'The calendar could not be retrieved.' },
+      gaps: [],
+      items: [],
+      account: {
+        writtenWithoutArtifacts: true,
+        explanations: [{ instrument: 'S&P 500', mechanism: 'Asset prices' }],
+        domainMechanisms: [],
+        whatWouldChangeMyMind: 'A different week would change my mind.',
+      },
+      tape: {
+        current: [
+          {
+            instrument: 'S&P 500',
+            value: 5123.45,
+            driver: 'Asset prices',
+            series,
+            dailyChanges: [30, 5],
+            dailyChangeDates: ['2026-12-07', '2026-12-08'],
+            normalRange: 20,
+            normalRangeSource: 'Example Market Data',
+            normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+            normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+            source: 'Example Market Data',
+            publicationTime: '2026-12-11T15:00:00+08:00',
+            asOf: '2026-12-11T15:00:00+08:00',
+            priorClose: {
+              value: 5120,
+              source: priorSource,
+              publicationTime: '2026-12-10T15:00:00+08:00',
+              asOf: '2026-12-10T16:00:00+08:00',
+              series,
+            },
+            conflict: {
+              ambiguous: true,
+              readings: [
+                {
+                  value: 5150,
+                  source: readingSource,
+                  publicationTime: '2026-12-11T15:00:00+08:00',
+                  asOf: '2026-12-11T16:00:00+08:00',
+                },
+              ],
+            },
+          },
+        ],
+        previous: [
+          {
+            instrument: 'S&P 500',
+            value: 5090,
+            source: 'Example Previous',
+            publicationTime: '2026-12-04T15:00:00+08:00',
+            asOf: '2026-12-04T16:00:00+08:00',
+            series,
+          },
+        ],
+      },
+    });
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-conflict-src-'));
+  const runBoth = (markdown, html) => {
+    const mdFile = path.join(dir, '2026-12-13-weekly.md');
+    const htmlFile = path.join(dir, '2026-12-13-weekly.html');
+    fs.writeFileSync(mdFile, markdown, 'utf8');
+    fs.writeFileSync(htmlFile, html, 'utf8');
+    return {
+      md: spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      html: runGate([htmlFile]),
+    };
+  };
+  try {
+    for (const [label, priorSource, readingSource] of [
+      ['parentheses', 'Yahoo Finance (COMEX copper HG=F)', 'Example (Inc.)'],
+      ['plain', 'Example Market Data', 'Other Wire'],
+      ['comma', 'Example Market Data, Inc.', 'Other Wire, Inc.'],
+      ['em dash', 'Example Market Data — desk note', 'Other Wire — desk note'],
+    ]) {
+      const rendered = renderArtifact(buildWeekly(priorSource, readingSource));
+      const gates = runBoth(rendered.markdown, rendered.html);
+      assertPass(gates.md, `${label}: weekly conflict Markdown gate`);
+      assertPass(gates.html, `${label}: weekly conflict HTML gate`);
+    }
+
+    const parens = renderArtifact(buildWeekly('Yahoo Finance (COMEX copper HG=F)', 'Example (Inc.)'));
+    const lines = parens.markdown.split('\n');
+    const conflictAt = lines.findIndex((line) => /Conflict:/.test(line));
+    assert.ok(conflictAt >= 0, 'the conflict line renders');
+    const conflictLine = lines[conflictAt];
+    const priorSource = 'Yahoo Finance (COMEX copper HG=F)';
+    const badLines = [
+      ['missing prior source', conflictLine.replace(priorSource, '')],
+      ['placeholder prior source', conflictLine.replace(priorSource, '—')],
+      ['bad prior published', conflictLine.replace(/2026-12-10[T ]15:00(?::00)?(?:\+08:00)?/, 'banana')],
+      ['bad prior as-of', conflictLine.replace(/2026-12-10[T ]16:00(?::00)?(?:\+08:00)?/, 'xyz')],
+      ['missing prior value', conflictLine.replace(/\b5120\b/, '')],
+    ];
+    for (const [label, replacement] of badLines) {
+      assert.notEqual(replacement, conflictLine, `${label}: the conflict line was mutated`);
+      const next = [...lines];
+      next[conflictAt] = replacement;
+      const gates = runBoth(next.join('\n'), parens.html);
+      assert.equal(gates.md.status, 1, `${label}: a malformed prior-close attribution fails the gate`);
+      assert.match(gates.md.stdout, /weekly-conflict/, `${label}: the weekly-conflict rule reports`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
