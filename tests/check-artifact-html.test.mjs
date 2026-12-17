@@ -782,3 +782,72 @@ test('every example daily row renders published and as-of context, matching betw
     assertPass(runGate([path.join(EXAMPLES, `${base}.html`)]), `${base} HTML gate`);
   }
 });
+
+test('weekly and daily sources containing commas and parentheses render and pass both gates (comma sources)', () => {
+  const weekly = buildWeeklyArtifact({
+    date: '2026-12-13',
+    week: { start: '2026-12-07T00:00:00+08:00', end: '2026-12-13T23:59:59+08:00' },
+    previousWeek: { start: '2026-11-30T00:00:00+08:00', end: '2026-12-06T23:59:59+08:00' },
+    recordedAt: '2026-12-13T20:00:00+08:00',
+    claims: [],
+    deepTreatment: null,
+    calendar: { retrieved: false, statement: 'The calendar could not be retrieved.' },
+    gaps: [],
+    items: [],
+    account: { writtenWithoutArtifacts: true, explanations: [], domainMechanisms: [], whatWouldChangeMyMind: 'A different week would change my mind.' },
+    tape: {
+      current: [
+        {
+          instrument: 'S&P 500',
+          value: 5123.45,
+          driver: 'Asset prices',
+          series: 'Example Market Data, Inc. S&P 500 daily closes (series)',
+          dailyChanges: [30, 5],
+          dailyChangeDates: ['2026-12-07', '2026-12-08'],
+          normalRange: 20,
+          normalRangeSource: 'Example Market Data, Inc. (bar)',
+          normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+          normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+          source: 'Example Market Data, Inc.',
+          publicationTime: '2026-12-11T15:00:00+08:00',
+          asOf: '2026-12-11T15:00:00+08:00',
+        },
+      ],
+      previous: [
+        {
+          instrument: 'S&P 500',
+          value: 5090,
+          source: 'Example Previous, Inc.',
+          publicationTime: '2026-12-04T15:00:00+08:00',
+          asOf: '2026-12-04T16:00:00+08:00',
+          series: 'Example Market Data, Inc. S&P 500 daily closes (series)',
+        },
+      ],
+    },
+  });
+  const rendered = renderArtifact(weekly);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-comma-'));
+  try {
+    const mdFile = path.join(dir, '2026-12-13-weekly.md');
+    const htmlFile = path.join(dir, '2026-12-13-weekly.html');
+    fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+    fs.writeFileSync(htmlFile, rendered.html, 'utf8');
+    const mdGate = spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' });
+    assertPass(mdGate, 'the weekly with comma sources passes the Markdown gate');
+    assertPass(runGate([htmlFile]), 'the weekly with comma sources passes the HTML gate');
+
+    // A blank source still fails the weekly gate.
+    const blank = rendered.markdown.replace(
+      /^(\| S&P 500 \| [^|]*\|)/m,
+      '$1',
+    );
+    const broken = rendered.markdown.replace(/Example Previous, Inc\./g, '');
+    assert.notEqual(broken, rendered.markdown);
+    fs.writeFileSync(mdFile, broken, 'utf8');
+    const blankGate = spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' });
+    assert.notEqual(blankGate.status, 0, 'a blank previous source still fails the weekly gate');
+    void blank;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

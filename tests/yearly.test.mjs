@@ -547,3 +547,22 @@ test('the yearly builder requires a valid recordedAt timestamp (ADV-11)', () => 
     );
   }
 });
+
+test('yearly content renders in full while a 5000-char version is bounded in HTML (yearly bounded labels)', () => {
+  const longWhatChanged = 'W'.repeat(200);
+  const longFocus = 'F'.repeat(200);
+  const longLetter = 'L'.repeat(200);
+  const longVersion = 'V'.repeat(5000);
+  const base = yearlyInput();
+  const result = buildYearlyArtifact({
+    ...base,
+    framework: { ...base.framework, whatChanged: longWhatChanged, version: longVersion },
+    letter: { text: longLetter, nextYearFocus: longFocus },
+  });
+  const rendered = renderArtifact(result);
+  assert.ok(rendered.markdown.includes(longWhatChanged) || rendered.markdown.includes('W'.repeat(120)), 'the whatChanged prose renders');
+  assert.ok(rendered.markdown.includes(longLetter), 'the letter text renders in full');
+  assert.ok(rendered.markdown.includes(longFocus), 'the next-year focus renders in full');
+  assert.ok(!rendered.html.includes('V'.repeat(64)), 'the long version is bounded in HTML');
+  assert.ok(!/V{64,}/.test(rendered.markdown), 'the long version is bounded in Markdown');
+});

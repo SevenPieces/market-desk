@@ -998,3 +998,35 @@ test('long monthly proxy, regime and comparison labels render bounded cells (ADV
   const valid = renderArtifact(artifact());
   assert.ok(valid.markdown.includes('S&P 500'), 'a valid monthly still renders its short labels');
 });
+
+test('monthly content renders in full while labels and ids stay bounded (ADV2-6 follow-up)', () => {
+  const longRevision = 'M'.repeat(200);
+  const longProposition = 'A long proposition sentence that runs well beyond one hundred and twenty characters for the claims due list.';
+  const content = artifact({
+    modelRevision: { text: longRevision, asOf: '2026-12-09T09:00:00+08:00', recordedAt: '2026-12-09T09:05:00+08:00' },
+    claims: [
+      {
+        id: 'c'.repeat(5000),
+        proposition: longProposition,
+        settlingSource: 's'.repeat(5000),
+        resolutionTime: '2027-01-20T00:00:00+08:00',
+      },
+    ],
+  });
+  const rendered = renderArtifact(content);
+  assert.ok(rendered.markdown.includes(longRevision), 'the long model revision is rendered in full');
+  assert.ok(rendered.html.includes(longRevision), 'the long model revision appears in HTML in full');
+  assert.ok(rendered.markdown.includes(longProposition), 'the long claim proposition renders in full');
+  assert.ok(rendered.html.includes(longProposition), 'the long claim proposition appears in HTML');
+  const firstTransmission = content.sections['Transmission map'].mechanisms[0].transmissions[0].transmission;
+  assert.ok(rendered.markdown.includes(firstTransmission), 'the transmission sentence renders in full');
+  for (const [label, text] of [
+    ['Markdown', rendered.markdown],
+    ['HTML', rendered.html],
+  ]) {
+    assert.ok(!text.includes('c'.repeat(64)), `${label}: the long claim id is bounded`);
+    assert.ok(!text.includes('s'.repeat(64)), `${label}: the long settling source is bounded`);
+  }
+  const valid = renderArtifact(artifact());
+  assert.ok(valid.markdown.includes('S&P 500'));
+});

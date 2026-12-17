@@ -1748,3 +1748,27 @@ test('weekly builder and gate reject malformed previous attribution and non-tape
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('long weekly claim propositions and lessons render in full (content full)', () => {
+  const longProposition = 'A weekly claim proposition that runs beyond one hundred and twenty characters for the content check.';
+  const longLesson = 'A lesson sentence that also runs beyond one hundred and twenty characters to prove content is not truncated.';
+  const result = artifact({
+    claims: [
+      {
+        id: 'claim-1',
+        state: 'settled',
+        settled: true,
+        settledAt: '2026-12-11T09:00:00+08:00',
+        proposition: longProposition,
+        confidence: 0.7,
+        outcome: true,
+        lesson: longLesson,
+      },
+    ],
+  });
+  const rendered = renderArtifact(result);
+  assert.ok(rendered.markdown.includes(longProposition), 'the proposition renders in full');
+  assert.ok(rendered.markdown.includes(longLesson), 'the lesson renders in full');
+  assert.ok(rendered.html.includes(longProposition), 'the proposition appears in HTML in full');
+  assert.ok(rendered.html.includes(longLesson), 'the lesson appears in HTML in full');
+});

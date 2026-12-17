@@ -1254,3 +1254,52 @@ test('the daily gate rejects a blank prior source and a dash ratio on a nonzero 
 
   assertAccepted(runCheck(sample), 'the valid daily sample passes');
 });
+
+test('the daily gate accepts sources containing commas and parentheses (ADV2-7 follow-up)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const headerLine = lines.find((line) => line.startsWith('| Instrument | Status | Value |'));
+  const headers = headerLine.split('|').slice(1, -1).map((cell) => cell.trim());
+  const priorAt = headers.findIndex((heading) => heading.startsWith('Prior close'));
+  const barAt = headers.findIndex((heading) => heading.startsWith('Normal-range bar'));
+  const sourceAt = headers.indexOf('Source');
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const replaceCell = (index, value) => {
+    const cells = spLine.split('|').slice(1, -1).map((cell) => cell.trim());
+    cells[index] = value;
+    return sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  };
+  assertAccepted(
+    runCheck(replaceCell(priorAt, '5100 — Example Market Data, Inc., published 2026-12-09 14:00, as of 2026-12-09 15:00')),
+    'a comma prior source passes',
+  );
+  assertAccepted(
+    runCheck(replaceCell(barAt, '20 — Example Market Data, Inc. — Example Market Data (research), published 2026-12-09 14:00, as of 2026-12-09 15:00')),
+    'a comma/parenthesis bar source passes',
+  );
+  assertAccepted(runCheck(replaceCell(sourceAt, 'Example Market Data, Inc.')), 'a comma quote source passes');
+  const contextSource = sample.replace(
+    /^- Context \(derived\): .*$/m,
+    '- Context (derived): S&P 500 5123.45; 60-day range 100–300, position 25% — Synthetic Fed statement, 2026-12-10, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+  );
+  assertAccepted(runCheck(contextSource), 'a comma context source passes');
+});
+
+test('the daily gate parses a 100k-char prior cell quickly and refuses it', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const headerLine = lines.find((line) => line.startsWith('| Instrument | Status | Value |'));
+  const headers = headerLine.split('|').slice(1, -1).map((cell) => cell.trim());
+  const priorAt = headers.findIndex((heading) => heading.startsWith('Prior close'));
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const hostile = 'a — ' + 'b, '.repeat(25000);
+  const cells = spLine.split('|').slice(1, -1).map((cell) => cell.trim());
+  cells[priorAt] = hostile;
+  const hostileSample = sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  const started = Date.now();
+  const result = runCheck(hostileSample);
+  const elapsed = Date.now() - started;
+  assert.equal(result.status, 1, 'the 100k-char malformed prior cell fails the gate');
+  assert.ok(elapsed < 1000, `the gate returns quickly on a 100k-cell (took ${elapsed}ms)`);
+  assertAccepted(runCheck(sample), 'a valid prior cell still parses');
+});

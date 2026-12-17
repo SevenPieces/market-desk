@@ -130,55 +130,111 @@ function isTimestampCell(cell) {
   return isTimestamp(text);
 }
 
+const ATTRIBUTED_CELL_MAX = 2000;
+const ATTRIBUTED_SEPARATOR = ' — ';
+const PUBLISHED_SEPARATOR = ', published ';
+const AS_OF_SEPARATOR = ', as of ';
+
+/** Split `<prefix>, published <time>, as of <time>` from the right. Linear. */
+function splitAttributedTail(cell) {
+  const text = String(cell ?? '').trim();
+  if (text.length === 0 || text.length > ATTRIBUTED_CELL_MAX) return null;
+  const asOfAt = text.lastIndexOf(AS_OF_SEPARATOR);
+  if (asOfAt < 0) return null;
+  const asOf = text.slice(asOfAt + AS_OF_SEPARATOR.length).trim();
+  if (!isTimestampCell(asOf)) return null;
+  const beforeAsOf = text.slice(0, asOfAt);
+  const publishedAt = beforeAsOf.lastIndexOf(PUBLISHED_SEPARATOR);
+  if (publishedAt < 0) return null;
+  const published = beforeAsOf.slice(publishedAt + PUBLISHED_SEPARATOR.length).trim();
+  if (!isTimestampCell(published)) return null;
+  return { prefix: beforeAsOf.slice(0, publishedAt), asOf, published };
+}
+
 function parsePriorCell(cell) {
-  const match = /^(.+?)\s+—\s+([^,]+),\s+published\s+(.+?),\s+as of\s+(.+?)$/.exec(
-    String(cell ?? '').trim(),
-  );
-  if (match === null) return false;
-  return (
-    match[1].trim().length > 0 &&
-    match[2].trim().length > 0 &&
-    isTimestampCell(match[3]) &&
-    isTimestampCell(match[4])
-  );
+  const parts = splitAttributedTail(cell);
+  if (parts === null) return false;
+  const separator = parts.prefix.indexOf(ATTRIBUTED_SEPARATOR);
+  if (separator < 0) return false;
+  const value = parts.prefix.slice(0, separator).trim();
+  const source = parts.prefix.slice(separator + ATTRIBUTED_SEPARATOR.length).trim();
+  return value.length > 0 && source.length > 0;
 }
 
 function parseBarCell(cell) {
-  const match = /^(.+?)\s+—\s+(.+?)\s+—\s+([^,]+),\s+published\s+(.+?),\s+as of\s+(.+?)$/.exec(
-    String(cell ?? '').trim(),
-  );
-  if (match === null) return false;
-  return (
-    match[1].trim().length > 0 &&
-    match[2].trim().length > 0 &&
-    match[3].trim().length > 0 &&
-    isTimestampCell(match[4]) &&
-    isTimestampCell(match[5])
-  );
+  const parts = splitAttributedTail(cell);
+  if (parts === null) return false;
+  const first = parts.prefix.indexOf(ATTRIBUTED_SEPARATOR);
+  if (first < 0) return false;
+  const second = parts.prefix.indexOf(ATTRIBUTED_SEPARATOR, first + ATTRIBUTED_SEPARATOR.length);
+  if (second < 0) return false;
+  const range = parts.prefix.slice(0, first).trim();
+  const series = parts.prefix.slice(first + ATTRIBUTED_SEPARATOR.length, second).trim();
+  const source = parts.prefix.slice(second + ATTRIBUTED_SEPARATOR.length).trim();
+  return range.length > 0 && series.length > 0 && source.length > 0;
 }
 
 function parsePreviousCell(cell) {
   return parsePriorCell(cell);
 }
 
+function isStructuredContextHead(head) {
+  const text = head.trim();
+  const separator = text.lastIndexOf('; ');
+  if (separator < 0) return false;
+  const labelLevel = text.slice(0, separator).trim();
+  const rest = text.slice(separator + 2).trim();
+  if (labelLevel.length === 0) return false;
+  // The label may contain ';' (e.g. "US; cash 4.50"): require the final token
+  // to be the level so a bare label is still refused.
+  if (!/\s[^\s]+$/.test(labelLevel)) return false;
+  if (/^last changed \d{4}-\d{2}-\d{2}$/i.test(rest)) return true;
+  const windowMatch = /^(60-day|52-week) range /i.exec(rest);
+  if (windowMatch === null) return false;
+  const afterWindow = rest.slice(windowMatch[0].length);
+  const dashAt = afterWindow.indexOf('–');
+  if (dashAt < 0) return false;
+  const low = afterWindow.slice(0, dashAt).trim();
+  if (low.length === 0) return false;
+  const afterDash = afterWindow.slice(dashAt + 1);
+  const commaAt = afterDash.indexOf(', ');
+  if (commaAt < 0) return false;
+  const high = afterDash.slice(0, commaAt).trim();
+  if (high.length === 0) return false;
+  const tail = afterDash.slice(commaAt + 2).trim();
+  return (
+    /^position [+-]?\d+(?:\.\d+)?%$/i.test(tail) ||
+    /^(?:above|below) the (?:60-day|52-week) range \([+-]?\d+(?:\.\d+)?%\)$/i.test(tail) ||
+    /^(?:at|above|below) the range \(flat (?:60-day|52-week)\)$/i.test(tail)
+  );
+}
+
 function isValidItemContextLine(line) {
   const trimmed = line.trim();
-  if (!/^- Context \(derived\):/.test(trimmed)) return false;
-  const body = trimmed.replace(/^-\s*Context \(derived\):\s*/, '');
-  const tail = /^(.*?)\s+—\s+([^,]+?),\s+as of\s+(.+?)\s+\(published\s+(.+?)\)\.?$/.exec(body);
-  if (tail === null) return false;
-  const [, head, source, asOf, published] = tail;
-  if (source.trim().length === 0) return false;
-  if (!isTimestampCell(asOf) || !isTimestampCell(published)) return false;
-  // Structural markers, not a split at the first semicolon: a label may
-  // legitimately contain ';' (e.g. "US; cash 4.50").
-  const structured = /^.+?\s+[^;\s]+;\s+(?:(?:60-day|52-week)\s+range\s+[^–,\s]+\s*–\s*[^,\s]+,\s*.+|last changed\s+\d{4}-\d{2}-\d{2})$/i.exec(
-    head.trim(),
-  );
-  if (structured === null) return false;
-  return /(?:\bposition\s+[+-]?\d+(?:\.\d+)?%|(?:above|below) the (?:60-day|52-week) range \([+-]?\d+(?:\.\d+)?%\)|(?:at|above|below) the range \(flat (?:60-day|52-week)\)|\blast changed\s+\d{4}-\d{2}-\d{2}\b)/i.test(
-    head,
-  );
+  const prefix = '- Context (derived):';
+  if (!trimmed.startsWith(prefix)) return false;
+  const body = trimmed.slice(prefix.length).trim();
+  if (body.length === 0 || body.length > ATTRIBUTED_CELL_MAX) return false;
+  const publishedMarker = ' (published ';
+  const publishedAt = body.lastIndexOf(publishedMarker);
+  if (publishedAt < 0) return false;
+  let published = body.slice(publishedAt + publishedMarker.length);
+  if (published.endsWith(').')) published = published.slice(0, -2);
+  else if (published.endsWith(')')) published = published.slice(0, -1);
+  else return false;
+  if (!isTimestampCell(published.trim())) return false;
+  const beforePublished = body.slice(0, publishedAt);
+  const asOfAt = beforePublished.lastIndexOf(AS_OF_SEPARATOR);
+  if (asOfAt < 0) return false;
+  const asOf = beforePublished.slice(asOfAt + AS_OF_SEPARATOR.length).trim();
+  if (!isTimestampCell(asOf)) return false;
+  const headSource = beforePublished.slice(0, asOfAt);
+  const separator = headSource.indexOf(ATTRIBUTED_SEPARATOR);
+  if (separator < 0) return false;
+  const head = headSource.slice(0, separator).trim();
+  const source = headSource.slice(separator + ATTRIBUTED_SEPARATOR.length).trim();
+  if (head.length === 0 || source.length === 0) return false;
+  return isStructuredContextHead(head);
 }
 
 function isSignedChangeCell(cell) {
