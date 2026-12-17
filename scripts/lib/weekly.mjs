@@ -221,6 +221,38 @@ function comparisonSection({ tape, week, previousWeek }) {
   const weekEndDay = declaredDayOf(toMillis(isObject(week) ? week.end : null, 'week.end'));
   const rows = current.map((row) => {
     const where = `weekly comparison ${boundedValue(row.instrument)}`;
+    if (row.status === 'unavailable' || row.unavailable === true) {
+      // An unavailable instrument carries no current quote, source, bar, series
+      // or covered-day data: accept the row and render dashes for its cells.
+      return Object.freeze({
+        instrument: row.instrument,
+        status: 'unavailable',
+        unavailable: true,
+        previousValue: null,
+        currentValue: null,
+        change: null,
+        direction: null,
+        driver: row.driver ?? null,
+        dailyChanges: Object.freeze([]),
+        dailyChangeDates: Object.freeze([]),
+        series: null,
+        normalRange: null,
+        normalRangeSource: null,
+        normalRangePublicationTime: null,
+        normalRangeAsOf: null,
+        previousSource: null,
+        previousPublicationTime: null,
+        previousAsOf: null,
+        previousSeries: null,
+        priorClose: null,
+        ambiguous: false,
+        conflict: null,
+        moved: false,
+        source: null,
+        publicationTime: null,
+        asOf: null,
+      });
+    }
     if (typeof row.source !== 'string' || isPlaceholderSource(row.source)) {
       throw new TypeError(`${where}: source must be a real source, not a placeholder`);
     }
@@ -458,6 +490,7 @@ function comparisonSection({ tape, week, previousWeek }) {
     }
     return Object.freeze({
       instrument: row.instrument,
+      unavailable: false,
       previousValue,
       currentValue,
       change,

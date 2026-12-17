@@ -1732,3 +1732,64 @@ test('daily item, figure and context placeholder sources are refused with a boun
     }
   }
 });
+
+test('daily unavailable rows render dashes, a missing primary or a dash-leading outlet is refused (ADV6-1, ADV6-2, ADV6-3)', () => {
+  const base = makeArtifact();
+  const supplied = tapeSummaryRows();
+  const unavailable = tapeRow({
+    instrument: 'S&P 500',
+    status: 'unavailable',
+    source: 'N/A',
+  });
+  const withUnavailable = {
+    ...base,
+    marketSummary: base.marketSummary.map((row) =>
+      row.instrument === 'S&P 500' ? unavailable : row,
+    ),
+  };
+  void supplied;
+  const rendered = renderArtifact(withUnavailable);
+  const row = rendered.markdown.split('\n').find((line) => line.startsWith('| S&P 500 |'));
+  assert.ok(row, 'the unavailable row renders');
+  assert.match(row, /\| S&P 500 \| unavailable \| — \|/, 'the unavailable row shows unavailable and dashes');
+  assert.ok(!row.includes('N/A'), 'the supplied unavailable source is not echoed');
+  assert.equal(dailyGateAccepts(rendered.markdown), true, 'the unavailable daily artifact passes the gate');
+  const available = renderArtifact(makeArtifact());
+  const availableRow = available.markdown.split('\n').find((line) => line.startsWith('| S&P 500 |'));
+  assert.match(availableRow, /Example Market Data/, 'an available row still renders its source');
+
+  // Missing primary is refused with a bounded TypeError naming the item.
+  const noPrimary = { ...urlItem('https://example.com/a'), headline: 'No primary item', primary: undefined, corroboration: [] };
+  assert.throws(
+    () => renderArtifact(makeArtifact({ items: [noPrimary] })),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'an item with no primary throws a TypeError');
+      assert.match(String(error.message), /No primary item/, 'the error names the item');
+      assert.ok(String(error.message).length <= 300, 'the message is bounded');
+      return true;
+    },
+  );
+  assert.throws(
+    () => createItem({ id: 'dev-none', headline: 'No reports item', domain: 'global_markets' }),
+    TypeError,
+    'createItem without reports is refused',
+  );
+
+  // Dash-leading outlets are refused by the renderer; ordinary outlets pass.
+  for (const outlet of ['—https://ok.example/1', '-https://ok.example/1', '—Example Wire']) {
+    assert.throws(
+      () => renderArtifact(makeArtifact({ items: [urlItem('https://example.com/a', { primary: { outlet, url: 'https://example.com/a' } })] })),
+      (error) => {
+        assert.ok(error instanceof TypeError, `outlet ${outlet}: throws TypeError`);
+        assert.ok(String(error.message).length <= 300, 'the message is bounded');
+        return true;
+      },
+    );
+  }
+  for (const outlet of ['N/A Corp', 'Example Wire', 'Example Wire (research)']) {
+    const control = renderArtifact(
+      makeArtifact({ items: [urlItem('https://example.com/a', { primary: { outlet, url: 'https://example.com/a' } })] }),
+    );
+    assert.ok(control.markdown.includes('Source:'), `${outlet}: renders its Source line`);
+  }
+});

@@ -224,12 +224,21 @@ function isStructuredContextHead(head) {
     if (!isRealCalendarDate(lastChanged[1].trim())) return false;
     // A policy-rate level is any non-empty non-placeholder level text: the
     // head before '; last changed' must carry at least two whitespace tokens
-    // (label + level) and its trailing level text must not be a placeholder.
+    // (label + level), contain a digit (so a bare multiword label with no level
+    // is refused) and contain no placeholder token anywhere.
     const tokens = labelLevel.split(/\s+/);
     if (tokens.length < 2) return false;
-    const trailing = tokens[tokens.length - 1];
-    if (trailing.length === 0 || isPlaceholderSource(trailing)) return false;
-    if (/(?:^|\s)(?:not\s+available|no\s+source)\s*$/i.test(labelLevel)) return false;
+    if (!tokens.some((token) => /\d/.test(token))) return false;
+    const placeholderToken = tokens.some((token, index) => {
+      const bare = token.replace(/[.,;:]+$/, '');
+      if (!(isPlaceholderSource(token) || isPlaceholderSource(bare))) return false;
+      // A dash token inside a label is punctuation ("Fed holds rates — signals
+      // cuts 4.50"); only a trailing dash placeholder is refused.
+      if (/^[—–\-\s]+$/.test(token) && index < tokens.length - 1) return false;
+      return true;
+    });
+    if (placeholderToken) return false;
+    if (/(?:^|\s)(?:not\s+available|no\s+source)(?:\s|$)/i.test(labelLevel)) return false;
     return true;
   }
   const windowMatch = /^(60-day|52-week) range /i.exec(rest);
@@ -946,8 +955,11 @@ function checkDailyStructure(lines, cadence, sections) {
       const value = match[2].replace(/\s*\(Asia\/Shanghai\)\s*$/i, '').trim();
       if (!isTimestampCell(value)) problems.push('daily-item-timestamp');
     }
-    for (const line of block.split('\n')) {
-      const trimmedLine = line.trim();
+    const itemLines = block.split('\n').map((line) => line.trim());
+    if (!itemLines.some((line) => /^-\s*Source:/i.test(line))) {
+      problems.push('daily-item-source');
+    }
+    for (const trimmedLine of itemLines) {
       const outletMatch = /^-\s*(Source|Corroboration):\s?(.*)$/i.exec(trimmedLine);
       if (outletMatch === null) continue;
       const segments =
@@ -957,7 +969,11 @@ function checkDailyStructure(lines, cadence, sections) {
       for (const segment of segments) {
         const trimmedSegment = segment.trim();
         const outlet = trimmedSegment.split(' — ')[0].trim();
-        if (/^[—–\-]+(?:\s|$)/.test(trimmedSegment) || isPlaceholderSource(outlet)) {
+        if (
+          /^[—–\-]/.test(trimmedSegment) ||
+          /^[—–\-]/.test(outlet) ||
+          isPlaceholderSource(outlet)
+        ) {
           problems.push('daily-item-source');
           break;
         }
@@ -1210,6 +1226,7 @@ function checkWeeklyComparison(cadence, sections) {
   }
   const seriesAt = header.findIndex((cell) => /\bseries\b/i.test(cell));
   const sourceAt = header.findIndex((cell) => /^source\b/i.test(cell));
+  const currentAt = header.findIndex((cell) => /^current\b/i.test(cell));
   const barAt = header.findIndex((cell) => /\bnormal-range bar\b/i.test(cell));
   const previousAt = header.findIndex((cell) => /^previous\b/i.test(cell));
   const publishedAt = header.findIndex((cell) => /^published\b/i.test(cell));
@@ -1220,47 +1237,53 @@ function checkWeeklyComparison(cadence, sections) {
   for (const line of table.slice(2)) {
     const cells = cellsOf(line);
     const name = (cells[0] ?? '').trim() || 'row';
+    const currentCell = currentAt >= 0 ? (cells[currentAt] ?? '').trim() : '';
+    const unavailableRow = currentCell === '—' || /^unavailable$/i.test(currentCell);
     let rowProblem = false;
     if (!TAPE_INSTRUMENTS.includes(name)) rowProblem = true;
-    if (seriesAt < 0 || isBlankAttribution(cells[seriesAt] ?? '')) rowProblem = true;
-    if (sourceAt < 0 || isPlaceholderSource(cells[sourceAt] ?? '')) rowProblem = true;
-    const barCell = barAt >= 0 ? (cells[barAt] ?? '') : '';
-    if (!parseBarCell(barCell)) rowProblem = true;
-    const previousCell = previousAt >= 0 ? (cells[previousAt] ?? '').trim() : '';
-    if (previousAt >= 0 && !isBlankAttribution(previousCell)) {
-      if (/^[+-]?\d/.test(previousCell) || previousCell.includes('—')) {
-        if (!parsePreviousCell(previousCell)) rowProblem = true;
+    if (!unavailableRow) {
+      if (seriesAt < 0 || isBlankAttribution(cells[seriesAt] ?? '')) rowProblem = true;
+      if (sourceAt < 0 || isPlaceholderSource(cells[sourceAt] ?? '')) rowProblem = true;
+      const barCell = barAt >= 0 ? (cells[barAt] ?? '') : '';
+      if (!parseBarCell(barCell)) rowProblem = true;
+      const previousCell = previousAt >= 0 ? (cells[previousAt] ?? '').trim() : '';
+      if (previousAt >= 0 && !isBlankAttribution(previousCell)) {
+        if (/^[+-]?\d/.test(previousCell) || previousCell.includes('—')) {
+          if (!parsePreviousCell(previousCell)) rowProblem = true;
+        }
       }
-    }
-    const coveredCell = coveredAt >= 0 ? (cells[coveredAt] ?? '').trim() : '';
-    if (coveredCell.length === 0) {
-      rowProblem = true;
-    } else if (!/^[—–-]+$/.test(coveredCell)) {
-      const pairs = coveredCell.split('; ');
-      const pairsValid =
-        pairs.length > 0 &&
-        pairs.every((pair) => {
-          const match = /^(\d{4}-\d{2}-\d{2})\s+([+-]?\d+(?:\.\d+)?)$/.exec(pair.trim());
-          return (
-            match !== null &&
-            isRealCalendarDate(match[1]) &&
-            parseSignedNumber(match[2]) !== null
-          );
-        });
-      if (!pairsValid) rowProblem = true;
+      const coveredCell = coveredAt >= 0 ? (cells[coveredAt] ?? '').trim() : '';
+      if (coveredCell.length === 0) {
+        rowProblem = true;
+      } else if (!/^[—–-]+$/.test(coveredCell)) {
+        const pairs = coveredCell.split('; ');
+        const pairsValid =
+          pairs.length > 0 &&
+          pairs.every((pair) => {
+            const match = /^(\d{4}-\d{2}-\d{2})\s+([+-]?\d+(?:\.\d+)?)$/.exec(pair.trim());
+            return (
+              match !== null &&
+              isRealCalendarDate(match[1]) &&
+              parseSignedNumber(match[2]) !== null
+            );
+          });
+        if (!pairsValid) rowProblem = true;
+      }
     }
     const heldOutCell = heldOutAt >= 0 ? (cells[heldOutAt] ?? '').trim() : '';
     if (!/^(?:yes|no)$/i.test(heldOutCell)) rowProblem = true;
     else if (/^yes$/i.test(heldOutCell)) yesRows.push(name);
     if (rowProblem) problems.push(`weekly-comparison-row (${name})`);
-    for (const [index, label] of [
-      [publishedAt, 'published'],
-      [asOfAt, 'as of'],
-    ]) {
-      if (index < 0) continue;
-      const value = (cells[index] ?? '').trim();
-      if (isBlankAttribution(value) || !isTimestampCell(value)) {
-        problems.push(`weekly-comparison-row (${label})`);
+    if (!unavailableRow) {
+      for (const [index, label] of [
+        [publishedAt, 'published'],
+        [asOfAt, 'as of'],
+      ]) {
+        if (index < 0) continue;
+        const value = (cells[index] ?? '').trim();
+        if (isBlankAttribution(value) || !isTimestampCell(value)) {
+          problems.push(`weekly-comparison-row (${label})`);
+        }
       }
     }
   }

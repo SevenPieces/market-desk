@@ -294,7 +294,11 @@ function isPlaceholderSource(value) {
 }
 
 function requireSource(value, where, field) {
-  if (typeof value !== 'string' || isPlaceholderSource(value)) {
+  if (
+    typeof value !== 'string' ||
+    isPlaceholderSource(value) ||
+    /^[—–\-]/.test(value.trim())
+  ) {
     throw new TypeError(`${where}: ${field} must be a real source, not a placeholder`);
   }
   return value;
@@ -348,21 +352,11 @@ function buildDailyTapeRow(row, index) {
       instrument: name,
       status,
       value: null,
-      source: row?.source ?? null,
-      asOf: row?.asOf ?? null,
+      source: null,
+      publicationTime: null,
+      asOf: null,
       conflict,
-      cells: [
-        name,
-        status,
-        '—',
-        '—',
-        '—',
-        '—',
-        '—',
-        display(showValue(row?.source ?? null)),
-        displayTime(row?.publicationTime ?? null),
-        displayTime(row?.asOf ?? null),
-      ],
+      cells: [name, status, '—', '—', '—', '—', '—', '—', '—', '—'],
     };
   }
   if (typeof row?.value !== 'number' || !Number.isFinite(row.value)) {
@@ -635,9 +629,10 @@ function listOrNone(values, format = (value) => String(value), emptyText = '- no
 
 function validateItemSources(item, index) {
   const where = `selected item ${boundedValue(item?.headline ?? item?.id ?? `item ${index + 1}`)}`;
-  if (item?.primary) {
-    requireSource(item.primary.outlet, where, 'primary.outlet');
+  if (item?.primary === null || item?.primary === undefined || typeof item.primary !== 'object') {
+    throw new TypeError(`${where}: primary report/source is required`);
   }
+  requireSource(item.primary.outlet, where, 'primary.outlet');
   if (Array.isArray(item?.corroboration)) {
     item.corroboration.forEach((report, position) => {
       requireSource(report?.outlet, where, `corroboration[${position}].outlet`);
@@ -664,9 +659,7 @@ function itemMarkdown(item, index) {
     `- Published: ${labelText(boundedLabel(showTime(item.publicationTime), 40))} (Asia/Shanghai)`,
   );
   lines.push(`- As of: ${labelText(boundedLabel(showTime(item.asOf), 40))} (Asia/Shanghai)`);
-  if (item.primary) {
-    lines.push(`- Source: ${linkMarkdown(item.primary.outlet, item.primary.url)}`);
-  }
+  lines.push(`- Source: ${linkMarkdown(item.primary.outlet, item.primary.url)}`);
   if (item.corroboration && item.corroboration.length > 0) {
     lines.push(
       `- Corroboration: ${item.corroboration
@@ -725,11 +718,9 @@ function itemHtml(item, index) {
   fields.push(
     `<li><strong>As of:</strong> ${escapeHtml(boundedLabel(showTime(item.asOf), 40))} (Asia/Shanghai)</li>`,
   );
-  if (item.primary) {
-    fields.push(
-      `<li><strong>Source:</strong> ${anchorHtml(item.primary.outlet, item.primary.url)}</li>`,
-    );
-  }
+  fields.push(
+    `<li><strong>Source:</strong> ${anchorHtml(item.primary.outlet, item.primary.url)}</li>`,
+  );
   if (item.corroboration && item.corroboration.length > 0) {
     const links = item.corroboration
       .map((report) => anchorHtml(report.outlet, report.url))
@@ -1388,10 +1379,12 @@ function weeklyCoveredDayCell(row) {
 }
 
 function weeklyComparisonBarText(row) {
+  if (row.unavailable === true) return '—';
   return `${weeklyText(row.normalRange, 40)} — ${weeklyText(row.series)} — ${weeklyText(row.normalRangeSource)}, published ${weeklyTimeText(row.normalRangePublicationTime)}, as of ${weeklyTimeText(row.normalRangeAsOf)}`;
 }
 
 function weeklyPreviousCellText(row) {
+  if (row.unavailable === true) return '—';
   const value = Number.isFinite(row.previousValue)
     ? weeklyText(row.previousValue, 40)
     : weeklyText(row.previousValue);
@@ -1493,7 +1486,7 @@ function weeklyComparisonLines(section) {
       section.rows.map((row) => [
         labelCell(weeklyText(row.instrument)),
         labelCell(weeklyPreviousCellText(row)),
-        labelCell(weeklyText(row.currentValue)),
+        labelCell(row.unavailable === true ? 'unavailable' : weeklyText(row.currentValue)),
         labelCell(weeklyText(row.change)),
         labelCell(weeklyCoveredDayCell(row)),
         labelCell(row.ambiguous ? 'yes' : 'no'),
@@ -1650,7 +1643,7 @@ function weeklyComparisonHtml(section) {
     section.rows.map((row) => [
       weeklyText(row.instrument),
       weeklyPreviousCellText(row),
-      weeklyText(row.currentValue),
+      row.unavailable === true ? 'unavailable' : weeklyText(row.currentValue),
       weeklyText(row.change),
       weeklyCoveredDayCell(row),
       row.ambiguous ? 'yes' : 'no',

@@ -1605,3 +1605,107 @@ test('daily Context accepts non-empty policy-rate level strings while range leve
     'S&P 5000 is accepted as label S&P + level 5000',
   );
 });
+
+test('the daily gate rejects a non-dash source on an unavailable row and a missing item Source line (ADV6-1, ADV6-2)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const copperLine = lines.find((line) => line.startsWith('| copper | unavailable |'));
+  assert.ok(copperLine, 'the unavailable copper row exists');
+  const headers = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const sourceAt = headers.indexOf('Source');
+  for (const bad of ['N/A', 'Example Wire']) {
+    const cells = copperLine.split('|').slice(1, -1).map((c) => c.trim());
+    cells[sourceAt] = bad;
+    const result = runCheck(sample.replace(copperLine, `| ${cells.join(' | ')} |`));
+    assert.equal(result.status, 1, `unavailable row with source ${bad} fails`);
+    assert.match(result.stdout, /daily-tape-attribution \(unavailable\)/);
+  }
+  assertAccepted(runCheck(sample), 'the dash-only unavailable row passes');
+
+  const withoutSource = sample.replace('- Source: Example Wire — https://example.com/a\n', '');
+  assert.notEqual(withoutSource, sample);
+  const missing = runCheck(withoutSource);
+  assert.equal(missing.status, 1, 'a selected item with no Source line fails');
+  assert.match(missing.stdout, /daily-item-source/);
+});
+
+test('the daily gate rejects dash-glued empty outlets while valid outlets pass (ADV6-3)', () => {
+  const sample = dailySample();
+  const insert = (line) => sample.replace(
+    '- Source: Example Wire — https://example.com/a',
+    `- Source: Example Wire — https://example.com/a\n${line}`,
+  );
+  const sourceCases = [
+    '- Source: —https://ok.example/1',
+    '- Source: -https://ok.example/1',
+    '- Source:—https://ok.example/1',
+    '- Source: —Example Wire',
+  ];
+  for (const line of sourceCases) {
+    const result = runCheck(sample.replace('- Source: Example Wire — https://example.com/a', line));
+    assert.equal(result.status, 1, `${line}: fails the gate`);
+    assert.match(result.stdout, /daily-item-source/, `${line}: daily-item-source`);
+  }
+  const corroborationCases = [
+    '- Corroboration: —https://ok.example/2; Other Wire — https://ok.example/3',
+    '- Corroboration: Other Wire — https://ok.example/2; —https://ok.example/3',
+    '- Corroboration: —Example',
+  ];
+  for (const line of corroborationCases) {
+    const result = runCheck(insert(line));
+    assert.equal(result.status, 1, `${line}: fails the gate`);
+    assert.match(result.stdout, /daily-item-source/, `${line}: daily-item-source`);
+  }
+  for (const outlet of ['N/A Corp', 'Example Wire', 'Example Wire (research)']) {
+    assertAccepted(
+      runCheck(
+        sample.replace(
+          '- Source: Example Wire — https://example.com/a',
+          `- Source: ${outlet} — https://ok.example/1`,
+        ),
+      ),
+      `${outlet}: valid outlet passes`,
+    );
+  }
+});
+
+test('daily Context policy-rate last-changed rejects a no-level non-tape label and a mid-level placeholder (ADV6-4)', () => {
+  const sample = dailySample();
+  const contextLine = /^- Context \(derived\):.*$/m;
+  const withContext = (line) => sample.replace(contextLine, line);
+  for (const level of [
+    '4.50 per cent',
+    '4.50%',
+    '4.50 percent',
+    '4.50 pct',
+    '4.50 per cent.',
+    'easing bias 4.50',
+    'Fed funds 4.50 per cent',
+  ]) {
+    assertAccepted(
+      runCheck(
+        withContext(
+          `- Context (derived): Fed funds target upper bound ${level}; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).`,
+        ),
+      ),
+      `level "${level}" passes`,
+    );
+  }
+  for (const [label, line] of [
+    ['non-tape label without a level', '- Context (derived): Bank of England Bank Rate; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['placeholder in the level', '- Context (derived): Bank of England Bank Rate n/a 4.50; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['bare tape label', '- Context (derived): S&P 500; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+  ]) {
+    const result = runCheck(withContext(line));
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, /daily-item-context/);
+  }
+  assertAccepted(
+    runCheck(
+      withContext(
+        '- Context (derived): US 10; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+      ),
+    ),
+    'the range US 10 label+level stays accepted',
+  );
+});

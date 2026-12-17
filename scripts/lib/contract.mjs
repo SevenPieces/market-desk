@@ -169,6 +169,9 @@ export function createItem({
   reports = [],
   figures = [],
 } = {}) {
+  if (!Array.isArray(reports) || reports.length === 0) {
+    throw new TypeError('item report/source required');
+  }
   const normalized = reports.map(normalizeReport);
   const primaryCandidates = normalized.filter((report) => report.sourceClass === 'primary');
   const primaryPool = primaryCandidates.length > 0 ? primaryCandidates : normalized;

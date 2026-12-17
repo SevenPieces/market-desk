@@ -112,6 +112,7 @@ import { fileURLToPath } from 'node:url';
 import { REQUIRED_SECTIONS } from '../scripts/lib/contract.mjs';
 import { getRecordKind } from '../scripts/lib/records.mjs';
 import { renderArtifact } from '../scripts/lib/render.mjs';
+import { tapeRow } from '../scripts/lib/market.mjs';
 import {
   WEEKLY_CALENDAR_BODIES,
   buildWeeklyArtifact,
@@ -2156,6 +2157,34 @@ test('weekly gap quotes none/unknown/n/a pass the gate, while empty or dash-only
       assert.equal(result.status, 1, `the empty/dash quote "${quote}" fails the weekly gate`);
       assert.match(result.stdout, /weekly-gap-quote/);
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a weekly comparison with an unavailable tape row builds, renders dashes and passes the gate (ADV6-1)', () => {
+  const input = weeklyInput();
+  const unavailable = tapeRow({ instrument: 'S&P 500', status: 'unavailable' });
+  const result = buildWeeklyArtifact({
+    ...input,
+    tape: { current: [unavailable, ...input.tape.current.slice(1)], previous: input.tape.previous },
+  });
+  const comparison = result.sections['Week-over-week comparison'];
+  const row = comparison.rows.find((entry) => entry.instrument === 'S&P 500');
+  assert.ok(row, 'the unavailable row appears in the comparison');
+  assert.equal(row.moved, false, 'the unavailable row is not moved');
+  const rendered = renderArtifact(result);
+  const line = rendered.markdown.split('\n').find((candidate) => candidate.startsWith('| S&P 500 |'));
+  assert.ok(line, 'the unavailable comparison row renders');
+  assert.ok(line.includes('unavailable'), 'the row states unavailable');
+  assert.ok(!line.includes('N/A'), 'no supplied source is echoed');
+  assert.match(line, /—/, 'the row carries dashes');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-unavailable-'));
+  try {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, rendered.markdown, 'utf8');
+    const out = spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+    assert.equal(out.status, 0, `the weekly with an unavailable row passes the gate:\n${out.stdout}${out.stderr}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
