@@ -2526,3 +2526,85 @@ test('item outlets with a trailing placeholder phrase after an em dash fail dail
   }
   assertAccepted(runCheck(replaceOutlet('- Source: Example — desk note')), 'a plain em-dash outlet passes');
 });
+
+test('figure rows with a dash value still validate source and timestamps, while all-dash unavailable rows pass (ADV9-1)', () => {
+  const sample = dailySample();
+  const block = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  assert.ok(sample.includes(block), 'the figure block exists');
+  const withTable = (header, rows) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${rows.join('\n')}`);
+  };
+
+  const dashNumericSource = runCheck(
+    withTable('| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |', [
+      '| S&P 500 | — | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ]),
+  );
+  assert.equal(dashNumericSource.status, 1, 'dash Value with Source N/A fails');
+  assert.match(dashNumericSource.stdout, /bare-figure \(source\)/);
+
+  const dashBadPublished = runCheck(
+    withTable('| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |', [
+      '| S&P 500 | — | Example Market Data | banana | 2026-12-09 15:00 |',
+    ]),
+  );
+  assert.equal(dashBadPublished.status, 1, 'dash Value with Published banana fails');
+  assert.match(dashBadPublished.stdout, /bare-figure \(published\)/);
+
+  const dashValid = runCheck(
+    withTable('| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |', [
+      '| S&P 500 | — | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ]),
+  );
+  assertAccepted(dashValid, 'dash Value with valid attribution passes');
+
+  const openDashBadPublished = runCheck(
+    withTable(
+      '| Figure | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['| S&P 500 | open | — | Example Market Data | banana | 2026-12-09 15:00 |'],
+    ),
+  );
+  assert.equal(openDashBadPublished.status, 1, 'Status open with dash Value and Published banana fails');
+  assert.match(openDashBadPublished.stdout, /bare-figure \(published\)/);
+
+  const unavailableDashes = runCheck(
+    withTable(
+      '| Figure | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['| S&P 500 | unavailable | — | — | — | — |'],
+    ),
+  );
+  assertAccepted(unavailableDashes, 'Status unavailable with all dashes passes');
+
+  assertAccepted(runCheck(sample), 'the sample daily passes');
+
+  // The daily tape rules are unchanged: dash unavailable row passes, numeric value fails.
+  const lines = sample.split('\n');
+  const copperLine = lines.find((line) => line.startsWith('| copper | unavailable |'));
+  const headers = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const valueAt = headers.indexOf('Value');
+  const cells = copperLine.split('|').slice(1, -1).map((c) => c.trim());
+  cells[valueAt] = '4.2';
+  const numeric = runCheck(sample.replace(copperLine, `| ${cells.join(' | ')} |`));
+  assert.equal(numeric.status, 1, 'a numeric value on an unavailable tape row still fails');
+  assert.match(numeric.stdout, /daily-tape-value/);
+});
+
+test('spaced-initial NA variants stay refused while the NA Corp family passes the gate (ADV9-2)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const header = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const sourceAt = header.indexOf('Source');
+  const setSource = (value) => {
+    const cells = spLine.split('|').slice(1, -1).map((c) => c.trim());
+    cells[sourceAt] = value;
+    return sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  };
+  for (const bad of ['N A Corp', 'Example N A']) {
+    assert.equal(runCheck(setSource(bad)).status, 1, `tape source ${JSON.stringify(bad)} fails`);
+  }
+  for (const good of ['NA Corp', 'N.A. Corp', 'N/A Corp', 'NA École', 'NA & Co', 'NA Corp2']) {
+    assertAccepted(runCheck(setSource(good)), `tape source ${JSON.stringify(good)} passes`);
+  }
+});

@@ -591,20 +591,21 @@ function checkFigures(lines) {
     const asOfColumns = columnsFor('as of', /^as of(?:\s*\([^)]*\))?$/i);
     const valueColumns = columnsFor('value', /^value(?:\s*\([^)]*\))?$/i);
     const unitColumns = columnsFor('unit', /^unit(?:\s*\([^)]*\))?$/i);
-    // A figure table is checked when it has any numeric cell OR any unavailable
-    // row (an unavailable-only table must not be skipped).
-    const hasUnavailableRow = rows.some((line) => {
-      const cells = cellsOf(line);
-      if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) return false;
-      const status = statusAt >= 0 ? (cells[statusAt] ?? '').trim().toLowerCase() : '';
-      return status === 'unavailable';
-    });
-    if (
-      !hasUnavailableRow &&
-      !rows.some((line) => cellsOf(line).some((cell) => isNumericCell(cell)))
-    ) {
-      continue;
-    }
+    // Do not skip figure tables by numeric-cell or unavailable-row presence:
+    // every figure-table row is validated (an all-dash figure table with bad
+    // attribution must still fail). A table with neither any figure column nor
+    // any numeric cell (e.g. a supplementary Instrument/Status table) is not a
+    // figure table.
+    const hasNumericCell = rows.some((line) =>
+      cellsOf(line).some((cell) => isNumericCell(cell)),
+    );
+    const hasFigureColumns =
+      valueColumns.length > 0 ||
+      unitColumns.length > 0 ||
+      sourceColumns.length > 0 ||
+      publishedColumns.length > 0 ||
+      asOfColumns.length > 0;
+    if (!hasFigureColumns && !hasNumericCell) continue;
     if (
       sourceColumns.length === 0 ||
       publishedColumns.length === 0 ||
@@ -642,7 +643,21 @@ function checkFigures(lines) {
         }
         continue;
       }
-      if (!cells.some((cell) => isNumericCell(cell))) continue;
+      // Every non-unavailable figure row is validated. A fully dash/blank row
+      // (value, unit and all attribution cells dash/blank) passes; otherwise
+      // source must be real and published/as-of must be valid timestamps.
+      const rowText = (index) => String(cells[index] ?? '').trim();
+      const rowDashOnly = (index) => /^[—–-]+$/.test(rowText(index));
+      const rowBlankOrDash = (index) => rowText(index) === '' || rowDashOnly(index);
+      const rowCells = [...valueColumns, ...unitColumns, ...attributionColumns];
+      const hasValueUnitColumns = valueColumns.length > 0 || unitColumns.length > 0;
+      const rowHasNumeric = cells.some((cell) => isNumericCell(cell));
+      if (
+        rowCells.every((index) => rowBlankOrDash(index)) &&
+        (hasValueUnitColumns || !rowHasNumeric)
+      ) {
+        continue;
+      }
       let rowProblem = false;
       for (const [columns, name] of [
         [sourceColumns, 'source'],

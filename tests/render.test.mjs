@@ -2092,3 +2092,30 @@ test('renderer and createItem refuse NA-variant sources and em-dash placeholder 
     );
   }
 });
+
+test('spaced-initial NA variants stay refused by createItem/createFigure while the NA Corp family passes (ADV9-2)', () => {
+  for (const bad of ['N A Corp', 'Example N A']) {
+    assert.throws(
+      () => createItem({ id: 'dev-x', headline: 'Item', domain: 'global_markets', reports: [wireReport({ outlet: bad })] }),
+      TypeError,
+      `createItem outlet ${JSON.stringify(bad)} throws`,
+    );
+    assert.throws(
+      () => createFigure({ label: 'L', value: 1, unit: 'u', source: bad, publicationTime: '2026-12-09T06:00:00Z', asOf: '2026-12-09T06:00:00Z' }),
+      TypeError,
+      `createFigure source ${JSON.stringify(bad)} throws`,
+    );
+  }
+  for (const good of ['NA Corp', 'N.A. Corp', 'N/A Corp', 'NA École', 'NA & Co', 'NA Corp2']) {
+    assert.equal(
+      createItem({ id: 'dev-ok', headline: 'Ok', domain: 'global_markets', reports: [wireReport({ outlet: good })] }).primary.outlet,
+      good,
+      `createItem accepts ${JSON.stringify(good)}`,
+    );
+    assert.equal(
+      createFigure({ label: 'L', value: 1, unit: 'u', source: good, publicationTime: '2026-12-09T06:00:00Z', asOf: '2026-12-09T06:00:00Z' }).source,
+      good,
+      `createFigure accepts ${JSON.stringify(good)}`,
+    );
+  }
+});
