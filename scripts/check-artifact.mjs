@@ -952,7 +952,7 @@ function checkDailyStructure(lines, cadence, sections) {
       if (outletMatch === null) continue;
       const segments =
         outletMatch[1].toLowerCase() === 'corroboration'
-          ? outletMatch[2].split('; ')
+          ? outletMatch[2].split(';')
           : [outletMatch[2]];
       for (const segment of segments) {
         const trimmedSegment = segment.trim();

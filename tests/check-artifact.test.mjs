@@ -1520,6 +1520,18 @@ test('the daily gate rejects placeholder sources in the tape row, item figures a
     );
   }
 
+  for (const [label, corroborationLine] of [
+    ['single-segment corroboration', '- Corroboration: Second Wire — https://ok.example/2'],
+    ['multi-segment corroboration', '- Corroboration: Second Wire — https://ok.example/2; Third Wire — https://ok.example/3'],
+  ]) {
+    const mutated = sample.replace(
+      '- Source: Example Wire — https://example.com/a',
+      `- Source: Example Wire — https://example.com/a\n${corroborationLine}`,
+    );
+    assert.notEqual(mutated, sample, `${label}: fixture mutated`);
+    assertAccepted(runCheck(mutated), `${label}: passes the gate`);
+  }
+
   // Empty outlet with the template/delimiter space(s) around the dash fails.
   for (const [label, sourceLine, corroborationLine] of [
     ['empty outlet template space', '- Source:  — https://ok.example/1', null],
@@ -1530,6 +1542,10 @@ test('the daily gate rejects placeholder sources in the tape row, item figures a
     ['empty corroboration multiple spaces', null, '- Corroboration:   — https://ok.example/2'],
     ['empty corroboration single space', null, '- Corroboration: — https://ok.example/2'],
     ['empty corroboration second segment', null, '- Corroboration: Example Wire — https://ok.example/1; — https://ok.example/2'],
+    ['empty corroboration tab second segment', null, '- Corroboration: Second Wire — https://ok.example/2;\t— https://ok.example/3'],
+    ['empty corroboration no-space second segment', null, '- Corroboration: Second Wire — https://ok.example/2;— https://ok.example/3'],
+    ['empty corroboration tab n/a second segment', null, '- Corroboration: Second Wire — https://ok.example/2;\tn/a — https://ok.example/3'],
+    ['empty corroboration none second segment', null, '- Corroboration: Second Wire — https://ok.example/2;none — https://ok.example/3'],
   ]) {
     let mutated = sample;
     if (sourceLine !== null) {
