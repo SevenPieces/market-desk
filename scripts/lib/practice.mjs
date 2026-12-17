@@ -547,10 +547,13 @@ export function settleDueClaims({ claims = [], now, readings = {} } = {}) {
  * publication after the void does not reopen the claim.
  */
 export function settleClaim({ claim, now, reading } = {}) {
+  if (claim === null || claim === undefined || typeof claim !== 'object') {
+    throw new TypeError('settleClaim: invalid claim');
+  }
   const read = frozenReading(reading);
   let rawState;
   try {
-    rawState = claim?.state;
+    rawState = claim.state;
   } catch {
     throw new TypeError('claim state could not be read: [unprintable]');
   }
@@ -667,9 +670,12 @@ export function resolveOpenOutcome({ claim, reading, confirmed = false, now } = 
  * exclude it from calibration until resolved (FR-22, A.6).
  */
 export function disputeClaim({ claim, evidence, now } = {}) {
+  if (claim === null || claim === undefined || typeof claim !== 'object') {
+    throw new TypeError('disputeClaim: invalid claim');
+  }
   let claimId;
   try {
-    claimId = claim?.id;
+    claimId = claim.id;
   } catch {
     throw new TypeError('disputeClaim: invalid claim id [unprintable]');
   }

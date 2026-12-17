@@ -531,12 +531,20 @@ export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {})
  * The marker still advances only on completion.
  */
 export function finishRun({ desk, run, period } = {}) {
+  if (
+    period === null ||
+    period === undefined ||
+    typeof period !== 'object' ||
+    Array.isArray(period)
+  ) {
+    throw new TypeError('finishRun: invalid period');
+  }
   const cadenceValue = runCadenceKey(run, 'finishRun');
   let periodEnd;
   let periodUncovered;
   try {
-    periodEnd = period?.end;
-    periodUncovered = period?.uncovered;
+    periodEnd = period.end;
+    periodUncovered = period.uncovered;
   } catch {
     throw new TypeError('finishRun: invalid period [unprintable]');
   }
@@ -642,10 +650,13 @@ export function failRun({ desk, run, reason, stoppedAt } = {}) {
  * only the run's own lock is released.
  */
 export function abortRun({ desk, run } = {}) {
+  if (run === null || run === undefined || typeof run !== 'object' || Array.isArray(run)) {
+    throw new TypeError('abortRun: invalid run');
+  }
   releaseLock({ desk, run });
   let runId;
   try {
-    runId = run?.id;
+    runId = run.id;
   } catch {
     throw new TypeError('abortRun: invalid run id [unprintable]');
   }

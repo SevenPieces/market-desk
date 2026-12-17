@@ -9,6 +9,7 @@ import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
 import { proposeProxySet, proxyTable, transmissionMap } from '../scripts/lib/proxy.mjs';
 import { buildTrendView } from '../scripts/lib/trend.mjs';
 import { settleClaim, disputeClaim } from '../scripts/lib/practice.mjs';
+import { quarterlyRecheck, diagnosticPlacement } from '../scripts/lib/learning.mjs';
 import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
 
 const CANARY = 'CANARY-SECRET-123';
@@ -246,4 +247,23 @@ test('trend domains, monthly learning, practice claim settle/dispute and quarter
   );
   assertSafe('proxyTable hostile index.name', () => proxyTable({ indices, month: '2026-12', moves: [] }));
   assertSafe('transmissionMap hostile index.name', () => transmissionMap({ indices }));
+});
+
+test('learning quarterlyRecheck and diagnosticPlacement are exception-safe with hostile fields (NEW-1)', () => {
+  const hostile = hostileCoercion();
+  assertSafe('quarterlyRecheck hostile concepts order', () =>
+    quarterlyRecheck({
+      conceptOrder: 1,
+      route: 'after-explanation',
+      passed: true,
+      at: NOW,
+      concepts: [{ order: hostile, at: NOW, route: 'after-explanation' }],
+    }),
+  );
+  assertSafe('diagnosticPlacement hostile outcomes[].correct', () =>
+    diagnosticPlacement({
+      outcomes: [{ order: 1, correct: hostile }],
+      priorConcepts: [],
+    }),
+  );
 });

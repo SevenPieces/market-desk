@@ -140,8 +140,26 @@ function pendingConceptOrder(concepts) {
 /** Every order a concept transitively depends on, not including itself. */
 function prerequisiteClosure(order) {
   const closure = new Set();
+  const rootOrder = safeOrderNumber(order);
+  if (
+    rootOrder === null ||
+    !Number.isInteger(rootOrder) ||
+    rootOrder < 1 ||
+    rootOrder > SPINE.length
+  ) {
+    return closure;
+  }
   const visit = (candidate) => {
-    const entry = SPINE[candidate - 1];
+    const candidateOrder = safeOrderNumber(candidate);
+    if (
+      candidateOrder === null ||
+      !Number.isInteger(candidateOrder) ||
+      candidateOrder < 1 ||
+      candidateOrder > SPINE.length
+    ) {
+      return;
+    }
+    const entry = SPINE[candidateOrder - 1];
     if (entry === undefined) return;
     for (const prerequisite of entry.prerequisites) {
       if (closure.has(prerequisite)) continue;
@@ -149,7 +167,7 @@ function prerequisiteClosure(order) {
       visit(prerequisite);
     }
   };
-  visit(order);
+  visit(rootOrder);
   return closure;
 }
 
@@ -649,13 +667,27 @@ export function diagnosticStep({ mechanism, answers = [] }) {
 export function diagnosticPlacement({ outcomes = [], priorConcepts = [] }) {
   const demonstrated = new Set();
   for (const outcome of outcomes) {
-    if (DIAGNOSTIC_MECHANISMS.includes(outcome.order) && outcome.correct >= 2) {
-      demonstrated.add(outcome.order);
+    const order = safeOrderNumber(outcome?.order);
+    const correct = safeOrderNumber(outcome?.correct);
+    if (
+      order !== null &&
+      DIAGNOSTIC_MECHANISMS.includes(order) &&
+      correct !== null &&
+      correct >= 2
+    ) {
+      demonstrated.add(order);
     }
   }
   for (const concept of priorConcepts) {
-    if (concept.state === 'demonstrated' && DIAGNOSTIC_MECHANISMS.includes(concept.order)) {
-      demonstrated.add(concept.order);
+    const order = safeOrderNumber(concept?.order);
+    if (
+      concept !== null &&
+      typeof concept === 'object' &&
+      concept.state === 'demonstrated' &&
+      order !== null &&
+      DIAGNOSTIC_MECHANISMS.includes(order)
+    ) {
+      demonstrated.add(order);
     }
   }
 

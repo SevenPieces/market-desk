@@ -1477,3 +1477,56 @@ test('finishRun period getters and abortRun run.id getter are exception-safe (AD
   });
   assertSafe('abortRun hostile run.id getter', () => STATE.abortRun({ desk, run: runWithGetter }));
 });
+
+test('finishRun refuses a null/undefined/omitted period and abortRun a missing run, leaving markers and lock intact (NEW-1)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'null-period') });
+  const marker = '2026-12-16T10:00:00+08:00';
+  const now = '2026-12-16T12:00:00+08:00';
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker, uncovered: null });
+  const markersBefore = fs.readFileSync(desk.paths.markers, 'utf8');
+  const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-1', now });
+  const run = begun.run ?? begun;
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+
+  for (const [label, args] of [
+    ['null', { period: null }],
+    ['undefined', { period: undefined }],
+    ['omitted', {}],
+  ]) {
+    boundedType(`finishRun period ${label}`, () => STATE.finishRun({ desk, run, ...args }));
+    assert.equal(STATE.readCompletionMarkers({ desk }).daily, marker, `daily marker intact after ${label} period`);
+    assert.equal(fs.readFileSync(desk.paths.markers, 'utf8'), markersBefore, `markers file unchanged after ${label} period`);
+    const competing = STATE.acquireLock({ desk, owner: 'owner-competing', now, cadence: 'daily' });
+    assert.equal(competing.acquired, false, `lock still held after ${label} period`);
+  }
+
+  for (const [label, badRun] of [
+    ['null', null],
+    ['undefined', undefined],
+  ]) {
+    boundedType(`abortRun run ${label}`, () => STATE.abortRun({ desk, run: badRun }));
+    const competing = STATE.acquireLock({ desk, owner: 'owner-competing', now, cadence: 'daily' });
+    assert.equal(competing.acquired, false, `lock not released after abortRun ${label}`);
+  }
+  void long;
+
+  // Ordinary finishRun and abortRun remain unchanged.
+  assert.equal(STATE.abortRun({ desk, run }).aborted, true);
+  const begun2 = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-2', now });
+  const run2 = begun2.run ?? begun2;
+  const finished = STATE.finishRun({ desk, run: run2, period: { start: marker, end: now } });
+  assert.equal(finished.completed, true);
+  assert.equal(STATE.readCompletionMarkers({ desk }).daily, now);
+});
