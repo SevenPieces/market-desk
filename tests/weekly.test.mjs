@@ -1772,3 +1772,86 @@ test('long weekly claim propositions and lessons render in full (content full)',
   assert.ok(rendered.html.includes(longProposition), 'the proposition appears in HTML in full');
   assert.ok(rendered.html.includes(longLesson), 'the lesson appears in HTML in full');
 });
+
+test('long weekly calendar, gap, unread-item and mechanism labels render bounded while content stays full (weekly bounded labels)', () => {
+  const long = (ch) => ch.repeat(5000);
+  const payloads = {
+    body: long('B'),
+    date: long('C'),
+    release: long('X'),
+    impact: long('Y'),
+    decisionBody: long('Z'),
+    decisionDate: long('W'),
+    decision: long('V'),
+    gapItem: long('I'),
+    gapLink: long('L'),
+    gapMissing: long('M'),
+    gapInstrument: long('N'),
+    gapSource: long('S'),
+    unreadId: long('U'),
+    unreadDomain: long('P'),
+    clearingId: long('O'),
+  };
+  const quote = 'Q'.repeat(300);
+  const mechanism = 'K'.repeat(300);
+  const headline = 'H'.repeat(300);
+  const result = artifact({
+    calendar: {
+      retrieved: true,
+      releases: [
+        { body: payloads.body, date: payloads.date, release: payloads.release, impact: payloads.impact },
+      ],
+      decisions: [
+        { body: payloads.decisionBody, date: payloads.decisionDate, decision: payloads.decision },
+      ],
+    },
+    gaps: [
+      {
+        kind: 'explanation_gap',
+        itemId: payloads.gapItem,
+        linkId: payloads.gapLink,
+        quote,
+        missing: payloads.gapMissing,
+        instrument: payloads.gapInstrument,
+        source: payloads.gapSource,
+      },
+    ],
+    items: [
+      { id: payloads.unreadId, headline, domain: payloads.unreadDomain, state: 'unread' },
+      {
+        id: payloads.clearingId,
+        headline: 'Clearing non-market item',
+        domain: 'global_macro_and_policy',
+        state: 'explained',
+      },
+    ],
+    account: {
+      ...account(),
+      explanations: [{ instrument: 'S&P 500', mechanism }],
+      domainMechanisms: [
+        { itemId: payloads.unreadId, mechanism },
+        { itemId: payloads.clearingId, mechanism },
+      ],
+    },
+  });
+  const rendered = renderArtifact(result);
+  const chars = ['B', 'C', 'X', 'Y', 'Z', 'W', 'V', 'I', 'L', 'M', 'N', 'S', 'U', 'P', 'O'];
+  for (const [label, text] of [
+    ['Markdown', rendered.markdown],
+    ['HTML', rendered.html],
+  ]) {
+    for (const ch of chars) {
+      assert.ok(!text.includes(ch.repeat(64)), `${label}: the ${ch} label payload is not echoed`);
+    }
+    assert.ok(text.includes('BBBB'), `${label}: a short calendar prefix stays visible`);
+    assert.ok(text.includes(quote), `${label}: the gap quote stays full content`);
+    assert.ok(text.includes(mechanism), `${label}: the mechanism stays full content`);
+    assert.ok(text.includes(headline), `${label}: the unread headline stays full content`);
+  }
+  for (const line of rendered.markdown.split('\n')) {
+    assert.ok(line.length <= 2000, `a weekly line is bounded (saw ${line.length} chars)`);
+  }
+  const valid = renderArtifact(artifact());
+  assert.ok(valid.markdown.includes('Example Market Data S&P 500 daily closes'), 'a valid weekly still renders its short labels');
+  assert.ok(valid.markdown.includes('Asset prices'), 'a valid weekly still renders its drivers');
+});

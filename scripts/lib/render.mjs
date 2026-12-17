@@ -1265,7 +1265,7 @@ function weeklyDeepTreatmentLines(section) {
 }
 
 function weeklyCalendarLines(section) {
-  if (!section.retrieved) return [inlineText(section.statement)];
+  if (!section.retrieved) return [inlineText(weeklyText(section.statement))];
   const lines = ["The coming week's calendar was retrieved from the 9.8 bodies.", ''];
   if (section.releases.length > 0) {
     lines.push(
@@ -1274,10 +1274,10 @@ function weeklyCalendarLines(section) {
       markdownTable(
         ['Body', 'Date', 'Scheduled release', 'Impact'],
         section.releases.map((entry) => [
-          entry.body,
-          entry.date,
-          entry.release,
-          showValue(entry.impact),
+          labelCell(weeklyText(entry.body)),
+          labelCell(weeklyTimeText(entry.date)),
+          labelCell(weeklyText(entry.release)),
+          labelCell(weeklyText(entry.impact)),
         ]),
       ),
     );
@@ -1291,7 +1291,11 @@ function weeklyCalendarLines(section) {
       '',
       markdownTable(
         ['Body', 'Date', 'Decision'],
-        section.decisions.map((entry) => [entry.body, entry.date, entry.decision]),
+        section.decisions.map((entry) => [
+          labelCell(weeklyText(entry.body)),
+          labelCell(weeklyTimeText(entry.date)),
+          labelCell(weeklyText(entry.decision)),
+        ]),
       ),
     );
   } else {
@@ -1302,9 +1306,9 @@ function weeklyCalendarLines(section) {
 
 function weeklyGapText(entry) {
   if ('instrument' in entry) {
-    return `${inlineText(entry.instrument)} — missing ${inlineText(entry.missing)} — source: ${inlineText(entry.source)} — recorded as ${inlineText(entry.record.kind)} ${inlineText(entry.record.id)} in state ${inlineText(entry.record.state)}.`;
+    return `${inlineText(weeklyText(entry.instrument))} — missing ${inlineText(weeklyText(entry.missing))} — source: ${inlineText(weeklyText(entry.source))} — recorded as ${inlineText(weeklyText(entry.record.kind))} ${inlineText(weeklyText(entry.record.id))} in state ${inlineText(weeklyText(entry.record.state))}.`;
   }
-  return `${inlineText(showValue(entry.itemId))} — missing ${inlineText(entry.missing)}${entry.linkId ? ` (link ${inlineText(entry.linkId)})` : ''}${entry.quote ? ` — quote: "${inlineText(entry.quote)}"` : '.'}`;
+  return `${inlineText(weeklyText(showValue(entry.itemId)))} — missing ${inlineText(weeklyText(entry.missing))}${entry.linkId ? ` (link ${inlineText(weeklyText(entry.linkId))})` : ''}${entry.quote ? ` — quote: "${inlineText(entry.quote)}"` : '.'}`;
 }
 
 function weeklyGapLines(section) {
@@ -1401,7 +1405,7 @@ function weeklyAccountLines(section) {
     `Unread bar items: ${section.unreadBarItems.length}.`,
   ];
   for (const item of section.unreadBarItems) {
-    lines.push(`- ${inlineText(item.itemId)} — ${inlineText(item.headline)} — ${inlineText(item.domain)}.`);
+    lines.push(`- ${inlineText(weeklyText(item.itemId))} — ${inlineText(item.headline)} — ${inlineText(weeklyText(item.domain))}.`);
   }
   lines.push(
     '',
@@ -1410,8 +1414,8 @@ function weeklyAccountLines(section) {
   for (const entry of section.mechanismCoverage.domains) {
     lines.push(
       entry.itemId === null
-        ? `- ${inlineText(entry.domain)} — no mechanism was named.`
-        : `- ${inlineText(entry.domain)} — ${inlineText(entry.itemId)} — ${inlineText(entry.mechanism)}.`,
+        ? `- ${inlineText(weeklyText(entry.domain))} — no mechanism was named.`
+        : `- ${inlineText(weeklyText(entry.domain))} — ${inlineText(weeklyText(entry.itemId))} — ${inlineText(entry.mechanism)}.`,
     );
   }
   if (section.gaps.length > 0) {
@@ -1471,7 +1475,7 @@ function weeklyDeepTreatmentHtml(section) {
 }
 
 function weeklyCalendarHtml(section) {
-  if (!section.retrieved) return `<p>${escapeHtml(section.statement)}</p>`;
+  if (!section.retrieved) return `<p>${escapeHtml(weeklyText(section.statement))}</p>`;
   const parts = ["<p>The coming week's calendar was retrieved from the 9.8 bodies.</p>"];
   if (section.releases.length > 0) {
     parts.push(
@@ -1479,10 +1483,10 @@ function weeklyCalendarHtml(section) {
       htmlTable(
         ['Body', 'Date', 'Scheduled release', 'Impact'],
         section.releases.map((entry) => [
-          entry.body,
-          entry.date,
-          entry.release,
-          showValue(entry.impact),
+          weeklyText(entry.body),
+          weeklyTimeText(entry.date),
+          weeklyText(entry.release),
+          weeklyText(entry.impact),
         ]),
       ),
     );
@@ -1494,7 +1498,11 @@ function weeklyCalendarHtml(section) {
       '<h3>Scheduled decisions</h3>',
       htmlTable(
         ['Body', 'Date', 'Decision'],
-        section.decisions.map((entry) => [entry.body, entry.date, entry.decision]),
+        section.decisions.map((entry) => [
+          weeklyText(entry.body),
+          weeklyTimeText(entry.date),
+          weeklyText(entry.decision),
+        ]),
       ),
     );
   } else {
@@ -1554,7 +1562,7 @@ function weeklyAccountHtml(section) {
       `<ul>${section.unreadBarItems
         .map(
           (item) =>
-            `<li>${escapeHtml(item.itemId)} — ${escapeHtml(showValue(item.headline))} — ${escapeHtml(showValue(item.domain))}.</li>`,
+            `<li>${escapeHtml(weeklyText(item.itemId))} — ${escapeHtml(showValue(item.headline))} — ${escapeHtml(weeklyText(item.domain))}.</li>`,
         )
         .join('')}</ul>`,
     );
@@ -1564,8 +1572,8 @@ function weeklyAccountHtml(section) {
     `<ul>${section.mechanismCoverage.domains
       .map((entry) =>
         entry.itemId === null
-          ? `<li>${escapeHtml(entry.domain)} — no mechanism was named.</li>`
-          : `<li>${escapeHtml(entry.domain)} — ${escapeHtml(entry.itemId)} — ${escapeHtml(entry.mechanism)}.</li>`,
+          ? `<li>${escapeHtml(weeklyText(entry.domain))} — no mechanism was named.</li>`
+          : `<li>${escapeHtml(weeklyText(entry.domain))} — ${escapeHtml(weeklyText(entry.itemId))} — ${escapeHtml(entry.mechanism)}.</li>`,
       )
       .join('')}</ul>`,
   );

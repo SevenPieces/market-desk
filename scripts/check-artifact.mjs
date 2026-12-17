@@ -229,12 +229,19 @@ function isValidItemContextLine(line) {
   const asOf = beforePublished.slice(asOfAt + AS_OF_SEPARATOR.length).trim();
   if (!isTimestampCell(asOf)) return false;
   const headSource = beforePublished.slice(0, asOfAt);
-  const separator = headSource.indexOf(ATTRIBUTED_SEPARATOR);
-  if (separator < 0) return false;
-  const head = headSource.slice(0, separator).trim();
-  const source = headSource.slice(separator + ATTRIBUTED_SEPARATOR.length).trim();
-  if (head.length === 0 || source.length === 0) return false;
-  return isStructuredContextHead(head);
+  // Labels and sources may both contain ' — ': try each occurrence until the
+  // head matches the structured head and the source is non-empty. The cell is
+  // capped at 2000 chars, so the left-to-right scan stays linear and bounded.
+  let from = 0;
+  while (from <= headSource.length) {
+    const separator = headSource.indexOf(ATTRIBUTED_SEPARATOR, from);
+    if (separator < 0) return false;
+    const head = headSource.slice(0, separator).trim();
+    const source = headSource.slice(separator + ATTRIBUTED_SEPARATOR.length).trim();
+    if (head.length > 0 && source.length > 0 && isStructuredContextHead(head)) return true;
+    from = separator + 1;
+  }
+  return false;
 }
 
 function isSignedChangeCell(cell) {

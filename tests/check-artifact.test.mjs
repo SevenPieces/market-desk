@@ -1303,3 +1303,45 @@ test('the daily gate parses a 100k-char prior cell quickly and refuses it', () =
   assert.ok(elapsed < 1000, `the gate returns quickly on a 100k-cell (took ${elapsed}ms)`);
   assertAccepted(runCheck(sample), 'a valid prior cell still parses');
 });
+
+test('the daily gate accepts em-dash Context labels and sources, and stays linear on long lines (em-dash contexts)', () => {
+  const sample = dailySample();
+  const contextPattern = /^- Context \(derived\):.*$/m;
+  const withContext = (line) => sample.replace(contextPattern, line);
+
+  assertAccepted(
+    runCheck(
+      withContext(
+        '- Context (derived): US — cash 4.50; 60-day range 100–300, position 25% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+      ),
+    ),
+    'a range-form label with an em dash passes',
+  );
+  assertAccepted(
+    runCheck(
+      withContext(
+        '- Context (derived): Fed holds rates — signals cuts 4.50; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+      ),
+    ),
+    'a last-changed label with an em dash passes',
+  );
+  assertAccepted(
+    runCheck(
+      withContext(
+        '- Context (derived): S&P 500 5123.45; 60-day range 100–300, position 25% — Synthetic desk note, 2026-12-10 — revised, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+      ),
+    ),
+    'a source containing an em dash and a comma passes',
+  );
+
+  const malformed = runCheck(withContext('- Context (derived): something — whatever, as of 2026-12-09 15:00.'));
+  assert.equal(malformed.status, 1, 'a malformed Context line still fails');
+  assert.match(malformed.stdout, /daily-item-context/);
+
+  const longLine = '- Context (derived): ' + 'a — '.repeat(25000) + 'b, as of x';
+  const started = Date.now();
+  const longResult = runCheck(withContext(longLine));
+  const elapsed = Date.now() - started;
+  assert.equal(longResult.status, 1, 'a 100k-char malformed Context line fails');
+  assert.ok(elapsed < 1000, `the gate stays linear on a 100k Context line (took ${elapsed}ms)`);
+});
