@@ -2239,3 +2239,66 @@ test('figure-table note/parenthetical decoy columns never hide a missing or blan
 
   assertAccepted(runCheck(sample), 'the valid Published (Asia/Shanghai)/As of (Asia/Shanghai) table passes');
 });
+
+test('figure-table alias columns keep the real Source/Published/As of/Value checks (figure alias columns)', () => {
+  const sample = dailySample();
+  const figureHeader = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const figureSep = '|---|---|---|---|---|';
+  const figureRow = '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  const block = `${figureHeader}\n${figureSep}\n${figureRow}`;
+  assert.ok(sample.includes(block), 'the figure table block exists');
+  const withTable = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+
+  const cases = [
+    [
+      'Source URL valid + Primary source N/A',
+      '| Figure | Value | Source URL | Primary source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | 5123.45 | https://ok.example/data | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+      /bare-figure \(source\)/,
+    ],
+    [
+      'Source note valid + Primary source N/A',
+      '| Figure | Value | Source note | Primary source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | 5123.45 | note ok | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+      /bare-figure \(source\)/,
+    ],
+    [
+      'Published note text + blank Publication date',
+      '| Figure | Value | Source | Published note | Publication date | As of (Asia/Shanghai) |',
+      '| S&P 500 | 5123.45 | Example Market Data | note text |  | 2026-12-09 15:00 |',
+      /bare-figure \(published\)/,
+    ],
+    [
+      'As of note text + blank Timestamp',
+      '| Figure | Value | Source | Published (Asia/Shanghai) | As of note | Timestamp |',
+      '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | note text |  |',
+      /bare-figure \(as of\)/,
+    ],
+    [
+      'Value note dash + Amount 4.2 unavailable',
+      '| Figure | Value note | Amount | Status | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | — | 4.2 | unavailable | — | — | — |',
+      /bare-figure \(source\)/,
+    ],
+    [
+      'Primary source only N/A',
+      '| Figure | Value | Primary source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | 5123.45 | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+      /bare-figure \(source\)/,
+    ],
+  ];
+  for (const [label, header, row, pattern] of cases) {
+    const result = runCheck(withTable(header, row));
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, pattern, `${label}: reports the expected bare-figure rule`);
+  }
+
+  const sourceUrlOnly = withTable(
+    '| Figure | Value | Source URL | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | https://ok.example/data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+  );
+  assertAccepted(runCheck(sourceUrlOnly), 'a Source URL-only valid table still passes');
+});

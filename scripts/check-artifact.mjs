@@ -552,6 +552,16 @@ function checkFigures(lines) {
       });
       return indices;
     };
+    // Fallback substring terms only apply when no exact/suffix canonical
+    // column exists; they include the canonical name and common attribution
+    // aliases so decoy/legacy headers cannot hide the real attribution column.
+    const FALLBACK_TERMS = {
+      source: ['source'],
+      published: ['published', 'publication'],
+      'as of': ['as of', 'asof', 'as-of', 'timestamp'],
+      value: ['value', 'amount'],
+      unit: ['unit'],
+    };
     const columnsFor = (canonical, pattern) => {
       const exact = exactColumn(canonical);
       if (exact >= 0) {
@@ -561,8 +571,13 @@ function checkFigures(lines) {
       }
       const matched = matchingColumns(pattern);
       if (matched.length > 0) return matched;
-      const fallback = headerIndex(header, canonical);
-      return fallback >= 0 ? [fallback] : [];
+      const terms = FALLBACK_TERMS[canonical] ?? [canonical];
+      const fallbackMatches = [];
+      headerCells.forEach((cell, index) => {
+        const lower = cell.toLowerCase();
+        if (terms.some((term) => lower.includes(term))) fallbackMatches.push(index);
+      });
+      return fallbackMatches;
     };
     // Status is resolved from the exact canonical header first, else a
     // parenthetical suffix (Status (note)/(derived)); a decoy "Status note"
