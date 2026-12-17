@@ -83,6 +83,27 @@ export const REQUIRED_SECTIONS = Object.freeze({
   corrections: 'Corrections',
 });
 
+/** A bounded, exception-safe rendering of a caller value for error messages. */
+function boundedValue(value, limit = 40) {
+  let text;
+  if (typeof value === 'string') text = value;
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = undefined;
+    }
+    if (text === undefined) {
+      try {
+        text = String(value);
+      } catch {
+        text = '[unprintable]';
+      }
+    }
+  }
+  return text.length <= limit ? text : `[value of ${text.length} chars]`;
+}
+
 /**
  * Convert any ISO-8601 instant to a fixed `+08:00` (Asia/Shanghai) ISO string.
  * The declared zone is carried as the fixed offset the design fixes; an
@@ -90,7 +111,7 @@ export const REQUIRED_SECTIONS = Object.freeze({
  */
 export function toDeclaredZone(iso) {
   if (typeof iso !== 'string' || iso.length === 0) {
-    throw new TypeError(`invalid timestamp: ${String(iso)}`);
+    throw new TypeError(`invalid timestamp: ${boundedValue(iso)}`);
   }
   const millis = toMillis(iso);
   const shifted = new Date(millis + ZONE_OFFSET_MS).toISOString();

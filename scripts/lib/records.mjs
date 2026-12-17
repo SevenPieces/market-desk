@@ -122,6 +122,27 @@ export function normalizeClaimState(state) {
   return CLAIM_STATE_ALIASES[state] ?? state;
 }
 
+/** A bounded, exception-safe rendering of a caller value for error messages. */
+function boundedValue(value, limit = 40) {
+  let text;
+  if (typeof value === 'string') text = value;
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = undefined;
+    }
+    if (text === undefined) {
+      try {
+        text = String(value);
+      } catch {
+        text = '[unprintable]';
+      }
+    }
+  }
+  return text.length <= limit ? text : `[value of ${text.length} chars]`;
+}
+
 /**
  * Move a record to its next state. The result is a new frozen record with the
  * same id and content; the original is untouched. A state outside the kind's
@@ -132,7 +153,7 @@ export function transitionRecord(record, nextState, { now } = {}) {
   const canonicalState = normalizeClaimState(nextState);
   const definition = getRecordKind(record.kind);
   if (definition && !definition.states.includes(canonicalState)) {
-    throw new TypeError(`state "${String(nextState)}" is not a state of ${record.kind}`);
+    throw new TypeError(`state ${boundedValue(nextState)} is not a state of ${boundedValue(record.kind)}`);
   }
   return Object.freeze({
     id: record.id,

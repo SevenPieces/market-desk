@@ -186,3 +186,17 @@ test('the reference contracts document the single-unavailable-marker allowance i
     );
   }
 });
+
+test('the output contract states the clarified mechanism-bounds rule: fixed table/label names bounded, deep-treatment and explanation prose full (M5)', () => {
+  const contract = read('../reference/output-contract.md');
+  assert.match(
+    contract,
+    /(?:fixed[^\n]{0,80}(?:table|label)[^\n]{0,120}mechanism|mechanism[^\n]{0,120}fixed[^\n]{0,80}(?:table|label))[^\n]{0,200}(?:bounded|120 characters)|(?:mechanism[^\n]{0,160}(?:bounded|120 characters)[^\n]{0,160}(?:fixed|table|label))/i,
+    'the contract states fixed table/label mechanism names are bounded',
+  );
+  assert.match(
+    contract,
+    /(?:deep[- ]treatment|explanations?)[^\n]{0,200}(?:prose|content)[^\n]{0,200}(?:shown in full|in full|never truncated|full content)|(?:shown in full|never truncated|full content)[^\n]{0,300}(?:deep[- ]treatment|explanations?)/i,
+    'the contract states deep-treatment and explanation prose are full content',
+  );
+});

@@ -21,6 +21,12 @@
  */
 import fs from 'node:fs';
 
+/** A bounded, exception-safe rendering of a caller value for diagnostics. */
+function boundedDiagnostic(value, limit = 120) {
+  const text = String(value ?? '');
+  return text.length <= limit ? text : `[${text.length} chars]`;
+}
+
 const STATUS_CLASSES = ['status-ok', 'status-warn', 'status-dim'];
 const ALLOWED_STATUS_CLASSES = new Set(['status', ...STATUS_CLASSES]);
 
@@ -194,7 +200,7 @@ function checkHtml(text) {
     )
     .filter((name) => /^status(?:-|$)/.test(name));
   for (const name of used) {
-    if (!ALLOWED_STATUS_CLASSES.has(name)) problems.push(`unknown-status-class (${name})`);
+    if (!ALLOWED_STATUS_CLASSES.has(name)) problems.push(`unknown-status-class (${boundedDiagnostic(name)})`);
   }
   if (used.length > 0) {
     for (const required of STATUS_CLASSES) {

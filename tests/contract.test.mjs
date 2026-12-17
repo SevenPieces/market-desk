@@ -261,3 +261,30 @@ test('missing data is marked missing and never filled', () => {
   assert.equal(attributed.source, 'Example Market Data');
   assert.equal(attributed.asOf, '2026-12-09T15:00:00+08:00');
 });
+
+test('toDeclaredZone and createFigure refuse hostile toString inputs with bounded TypeErrors (M2)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  const hostile = { toString: () => long };
+  const bounded = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  bounded('toDeclaredZone', () => toDeclaredZone(hostile));
+  bounded('createFigure publicationTime', () =>
+    createFigure({
+      label: 'L',
+      value: 1,
+      unit: 'u',
+      source: 'Example Market Data',
+      publicationTime: hostile,
+      asOf: '2026-12-09T15:00:00+08:00',
+    }),
+  );
+});

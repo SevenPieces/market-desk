@@ -1760,3 +1760,90 @@ test('rendered daily conflict readings 1e-7 and 1e+21 pass both gates (conflict 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('long header values render bounded header lines in Markdown and HTML while ordinary headers stay unchanged (M4)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(5000 - canary.length)}`;
+  const weekly = buildWeeklyArtifact({
+    date: DATE,
+    week: { start: '2026-12-04T00:00:00+08:00', end: '2026-12-10T23:59:00+08:00' },
+    previousWeek: { start: '2026-11-27T00:00:00+08:00', end: '2026-12-03T23:59:00+08:00' },
+    recordedAt: `${DATE}T09:00:00+08:00`,
+    claims: [],
+    deepTreatment: null,
+    calendar: { retrieved: false, statement: 'The calendar could not be retrieved.' },
+    gaps: [],
+    items: [],
+    tape: { current: [], previous: [] },
+    account: {
+      writtenWithoutArtifacts: true,
+      explanations: [],
+      domainMechanisms: [],
+      whatWouldChangeMyMind: 'A week that contradicts this account would change my mind.',
+    },
+  });
+  const monthly = buildMonthlyArtifact({
+    date: DATE,
+    month: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    proxy: { indices: proposeProxySet().indices },
+    recordedAt: `${DATE}T09:00:00+08:00`,
+    modelRevision: {
+      text: 'I now think the policy rate stays higher for longer than I assumed last month.',
+      asOf: '2026-12-09T09:00:00+08:00',
+      recordedAt: '2026-12-09T09:05:00+08:00',
+    },
+  });
+  const quarterly = buildQuarterlyArtifact({
+    quarter: { start: '2026-10-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+  });
+  const yearly = buildYearlyArtifact({
+    date: DATE,
+    year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    recordedAt: `${DATE}T09:00:00+08:00`,
+    letter: {
+      text: 'Dear self, this year taught me to write the channel before the conclusion.',
+      nextYearFocus: 'Trace how a credit impulse reaches China property prices.',
+    },
+  });
+  const artifacts = {
+    daily: dailyArtifact(),
+    weekly: { ...weekly, cadence: 'weekly' },
+    monthly: { ...monthly, cadence: 'monthly' },
+    quarterly: { ...quarterly, cadence: 'quarterly' },
+    yearly: { ...yearly, cadence: 'yearly' },
+  };
+  for (const [cadence, artifact] of Object.entries(artifacts)) {
+    const hostile = { ...artifact, date: long, timeZone: long, generatedAt: long, correctionDue: long };
+    const rendered = renderArtifact(hostile);
+    for (const [part, text] of [['Markdown', rendered.markdown], ['HTML', rendered.html]]) {
+      assert.ok(!text.includes(canary), `${cadence} ${part}: canary absent`);
+      assert.ok(!/A{64}/.test(text), `${cadence} ${part}: no 64-char payload run`);
+    }
+    const headerLines = rendered.markdown
+      .split('\n')
+      .filter((line) => /^# Market Desk|^-\s*(Date|Time zone|Generated|Correction due):/.test(line));
+    assert.ok(headerLines.length >= 2, `${cadence}: header lines exist`);
+    for (const line of headerLines) {
+      assert.ok(line.length <= 300, `${cadence}: header line bounded (${line.length}): ${line.slice(0, 80)}`);
+    }
+  }
+  const normal = renderArtifact(dailyArtifact());
+  assert.ok(normal.markdown.startsWith(`# Market Desk — Daily — ${DATE}`), 'ordinary daily title unchanged');
+  assert.ok(normal.markdown.includes(`- Date: ${DATE}`), 'ordinary Date line unchanged');
+  assert.ok(normal.markdown.includes('- Time zone: Asia/Shanghai'), 'ordinary Time zone line unchanged');
+});
+
+test('a long unknown status class produces bounded HTML gate output (observation)', (t) => {
+  const base = renderedHtmlByCadence().daily;
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(5000 - canary.length)}`;
+  const html = base.replace(/class="status status-ok"/, `class="status status-${long}"`);
+  assert.notEqual(html, base, 'the status class was mutated');
+  const file = writeHtml(t, 'long-status.html', html);
+  const result = runGate([file]);
+  assert.equal(result.status, 1, 'the long unknown status class fails the gate');
+  const output = `${result.stdout}${result.stderr}`;
+  assert.ok(!output.includes(canary), 'canary absent from gate output');
+  assert.ok(!/A{64}/.test(output), 'no 64-char payload run in gate output');
+  assert.ok(output.length <= 500, `gate output bounded (${output.length})`);
+});

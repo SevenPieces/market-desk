@@ -16,6 +16,27 @@
  */
 import { BASE_RATE, DOMAINS } from './parameters.mjs';
 
+/** A bounded, exception-safe rendering of a caller value for error messages. */
+function boundedValue(value, limit = 40) {
+  let text;
+  if (typeof value === 'string') text = value;
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = undefined;
+    }
+    if (text === undefined) {
+      try {
+        text = String(value);
+      } catch {
+        text = '[unprintable]';
+      }
+    }
+  }
+  return text.length <= limit ? text : `[value of ${text.length} chars]`;
+}
+
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object') return value;
   for (const key of Object.keys(value)) deepFreeze(value[key]);
@@ -95,7 +116,7 @@ function round(value, places = 6) {
 
 function parseMonth(month) {
   const match = MONTH_PATTERN.exec(String(month));
-  if (!match) throw new TypeError(`invalid month: ${String(month)}`);
+  if (!match) throw new TypeError(`invalid month: ${boundedValue(month)}`);
   return { year: Number(match[1]), monthIndex: Number(match[2]) };
 }
 
@@ -122,7 +143,7 @@ function monthsBefore(month, count) {
  */
 export function regimeAreaForSeries(series) {
   const area = AREA_BY_SERIES[series];
-  if (area === undefined) throw new TypeError(`unknown series: ${String(series)}`);
+  if (area === undefined) throw new TypeError(`unknown series: ${boundedValue(series)}`);
   return area;
 }
 
@@ -140,7 +161,7 @@ function areaForTrendSeries(series) {
   if (domain !== undefined && domain.market !== true) {
     return domain.id === 'china_macro_and_policy' ? 'CNY' : 'USD';
   }
-  throw new TypeError(`unknown series: ${String(series)}`);
+  throw new TypeError(`unknown series: ${boundedValue(series)}`);
 }
 
 function recognisedDecisions(decisions, area) {
@@ -178,7 +199,7 @@ function labelForMonth(decisions, month) {
  * decision inherits the previous month's label, and guidance never changes it.
  */
 export function regimeLabel({ decisions = [], area, month } = {}) {
-  if (!REGIME_AREAS.includes(area)) throw new TypeError(`unknown area: ${String(area)}`);
+  if (!REGIME_AREAS.includes(area)) throw new TypeError(`unknown area: ${boundedValue(area)}`);
   const monthKey = String(month);
   parseMonth(monthKey);
   const recognised = recognisedDecisions(decisions, area);

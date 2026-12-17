@@ -259,3 +259,25 @@ test('isTerminal reads each kind terminal condition', () => {
     assert.equal(RECORDS.isTerminal(terminal), true, `${definition.kind} terminal state`);
   }
 });
+
+test('transitionRecord refuses a long invalid nextState with a bounded TypeError (M3)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  const claim = RECORDS.createRecord({
+    kind: 'claim',
+    id: 'claim-m3',
+    content: { proposition: 'a', reasoning: 'b' },
+    now: NOW,
+  });
+  assert.throws(
+    () => RECORDS.transitionRecord(claim, long, { now: NOW2 }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a long invalid nextState throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'canary absent');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      return true;
+    },
+  );
+});

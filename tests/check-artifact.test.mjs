@@ -3890,3 +3890,26 @@ test('comparison tables allow at most one unavailable marker and validate siblin
   assert.equal(normalTwo.status, 1, 'non-Status two markers fail');
   assert.match(normalTwo.status === 1 ? normalTwo.stdout : '', /bare-figure \(value\)/);
 });
+
+test('quarterly claim-record counts refuse non-number long strings with bounded gate output (observation)', () => {
+  const file = fileURLToPath(new URL('../examples/sample-quarterly.md', import.meta.url));
+  const sample = fs.readFileSync(file, 'utf8');
+  const line = '- Recorded: 4; accepted: 3; self-selected: yes.';
+  assert.ok(sample.includes(line), 'the quarterly example carries the claim-record line');
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(5000 - canary.length)}`;
+  for (const mutated of [
+    sample.replace(line, `- Recorded: ${long}; accepted: 3; self-selected: yes.`),
+    sample.replace(line, `- Recorded: 4; accepted: ${long}; self-selected: yes.`),
+    sample.replace(line, '- Recorded: long-claims; accepted: 3; self-selected: yes.'),
+    sample.replace(line, '- Recorded: 4; accepted: long-accepted; self-selected: yes.'),
+  ]) {
+    assert.notEqual(mutated, sample, 'fixture mutated');
+    const result = runCheck(mutated);
+    assert.equal(result.status, 1, 'a non-number claim-record count fails the gate');
+    const output = `${result.stdout}${result.stderr}`;
+    assert.ok(!output.includes(canary), 'canary absent from gate output');
+    assert.ok(!/A{64}/.test(output), 'no 64-char payload run in gate output');
+    assert.ok(output.length <= 500, `gate output bounded (${output.length})`);
+  }
+});

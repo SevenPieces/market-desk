@@ -125,6 +125,12 @@ function isBlankAttribution(cell) {
   return cell === '' || /^[—–-]+$/.test(cell.trim());
 }
 
+/** A bounded, exception-safe rendering of a caller value for diagnostics. */
+function boundedDiagnostic(value, limit = 120) {
+  const text = String(value ?? '');
+  return text.length <= limit ? text : `[${text.length} chars]`;
+}
+
 const NUMERIC_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 function isNumericText(text) {
@@ -1239,12 +1245,12 @@ function checkDailyStructure(lines, cadence, sections) {
       names.push(name);
       const status = (cells[statusAt] ?? '').trim().toLowerCase();
       if (!['open', 'closed', 'unavailable'].includes(status)) {
-        problems.push(`daily-tape-status (${name || 'row'})`);
+        problems.push(`daily-tape-status (${boundedDiagnostic(name || 'row')})`);
         continue;
       }
       if (status === 'unavailable') {
         const value = valueAt >= 0 ? (cells[valueAt] ?? '').trim() : '';
-        if (value !== '' && !/^[—–-]+$/.test(value)) problems.push(`daily-tape-value (${name || 'row'})`);
+        if (value !== '' && !/^[—–-]+$/.test(value)) problems.push(`daily-tape-value (${boundedDiagnostic(name || 'row')})`);
         for (const index of [sourceAt, publishedAt, asOfAt]) {
           const cell = index >= 0 ? (cells[index] ?? '').trim() : '';
           if (cell !== '' && !/^[—–-]+$/.test(cell)) {
@@ -1257,7 +1263,7 @@ function checkDailyStructure(lines, cadence, sections) {
           if (index < 0) continue;
           const cell = (cells[index] ?? '').trim();
           if (cell !== '' && !/^[—–-]+$/.test(cell)) {
-            problems.push(`daily-tape-context (${name || 'row'}:unavailable)`);
+            problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:unavailable)`);
             break;
           }
         }
@@ -1265,7 +1271,7 @@ function checkDailyStructure(lines, cadence, sections) {
       }
       const value = valueAt >= 0 ? (cells[valueAt] ?? '').trim() : '';
       if (!isNumericText(value)) {
-        problems.push(`daily-tape-value (${name || 'row'})`);
+        problems.push(`daily-tape-value (${boundedDiagnostic(name || 'row')})`);
       }
       if (
         sourceAt < 0 ||
@@ -1288,15 +1294,15 @@ function checkDailyStructure(lines, cadence, sections) {
       // change, ratio/moved flag, prior close and normal-range bar, each
       // carrying its attribution (FR-4, D7, ADV-6/7).
       if (changeAt >= 0 && !isSignedChangeCell(cells[changeAt] ?? '')) {
-        problems.push(`daily-tape-context (${name || 'row'}:change)`);
+        problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:change)`);
       }
       const priorCell = priorAt >= 0 ? (cells[priorAt] ?? '') : '';
       const barCell = barAt >= 0 ? (cells[barAt] ?? '') : '';
       if (priorAt >= 0 && !parsePriorCell(priorCell)) {
-        problems.push(`daily-tape-context (${name || 'row'}:prior)`);
+        problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:prior)`);
       }
       if (barAt >= 0 && !parseBarCell(barCell)) {
-        problems.push(`daily-tape-context (${name || 'row'}:bar)`);
+        problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:bar)`);
       }
       if (ratioAt >= 0) {
         const ratioCell = String(cells[ratioAt] ?? '').trim();
@@ -1334,7 +1340,7 @@ function checkDailyStructure(lines, cadence, sections) {
             ratioValid = movedMatches && /^[—–-]+$/.test(ratioPart);
           }
         }
-        if (!ratioValid) problems.push(`daily-tape-context (${name || 'row'}:ratio)`);
+        if (!ratioValid) problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:ratio)`);
       }
     }
     if (
@@ -1686,7 +1692,7 @@ function checkWeeklyComparison(cadence, sections) {
           break;
         }
       }
-      if (rowProblem) problems.push(`weekly-comparison-row (${name})`);
+      if (rowProblem) problems.push(`weekly-comparison-row (${boundedDiagnostic(name)})`);
       continue;
     }
     // An available row (including a Current of '—') must carry a numeric
@@ -1724,7 +1730,7 @@ function checkWeeklyComparison(cadence, sections) {
     const heldOutCell = heldOutAt >= 0 ? (cells[heldOutAt] ?? '').trim() : '';
     if (!/^(?:yes|no)$/i.test(heldOutCell)) rowProblem = true;
     else if (/^yes$/i.test(heldOutCell)) yesRows.push(name);
-    if (rowProblem) problems.push(`weekly-comparison-row (${name})`);
+    if (rowProblem) problems.push(`weekly-comparison-row (${boundedDiagnostic(name)})`);
     for (const [index, label] of [
       [publishedAt, 'published'],
       [asOfAt, 'as of'],
@@ -1794,6 +1800,24 @@ function checkWeeklyComparison(cadence, sections) {
   return problems;
 }
 
+/** Quarterly claim-record counts must be numbers and self-selected yes/no. */
+function checkQuarterlyClaimRecord(cadence, sections) {
+  if (cadence !== 'quarterly') return [];
+  const section = sections.get('Claim record') ?? '';
+  for (const line of section.split('\n')) {
+    const trimmed = line.trim();
+    if (!/^-\s*Recorded:/i.test(trimmed)) continue;
+    if (
+      !/^-\s*Recorded:\s*\d+\s*;\s*accepted:\s*\d+\s*;\s*self-selected:\s*(?:yes|no)\.\s*$/i.test(
+        trimmed,
+      )
+    ) {
+      return ['quarterly-claim-record'];
+    }
+  }
+  return [];
+}
+
 function checkArtifact(text) {
   const lines = text.split('\n');
   const { problems: headerProblems, correctionDue, cadence } = checkHeader(lines);
@@ -1813,6 +1837,7 @@ function checkArtifact(text) {
     ...checkExpectations(lines, cadence),
     ...checkUnconfirmed(text),
     ...checkQuietDay(text),
+    ...checkQuarterlyClaimRecord(cadence, sections),
   ];
 }
 

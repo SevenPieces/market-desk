@@ -2467,3 +2467,31 @@ test('weekly conflict readings and covered-day changes accept scientific and dot
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a long weekly comparison instrument produces bounded gate output (observation)', () => {
+  const rendered = renderArtifact(artifact());
+  const lines = rendered.markdown.split('\n');
+  const headerAt = lines.findIndex((line) => /^\| Instrument \| Previous \| Current \|/.test(line));
+  const rowAt = lines.findIndex((line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'));
+  assert.ok(rowAt > headerAt, 'the S&P 500 row exists');
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(5000 - canary.length)}`;
+  const cells = lines[rowAt].split('|').slice(1, -1).map((c) => c.trim());
+  cells[0] = long;
+  const next = [...lines];
+  next[rowAt] = `| ${cells.join(' | ')} |`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-long-'));
+  try {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, next.join('\n'), 'utf8');
+    const result = spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+    assert.equal(result.status, 1, 'the long instrument row fails the gate');
+    const output = `${result.stdout}${result.stderr}`;
+    assert.match(result.stdout, /weekly-comparison-row/);
+    assert.ok(!output.includes(canary), 'canary absent from gate output');
+    assert.ok(!/A{64}/.test(output), 'no 64-char payload run in gate output');
+    assert.ok(output.length <= 500, `gate output bounded (${output.length})`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

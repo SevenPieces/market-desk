@@ -1010,13 +1010,13 @@ function renderMonthlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Monthly — ${labelText(date)}`,
+    `# Market Desk — Monthly — ${labelText(headerTimeText(date))}`,
     '',
     '- Cadence: monthly',
-    `- Date: ${labelText(date)}`,
-    `- Time zone: ${labelText(timeZone)}`,
-    `- Generated: ${labelText(artifact.generatedAt ?? '—')}`,
-    `- Correction due: ${labelText(correctionDue)}`,
+    `- Date: ${labelText(headerTimeText(date))}`,
+    `- Time zone: ${labelText(headerLabelText(timeZone))}`,
+    `- Generated: ${labelText(headerTimeText(artifact.generatedAt ?? '—'))}`,
+    `- Correction due: ${labelText(headerTimeText(correctionDue))}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -1179,7 +1179,7 @@ function renderMonthlyArtifact(artifact) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Market Desk — Monthly — ${escapeHtml(date)}</title>
+<title>Market Desk — Monthly — ${escapeHtml(headerTimeText(date))}</title>
 <style>
 :root { color-scheme: dark; --bg: #0f1216; --panel: #161b22; --panel2: #1c232c; --fg: #e6edf3; --dim: #9aa7b4; --line: #28313c; --acc: #4da3ff; --ok: #3fb950; --warn: #d29922; }
 * { box-sizing: border-box; }
@@ -1210,13 +1210,13 @@ li { margin: 0.25rem 0; }
 </head>
 <body>
 <header>
-<h1>Market Desk — Monthly — ${escapeHtml(date)}</h1>
+<h1>Market Desk — Monthly — ${escapeHtml(headerTimeText(date))}</h1>
 <ul class="meta">
 <li>Cadence: monthly</li>
-<li>Date: ${escapeHtml(date)}</li>
-<li>Time zone: ${escapeHtml(timeZone)}</li>
-<li>Generated: ${escapeHtml(artifact.generatedAt ?? '—')}</li>
-<li>Correction due: ${escapeHtml(correctionDue)}</li>
+<li>Date: ${escapeHtml(headerTimeText(date))}</li>
+<li>Time zone: ${escapeHtml(headerLabelText(timeZone))}</li>
+<li>Generated: ${escapeHtml(headerTimeText(artifact.generatedAt ?? '—'))}</li>
+<li>Correction due: ${escapeHtml(headerTimeText(correctionDue))}</li>
 </ul>
 <p class="framing">Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.</p>
 </header>
@@ -1361,6 +1361,16 @@ function weeklyGapLines(section) {
 
 function weeklyText(value, limit = 120) {
   return boundedLabel(showValue(value), limit);
+}
+
+function headerTimeText(value) {
+  const text = showTime(value);
+  return text.length <= 40 ? text : `[${text.length} chars]`;
+}
+
+function headerLabelText(value, limit = 120) {
+  const text = showValue(value);
+  return text.length <= limit ? text : `[${text.length} chars]`;
 }
 
 function weeklyTimeText(value) {
@@ -1736,13 +1746,13 @@ function renderWeeklyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Weekly — ${labelText(date)}`,
+    `# Market Desk — Weekly — ${labelText(headerTimeText(date))}`,
     '',
     '- Cadence: weekly',
-    `- Date: ${labelText(date)}`,
-    `- Time zone: ${labelText(timeZone)}`,
-    `- Generated: ${labelText(artifact.generatedAt ?? '—')}`,
-    `- Correction due: ${labelText(correctionDue)}`,
+    `- Date: ${labelText(headerTimeText(date))}`,
+    `- Time zone: ${labelText(headerLabelText(timeZone))}`,
+    `- Generated: ${labelText(headerTimeText(artifact.generatedAt ?? '—'))}`,
+    `- Correction due: ${labelText(headerTimeText(correctionDue))}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -1757,20 +1767,20 @@ function renderWeeklyArtifact(artifact) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Market Desk — Weekly — ${escapeHtml(date)}</title>
+<title>Market Desk — Weekly — ${escapeHtml(headerTimeText(date))}</title>
 <style>
 ${DOCUMENT_STYLE}
 </style>
 </head>
 <body>
 <header>
-<h1>Market Desk — Weekly — ${escapeHtml(date)}</h1>
+<h1>Market Desk — Weekly — ${escapeHtml(headerTimeText(date))}</h1>
 <ul class="meta">
 <li>Cadence: weekly</li>
-<li>Date: ${escapeHtml(date)}</li>
-<li>Time zone: ${escapeHtml(timeZone)}</li>
-<li>Generated: ${escapeHtml(artifact.generatedAt ?? '—')}</li>
-<li>Correction due: ${escapeHtml(correctionDue)}</li>
+<li>Date: ${escapeHtml(headerTimeText(date))}</li>
+<li>Time zone: ${escapeHtml(headerLabelText(timeZone))}</li>
+<li>Generated: ${escapeHtml(headerTimeText(artifact.generatedAt ?? '—'))}</li>
+<li>Correction due: ${escapeHtml(headerTimeText(correctionDue))}</li>
 </ul>
 <p class="framing">Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.</p>
 </header>
@@ -1996,13 +2006,13 @@ function renderYearlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Yearly — ${labelText(date)}`,
+    `# Market Desk — Yearly — ${labelText(headerTimeText(date))}`,
     '',
     '- Cadence: yearly',
-    `- Date: ${labelText(date)}`,
-    `- Time zone: ${labelText(timeZone)}`,
-    `- Generated: ${labelText(artifact.generatedAt ?? '—')}`,
-    `- Correction due: ${labelText(correctionDue)}`,
+    `- Date: ${labelText(headerTimeText(date))}`,
+    `- Time zone: ${labelText(headerLabelText(timeZone))}`,
+    `- Generated: ${labelText(headerTimeText(artifact.generatedAt ?? '—'))}`,
+    `- Correction due: ${labelText(headerTimeText(correctionDue))}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -2022,20 +2032,20 @@ function renderYearlyArtifact(artifact) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Market Desk — Yearly — ${escapeHtml(date)}</title>
+<title>Market Desk — Yearly — ${escapeHtml(headerTimeText(date))}</title>
 <style>
 ${DOCUMENT_STYLE}
 </style>
 </head>
 <body>
 <header>
-<h1>Market Desk — Yearly — ${escapeHtml(date)}</h1>
+<h1>Market Desk — Yearly — ${escapeHtml(headerTimeText(date))}</h1>
 <ul class="meta">
 <li>Cadence: yearly</li>
-<li>Date: ${escapeHtml(date)}</li>
-<li>Time zone: ${escapeHtml(timeZone)}</li>
-<li>Generated: ${escapeHtml(artifact.generatedAt ?? '—')}</li>
-<li>Correction due: ${escapeHtml(correctionDue)}</li>
+<li>Date: ${escapeHtml(headerTimeText(date))}</li>
+<li>Time zone: ${escapeHtml(headerLabelText(timeZone))}</li>
+<li>Generated: ${escapeHtml(headerTimeText(artifact.generatedAt ?? '—'))}</li>
+<li>Correction due: ${escapeHtml(headerTimeText(correctionDue))}</li>
 </ul>
 <p class="framing">Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.</p>
 </header>
@@ -2183,7 +2193,7 @@ function quarterlyBiasLines(section) {
 
 function quarterlyClaimRecordLines(section) {
   return [
-    `- Recorded: ${inlineText(showValue(section.recorded))}; accepted: ${inlineText(showValue(section.accepted))}; self-selected: ${section.selfSelected ? 'yes' : 'no'}.`,
+    `- Recorded: ${inlineText(headerLabelText(section.recorded))}; accepted: ${inlineText(headerLabelText(section.accepted))}; self-selected: ${section.selfSelected ? 'yes' : 'no'}.`,
   ];
 }
 
@@ -2315,7 +2325,7 @@ function quarterlyBiasHtml(section) {
 }
 
 function quarterlyClaimRecordHtml(section) {
-  return `<ul><li>Recorded: ${escapeHtml(showValue(section.recorded))}; accepted: ${escapeHtml(showValue(section.accepted))}; self-selected: ${section.selfSelected ? 'yes' : 'no'}.</li></ul>`;
+  return `<ul><li>Recorded: ${escapeHtml(headerLabelText(section.recorded))}; accepted: ${escapeHtml(headerLabelText(section.accepted))}; self-selected: ${section.selfSelected ? 'yes' : 'no'}.</li></ul>`;
 }
 
 function quarterlyExpectationHtml(section) {
@@ -2375,13 +2385,13 @@ function renderQuarterlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Quarterly — ${labelText(date)}`,
+    `# Market Desk — Quarterly — ${labelText(headerTimeText(date))}`,
     '',
     '- Cadence: quarterly',
-    `- Date: ${labelText(date)}`,
-    `- Time zone: ${labelText(timeZone)}`,
-    `- Generated: ${labelText(artifact.generatedAt ?? '—')}`,
-    `- Correction due: ${labelText(correctionDue)}`,
+    `- Date: ${labelText(headerTimeText(date))}`,
+    `- Time zone: ${labelText(headerLabelText(timeZone))}`,
+    `- Generated: ${labelText(headerTimeText(artifact.generatedAt ?? '—'))}`,
+    `- Correction due: ${labelText(headerTimeText(correctionDue))}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -2401,20 +2411,20 @@ function renderQuarterlyArtifact(artifact) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Market Desk — Quarterly — ${escapeHtml(date)}</title>
+<title>Market Desk — Quarterly — ${escapeHtml(headerTimeText(date))}</title>
 <style>
 ${DOCUMENT_STYLE}
 </style>
 </head>
 <body>
 <header>
-<h1>Market Desk — Quarterly — ${escapeHtml(date)}</h1>
+<h1>Market Desk — Quarterly — ${escapeHtml(headerTimeText(date))}</h1>
 <ul class="meta">
 <li>Cadence: quarterly</li>
-<li>Date: ${escapeHtml(date)}</li>
-<li>Time zone: ${escapeHtml(timeZone)}</li>
-<li>Generated: ${escapeHtml(artifact.generatedAt ?? '—')}</li>
-<li>Correction due: ${escapeHtml(correctionDue)}</li>
+<li>Date: ${escapeHtml(headerTimeText(date))}</li>
+<li>Time zone: ${escapeHtml(headerLabelText(timeZone))}</li>
+<li>Generated: ${escapeHtml(headerTimeText(artifact.generatedAt ?? '—'))}</li>
+<li>Correction due: ${escapeHtml(headerTimeText(correctionDue))}</li>
 </ul>
 <p class="framing">Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.</p>
 </header>
@@ -2525,13 +2535,13 @@ export function renderArtifact(artifact = {}) {
   const measures = instrumentNames;
 
   const markdownLines = [
-    `# Market Desk — Daily — ${labelText(date)}`,
+    `# Market Desk — Daily — ${labelText(headerTimeText(date))}`,
     '',
     '- Cadence: daily',
-    `- Date: ${labelText(date)}`,
-    `- Time zone: ${labelText(timeZone)}`,
-    `- Generated: ${labelText(artifact.generatedAt ?? '—')}`,
-    `- Correction due: ${Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? labelText(date) : 'none'}`,
+    `- Date: ${labelText(headerTimeText(date))}`,
+    `- Time zone: ${labelText(headerLabelText(timeZone))}`,
+    `- Generated: ${labelText(headerTimeText(artifact.generatedAt ?? '—'))}`,
+    `- Correction due: ${Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? labelText(headerTimeText(date)) : 'none'}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
     '',
@@ -2647,7 +2657,7 @@ export function renderArtifact(artifact = {}) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Market Desk — Daily — ${escapeHtml(date)}</title>
+<title>Market Desk — Daily — ${escapeHtml(headerTimeText(date))}</title>
 <style>
 :root { color-scheme: dark; --bg: #0f1216; --panel: #161b22; --panel2: #1c232c; --fg: #e6edf3; --dim: #9aa7b4; --line: #28313c; --acc: #4da3ff; --ok: #3fb950; --warn: #d29922; }
 * { box-sizing: border-box; }
@@ -2678,13 +2688,13 @@ li { margin: 0.25rem 0; }
 </head>
 <body>
 <header>
-<h1>Market Desk — Daily — ${escapeHtml(date)}</h1>
+<h1>Market Desk — Daily — ${escapeHtml(headerTimeText(date))}</h1>
 <ul class="meta">
 <li>Cadence: daily</li>
-<li>Date: ${escapeHtml(date)}</li>
-<li>Time zone: ${escapeHtml(timeZone)}</li>
-<li>Generated: ${escapeHtml(artifact.generatedAt ?? '—')}</li>
-<li>Correction due: ${Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? escapeHtml(date) : 'none'}</li>
+<li>Date: ${escapeHtml(headerTimeText(date))}</li>
+<li>Time zone: ${escapeHtml(headerLabelText(timeZone))}</li>
+<li>Generated: ${escapeHtml(headerTimeText(artifact.generatedAt ?? '—'))}</li>
+<li>Correction due: ${Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? escapeHtml(headerTimeText(date)) : 'none'}</li>
 </ul>
 <p class="framing">Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.</p>
 </header>

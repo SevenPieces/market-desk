@@ -72,6 +72,13 @@ import { getRecordKind } from '../scripts/lib/records.mjs';
 import { DOMAINS } from '../scripts/lib/parameters.mjs';
 import { renderArtifact } from '../scripts/lib/render.mjs';
 import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
+import {
+  regimeAreaForSeries,
+  regimeLabel,
+  monthlyDirection,
+  baseRate,
+  buildTrendView,
+} from '../scripts/lib/trend.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
 
@@ -1292,4 +1299,26 @@ test('monthly attributed trend and comparison tables are not mistaken for Value-
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('trend and monthly helpers refuse long invalid identifiers with bounded TypeErrors (M1)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  const bounded = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  bounded('regimeAreaForSeries', () => regimeAreaForSeries(long));
+  bounded('regimeLabel area', () => regimeLabel({ area: long }));
+  bounded('regimeLabel month', () => regimeLabel({ month: long }));
+  bounded('monthlyDirection month', () => monthlyDirection({ month: long }));
+  bounded('baseRate series', () => baseRate({ series: long }));
+  bounded('buildTrendView month', () => buildTrendView({ month: long }));
+  bounded('buildMonthlyArtifact trend month', () => buildMonthlyArtifact({ trend: { month: long } }));
 });
