@@ -727,6 +727,47 @@ function checkFigures(lines) {
       }
       return false;
     };
+    const statusUnavailableShapeProblems = () => {
+      const found = [];
+      if (statusAt < 0) return found;
+      for (const line of block.slice(2)) {
+        const cells = cellsOf(line);
+        if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
+        if (String(cells[statusAt] ?? '').trim().toLowerCase() !== 'unavailable') continue;
+        const textAt = (index) => String(cells[index] ?? '').trim();
+        const blankOrDashAt = (index) => {
+          const value = textAt(index);
+          return value === '' || /^[—–-]+$/.test(value);
+        };
+        const dashOnlyAt = (index) => /^[—–-]+$/.test(textAt(index));
+        if (unavailableCheckColumns.every((index) => blankOrDashAt(index))) continue;
+        if (
+          [...valueColumns, ...unitColumns, ...extraColumns].some(
+            (index) => !blankOrDashAt(index),
+          )
+        ) {
+          found.push('bare-figure (unavailable)');
+        }
+        if (
+          comparisonColumns.some(
+            (index) =>
+              textAt(index).toLowerCase() !== 'unavailable' && !blankOrDashAt(index),
+          )
+        ) {
+          found.push('bare-figure (value)');
+        }
+        for (const [columns, name] of [
+          [sourceColumns, 'source'],
+          [publishedColumns, 'published'],
+          [asOfColumns, 'as of'],
+        ]) {
+          if (columns.some((index) => !dashOnlyAt(index))) {
+            found.push(`bare-figure (${name})`);
+          }
+        }
+      }
+      return found;
+    };
     const attributionColumns = [...new Set([...sourceColumns, ...publishedColumns, ...asOfColumns])];
     const categorizedColumns = new Set([
       ...valueColumns,
@@ -751,6 +792,7 @@ function checkFigures(lines) {
           if (comparisonColumns.length > 0 && comparisonMarkerUnavailableBad()) {
             problems.push('bare-figure (unavailable)');
           }
+          problems.push(...statusUnavailableShapeProblems());
           continue;
         }
         // Fall through so the row attribution checks still run even though the
@@ -771,6 +813,7 @@ function checkFigures(lines) {
               problems.push('bare-figure (unavailable)');
             }
           }
+          problems.push(...statusUnavailableShapeProblems());
           continue;
         }
       } else if (!hasAttribution) {
@@ -784,6 +827,7 @@ function checkFigures(lines) {
             problems.push('bare-figure (unavailable)');
           }
         }
+        problems.push(...statusUnavailableShapeProblems());
         continue;
       }
     } else if (!hasAttribution) {
@@ -792,6 +836,7 @@ function checkFigures(lines) {
       if (comparisonColumns.length > 0 && comparisonMarkerUnavailableBad()) {
         problems.push('bare-figure (unavailable)');
       }
+      problems.push(...statusUnavailableShapeProblems());
       continue;
     }
     for (const line of block.slice(2)) {
@@ -814,7 +859,12 @@ function checkFigures(lines) {
         ) {
           problems.push('bare-figure (unavailable)');
         }
-        if (comparisonColumns.some((index) => !blankOrDash(index))) {
+        if (
+          comparisonColumns.some(
+            (index) =>
+              cellText(index).toLowerCase() !== 'unavailable' && !blankOrDash(index),
+          )
+        ) {
           problems.push('bare-figure (value)');
         }
         for (const [columns, name] of [

@@ -3718,3 +3718,111 @@ test('Dimension|Value|Current unavailable markers report missing-attribution and
     'the ordinary full-attribution numeric control passes',
   );
 });
+
+test('Figure|Status|Value tables with unavailable status report missing-attribution with unavailable/value rules (ADV14-2c)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const row = (header, cells) => {
+    const cols = header.split('|').length - 2;
+    return `${header}\n|${'---|'.repeat(cols)}\n| ${cells.join(' | ')} |`;
+  };
+  const checkNoAttr = (label, header, cells, expected, absent = []) => {
+    const result = runCheck(append(row(header, cells)));
+    assert.equal(result.status, 1, `${label}: fails`);
+    for (const pattern of expected) {
+      assert.match(result.stdout, pattern, `${label}: reports ${pattern}`);
+    }
+    for (const pattern of absent) {
+      assert.doesNotMatch(result.stdout, pattern, `${label}: does not report ${pattern}`);
+    }
+    return result;
+  };
+
+  checkNoAttr(
+    'Status unavailable Value 5 no attribution',
+    '| Figure | Status | Value |',
+    ['S&P 500', 'unavailable', '5'],
+    [/missing-attribution-columns/, /bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    'Status unavailable Value dash no attribution',
+    '| Figure | Status | Value |',
+    ['S&P 500', 'unavailable', '—'],
+    [/missing-attribution-columns/],
+    [/bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    'Source-only Value 5',
+    '| Figure | Status | Value | Source |',
+    ['S&P 500', 'unavailable', '5', 'Example Market Data'],
+    [/missing-attribution-columns/, /bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    'Source+Published Value 5',
+    '| Figure | Status | Value | Source | Published (Asia/Shanghai) |',
+    ['S&P 500', 'unavailable', '5', 'Example Market Data', '2026-12-09 15:00'],
+    [/missing-attribution-columns/, /bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    'Base rate 50%',
+    '| Figure | Status | Value | Base rate |',
+    ['S&P 500', 'unavailable', '—', '50%'],
+    [/missing-attribution-columns/, /bare-figure \(unavailable\)/],
+  );
+
+  const currentHeader = '| Figure | Status | Value | Current |';
+  checkNoAttr('Status unavailable Current 5', currentHeader, ['S&P 500', 'unavailable', '—', '5'], [
+    /missing-attribution-columns/,
+    /bare-figure \(value\)/,
+  ]);
+  checkNoAttr('Status unavailable Current —', currentHeader, ['S&P 500', 'unavailable', '—', '—'], [
+    /missing-attribution-columns/,
+  ], [/bare-figure \(unavailable\)/, /bare-figure \(value\)/]);
+  checkNoAttr('Status unavailable Current banana', currentHeader, ['S&P 500', 'unavailable', '—', 'banana'], [
+    /missing-attribution-columns/,
+    /bare-figure \(value\)/,
+  ]);
+  checkNoAttr('Status unavailable Current unavailable', currentHeader, ['S&P 500', 'unavailable', '—', 'unavailable'], [
+    /missing-attribution-columns/,
+  ], [/bare-figure \(unavailable\)/, /bare-figure \(value\)/]);
+  checkNoAttr('Status unavailable Value 5 Current 5', currentHeader, ['S&P 500', 'unavailable', '5', '5'], [
+    /missing-attribution-columns/,
+    /bare-figure \(unavailable\)/,
+    /bare-figure \(value\)/,
+  ]);
+
+  const fullHeader = '| Figure | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const attributed = ['Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'];
+  const fullValid = runCheck(append(row(fullHeader, ['S&P 500', 'unavailable', '5', ...attributed])));
+  assert.equal(fullValid.status, 1, 'Status unavailable Value 5 with valid attribution fails');
+  for (const pattern of [
+    /bare-figure \(unavailable\)/,
+    /bare-figure \(source\)/,
+    /bare-figure \(published\)/,
+    /bare-figure \(as of\)/,
+  ]) {
+    assert.match(fullValid.stdout, pattern, `Status unavailable Value 5 full attribution: ${pattern}`);
+  }
+
+  const fullDash = runCheck(append(row(fullHeader, ['S&P 500', 'unavailable', '5', '—', '—', '—'])));
+  assert.equal(fullDash.status, 1, 'Status unavailable Value 5 with dash attribution fails');
+  assert.match(fullDash.stdout, /bare-figure \(unavailable\)/);
+  assert.doesNotMatch(fullDash.stdout, /bare-figure \(source\)/);
+
+  assertAccepted(
+    runCheck(append(row(fullHeader, ['S&P 500', 'unavailable', '—', '—', '—', '—']))),
+    'Status unavailable Value dash with dash attribution passes',
+  );
+
+  const fullCurrent = '| Figure | Status | Value | Current | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const fullCurrentResult = runCheck(
+    append(row(fullCurrent, ['S&P 500', 'unavailable', '—', '5', ...attributed])),
+  );
+  assert.equal(fullCurrentResult.status, 1, 'Status unavailable Current 5 with full attribution fails');
+  assert.match(fullCurrentResult.stdout, /bare-figure \(value\)/);
+  assert.match(fullCurrentResult.stdout, /bare-figure \(source\)/);
+  assert.match(fullCurrentResult.stdout, /bare-figure \(published\)/);
+  assert.match(fullCurrentResult.stdout, /bare-figure \(as of\)/);
+
+  assertAccepted(runCheck(sample), 'the ordinary sample is unchanged');
+});
