@@ -967,6 +967,54 @@ test('weekly conflict accepts parenthesised, plain, comma and em-dash sources an
     assert.equal(badBoundary.md.status, 1, 'a conflict line missing the boundary prior source fails');
     assert.match(badBoundary.md.stdout, /weekly-conflict/);
 
+    // A reading source containing the boundary token ') — primary 9' stays intact.
+    const readingBoundary = renderArtifact(buildWeekly('Example Market Data', 'Other ) — primary 9'));
+    assertPass(
+      runBoth(readingBoundary.markdown, readingBoundary.html).md,
+      'conflict with ") — primary 9" reading source passes Markdown gate',
+    );
+    assertPass(
+      runBoth(readingBoundary.markdown, readingBoundary.html).html,
+      'conflict with ") — primary 9" reading source passes HTML gate',
+    );
+    const readingLines = readingBoundary.markdown.split('\n');
+    const readingAt = readingLines.findIndex((line) => /Conflict:/.test(line));
+    assert.ok(readingAt >= 0, 'the reading-boundary conflict line renders');
+    const strippedReading = [...readingLines];
+    strippedReading[readingAt] = readingLines[readingAt].replace('Other ) — primary 9', '');
+    const badReading = runBoth(strippedReading.join('\n'), readingBoundary.html);
+    assert.equal(badReading.md.status, 1, 'a conflict line missing the boundary reading source fails');
+    assert.match(badReading.md.stdout, /weekly-conflict/);
+
+    // A crafted very long conflict line is refused linearly.
+    const longLine = [...readingLines];
+    longLine[readingAt] = readingLines[readingAt].replace(
+      'Other ) — primary 9',
+      'Other ) — primary ' + 'a'.repeat(100000),
+    );
+    const started = Date.now();
+    const longResult = runBoth(longLine.join('\n'), readingBoundary.html).md;
+    const elapsed = Date.now() - started;
+    assert.equal(longResult.status, 1, 'a crafted 100k conflict line is refused');
+    assert.ok(elapsed < 1000, `the gate stays linear on a 100k conflict line (took ${elapsed}ms)`);
+
+    // A valid non-ambiguous corroboration whose reading source contains the
+    // boundary token ') — 7 note' stays intact.
+    const corrBoundary = renderArtifact(
+      buildWeekly('Example Market Data — desk note', 'Other ) — 7 note', {
+        ambiguous: false,
+        readingValue: 5124,
+      }),
+    );
+    assertPass(
+      runBoth(corrBoundary.markdown, corrBoundary.html).md,
+      'corroboration with ") — 7 note" reading source passes Markdown gate',
+    );
+    assertPass(
+      runBoth(corrBoundary.markdown, corrBoundary.html).html,
+      'corroboration with ") — 7 note" reading source passes HTML gate',
+    );
+
     const parens = renderArtifact(buildWeekly('Yahoo Finance (COMEX copper HG=F)', 'Example (Inc.)'));
     const lines = parens.markdown.split('\n');
     const conflictAt = lines.findIndex((line) => /Conflict:/.test(line));

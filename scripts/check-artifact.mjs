@@ -955,42 +955,15 @@ function checkDailyStructure(lines, cadence, sections) {
   return problems;
 }
 
-/** The weekly Conflict/Corroboration prior-close part: value (source, published, as of). */
-function hasWeeklyPriorCloseAttribution(text) {
-  if (text.length > 4000) return false;
-  const marker = 'prior close ';
-  const markerAt = text.indexOf(marker);
-  if (markerAt < 0) return false;
-  const rest = text.slice(markerAt + marker.length);
-  // Right-anchor the end of the prior-close parenthetical so an em dash inside
-  // the source ('Example Market Data — desk note') or a literal ') — primary '
-  // inside a source is not mistaken for the boundary: a Conflict line ends at
-  // ') — primary <number>' (or ') vs'), and a Corroboration line ends at the
-  // closing ')' followed by ' — <number>' (the reading value).
-  const trimmedLine = text.trim();
-  let boundary = -1;
-  if (/^-\s*Conflict:/i.test(trimmedLine)) {
-    const primaryPattern = /\) — primary [+-]?\d/g;
-    let match;
-    while ((match = primaryPattern.exec(rest)) !== null) boundary = match.index;
-    if (boundary < 0) boundary = rest.lastIndexOf(') — primary ');
-    if (boundary < 0) boundary = rest.lastIndexOf(') vs ');
-  }
-  const numberPattern = /\) — [+-]?\d/g;
-  if (boundary < 0) {
-    let match;
-    while ((match = numberPattern.exec(rest)) !== null) boundary = match.index;
-  }
-  if (boundary < 0) boundary = rest.lastIndexOf(') — ');
-  if (boundary < 0) return false;
-  let segment = rest.slice(0, boundary);
-  if (segment.endsWith(')')) segment = segment.slice(0, -1);
+/** Parse the prior-close prefix up to a candidate closing ')' boundary. */
+function parseWeeklyPriorCloseSegment(segment) {
   const open = segment.indexOf(' (');
   if (open < 0) return false;
   const value = segment.slice(0, open).trim();
   if (!isNumericText(value)) return false;
   // Split the attribution from the right so parentheses and commas inside the
-  // source ("Yahoo Finance (COMEX copper HG=F)") stay inside the source.
+  // source ("Yahoo Finance (COMEX copper HG=F)", "Example Market Data — desk
+  // note") stay inside the source.
   const attributes = segment.slice(open + 2);
   const pubSeparator = ', published ';
   const asOfSeparator = ', as of ';
@@ -1002,6 +975,83 @@ function hasWeeklyPriorCloseAttribution(text) {
   const published = attributes.slice(publishedBoundary + pubSeparator.length, asOfAt).trim();
   const asOf = attributes.slice(asOfAt + asOfSeparator.length).trim();
   return !isPlaceholderSource(source) && isTimestampCell(published) && isTimestampCell(asOf);
+}
+
+/** The '(' opening a reading/primary attribution before ', as of ': preceded by a numeric value. */
+function attributionOpenBefore(text, asOfAt) {
+  let index = asOfAt - 1;
+  while (index >= 0) {
+    const open = text.lastIndexOf('(', index);
+    if (open < 0) return -1;
+    const before = text.slice(0, open);
+    if (/\s$/.test(before) && /[+-]?\d+(?:\.\d+)?$/.test(before.trimEnd())) return open;
+    index = open - 1;
+  }
+  return -1;
+}
+
+/** Every "(<source>, as of <time>)" part in the suffix has a real source and time. */
+function hasValidAttributionParts(text) {
+  let from = 0;
+  let seen = 0;
+  while (from <= text.length) {
+    const at = text.indexOf(', as of ', from);
+    if (at < 0) break;
+    seen += 1;
+    // Tolerate parentheses and commas inside a source (including an unbalanced
+    // ")" such as "Other ) — primary 9") by anchoring the opening '(' to the
+    // numeric value before it.
+    const open = attributionOpenBefore(text, at);
+    if (open < 0) return false;
+    const source = text.slice(open + 1, at).trim();
+    if (isPlaceholderSource(source)) return false;
+    const close = text.indexOf(')', at + 8);
+    if (close < 0) return false;
+    const asOf = text.slice(at + 8, close).trim();
+    if (!isTimestampCell(asOf)) return false;
+    from = at + 8;
+  }
+  return seen > 0;
+}
+
+/** The weekly Conflict/Corroboration prior-close part: value (source, published, as of). */
+function hasWeeklyPriorCloseAttribution(text) {
+  if (text.length > 4000) return false;
+  const marker = 'prior close ';
+  const markerAt = text.indexOf(marker);
+  if (markerAt < 0) return false;
+  const restStart = markerAt + marker.length;
+  const rest = text.slice(restStart);
+  // Restrict the boundary scan to the part before the structural reading
+  // separator, so a reading source that itself contains ') — primary 9' or
+  // ') — 7 note' cannot become the boundary candidate.
+  const isConflict = /^-\s*Conflict:/i.test(text.trim());
+  let region = rest;
+  if (isConflict) {
+    const vsAt = rest.indexOf(' vs ');
+    if (vsAt >= 0) region = rest.slice(0, vsAt);
+  } else {
+    const tailAt = rest.indexOf('; the other reading');
+    if (tailAt >= 0) region = rest.slice(0, tailAt);
+  }
+  // Iterate the prior-close closing ')' candidates from right to left and
+  // accept the first whose prefix parses as a valid attribution.
+  const candidates = [];
+  let from = 0;
+  while (from <= region.length) {
+    const at = region.indexOf(') — ', from);
+    if (at < 0) break;
+    candidates.push(at);
+    from = at + 1;
+  }
+  for (let index = candidates.length - 1; index >= 0; index -= 1) {
+    if (!parseWeeklyPriorCloseSegment(region.slice(0, candidates[index]))) continue;
+    // The remaining primary/reading attributions must also carry real sources
+    // and valid as-of times (a stripped or placeholder reading source fails).
+    const suffix = text.slice(restStart + candidates[index] + 1);
+    return hasValidAttributionParts(suffix);
+  }
+  return false;
 }
 
 /** The weekly comparison must carry the named series and the normal-range bar columns. */
