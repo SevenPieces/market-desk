@@ -76,6 +76,7 @@ import {
   assignDomain,
   itemsInDomain,
   tapeRow,
+  selectableTapeRows,
 } from '../scripts/lib/market.mjs';
 
 // 60 changes: 15 each of -2, -1, +1, +2. Sorted, the middle 30 values
@@ -268,12 +269,14 @@ test('a closed market shows its last close, as-of time and a closed mark', () =>
     priorClose: {
       value: 39450,
       source: 'Example Market Data',
-      publicationTime: '2026-12-08T15:00:00+08:00',
+      publicationTime: '2026-12-08T14:00:00+08:00',
       asOf: '2026-12-08T15:00:00+08:00',
+      series: 'Example Market Data Nikkei 225 daily closes',
     },
     normalRange: 200,
     normalRangeSource: 'Example Market Data',
     normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+    normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
   });
   assert.equal(closed.status, 'closed');
   assert.equal(closed.value, 39100.5);
@@ -305,12 +308,14 @@ test('an open quote carries its value and as-of time', () => {
     priorClose: {
       value: 5090,
       source: 'Example Market Data',
-      publicationTime: '2026-12-08T15:00:00+08:00',
+      publicationTime: '2026-12-08T14:00:00+08:00',
       asOf: '2026-12-08T15:00:00+08:00',
+      series: 'Example Market Data S&P 500 daily closes',
     },
     normalRange: 20,
     normalRangeSource: 'Example Market Data',
     normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+    normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
   });
   assert.equal(open.status, 'open');
   assert.equal(open.value, 5123.45);
@@ -359,12 +364,14 @@ function referenceRow(overrides = {}) {
     priorClose: {
       value: 5090,
       source: 'Example Market Data',
-      publicationTime: '2026-12-08T15:00:00+08:00',
+      publicationTime: '2026-12-08T14:00:00+08:00',
       asOf: '2026-12-08T15:00:00+08:00',
+      series: 'Example Market Data S&P 500 daily closes',
     },
     normalRange: 20,
     normalRangeSource: 'Example Market Data',
     normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+    normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
     ...overrides,
   };
 }
@@ -388,8 +395,9 @@ test('a tape row derives change, the normal-range ratio and the strict moved fla
       priorClose: {
         value: 5090,
         source: 'Example Market Data',
-        publicationTime: '2026-12-08T15:00:00+08:00',
+        publicationTime: '2026-12-08T14:00:00+08:00',
         asOf: '2026-12-08T15:00:00+08:00',
+        series: 'Example Market Data S&P 500 daily closes',
       },
       normalRange: 20,
     }),
@@ -403,8 +411,9 @@ test('a tape row derives change, the normal-range ratio and the strict moved fla
       priorClose: {
         value: 5090,
         source: 'Example Market Data',
-        publicationTime: '2026-12-08T15:00:00+08:00',
+        publicationTime: '2026-12-08T14:00:00+08:00',
         asOf: '2026-12-08T15:00:00+08:00',
+        series: 'Example Market Data S&P 500 daily closes',
       },
       normalRange: 20,
     }),
@@ -418,8 +427,9 @@ test('a tape row derives change, the normal-range ratio and the strict moved fla
       priorClose: {
         value: 5090,
         source: 'Example Market Data',
-        publicationTime: '2026-12-08T15:00:00+08:00',
+        publicationTime: '2026-12-08T14:00:00+08:00',
         asOf: '2026-12-08T15:00:00+08:00',
+        series: 'Example Market Data S&P 500 daily closes',
       },
       normalRange: 20,
     }),
@@ -431,13 +441,15 @@ test('a tape row derives change, the normal-range ratio and the strict moved fla
 test('a tape row missing or with invalid reference context is refused naming the instrument (D7)', () => {
   const badCases = [
     ['missing priorClose', { priorClose: undefined }, 'delete'],
-    ['priorClose without source', { priorClose: { value: 5090, publicationTime: '2026-12-08T15:00:00+08:00', asOf: '2026-12-08T15:00:00+08:00' } }],
-    ['priorClose with non-finite value', { priorClose: { value: NaN, source: 'Example Market Data', publicationTime: '2026-12-08T15:00:00+08:00', asOf: '2026-12-08T15:00:00+08:00' } }],
+    ['priorClose without source', { priorClose: { value: 5090, publicationTime: '2026-12-08T14:00:00+08:00', asOf: '2026-12-08T15:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' } }],
+    ['priorClose with non-finite value', { priorClose: { value: NaN, source: 'Example Market Data', publicationTime: '2026-12-08T14:00:00+08:00', asOf: '2026-12-08T15:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' } }],
+    ['priorClose from another series', { priorClose: { value: 5090, source: 'Example Market Data', publicationTime: '2026-12-08T14:00:00+08:00', asOf: '2026-12-08T15:00:00+08:00', series: 'Another Series' } }],
     ['missing normalRange', { normalRange: undefined }, 'delete'],
-    ['invalid normalRange', { normalRange: 0 }],
+    ['invalid normalRange', { normalRange: -1 }],
     ['missing series', { series: '' }],
     ['missing normalRangeSource', { normalRangeSource: '' }],
     ['missing normalRangeAsOf', { normalRangeAsOf: '' }],
+    ['missing normalRangePublicationTime', { normalRangePublicationTime: undefined }, 'delete'],
   ];
   for (const [label, overrides, mode] of badCases) {
     const params = referenceRow();
@@ -463,8 +475,9 @@ test('conflicting readings mark a row ambiguous while corroborating readings do 
     priorClose: {
       value: 99,
       source: 'Example Market Data',
-      publicationTime: '2026-12-08T15:00:00+08:00',
+      publicationTime: '2026-12-08T14:00:00+08:00',
       asOf: '2026-12-08T15:00:00+08:00',
+      series: 'Example Market Data S&P 500 daily closes',
     },
   };
   const reading = (value) => ({
@@ -517,4 +530,105 @@ test('conflicting readings mark a row ambiguous while corroborating readings do 
       },
     );
   }
+});
+
+test('a material conflicting reading must be flagged ambiguous and held out of selection (ADV-2)', () => {
+  const priorFor = (series) => ({
+    value: 99,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-08T14:00:00+08:00',
+    asOf: '2026-12-08T15:00:00+08:00',
+    series,
+  });
+  const reading = (value) => ({
+    value,
+    source: 'Other Wire',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+  });
+  const spSeries = 'Example Market Data S&P 500 daily closes';
+  const goldSeries = 'Example Market Data gold daily closes';
+  const withPrior = referenceRow({
+    value: 100,
+    normalRange: 2,
+    series: spSeries,
+    priorClose: priorFor(spSeries),
+  });
+
+  // A reading at 105 gives change 6 (moved) while the primary change 1 is not
+  // moved: the conflict is material and cannot be declared non-ambiguous.
+  assert.throws(
+    () => tapeRow({ ...withPrior, conflict: { ambiguous: false, readings: [reading(105)] } }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a material conflict declared non-ambiguous is refused');
+      assert.match(String(error.message), /S&P 500/, 'the error names the instrument');
+      return true;
+    },
+  );
+  const material = tapeRow({
+    ...withPrior,
+    conflict: { ambiguous: true, readings: [reading(105)] },
+  });
+  assert.equal(material.ambiguous, true);
+
+  const nonMaterial = tapeRow({
+    ...withPrior,
+    conflict: { ambiguous: false, readings: [reading(100.5)] },
+  });
+  assert.equal(nonMaterial.ambiguous, false, 'a non-material conflict may be corroboration');
+
+  const gold = tapeRow(
+    referenceRow({
+      instrument: 'gold',
+      value: 100,
+      normalRange: 2,
+      series: goldSeries,
+      priorClose: priorFor(goldSeries),
+    }),
+  );
+  const selected = selectableTapeRows([material, gold]);
+  assert.deepEqual(
+    selected.map((row) => row.instrument),
+    ['gold'],
+    'selectableTapeRows excludes ambiguous rows',
+  );
+  assert.ok(Object.isFrozen(selected));
+});
+
+test('a zero-width normal range builds a row and moves on any nonzero change (ADV-5)', () => {
+  const series = 'Example Market Data policy rate series';
+  const priorClose = {
+    value: 4.5,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-08T14:00:00+08:00',
+    asOf: '2026-12-08T15:00:00+08:00',
+    series,
+  };
+  const zeroRow = (value) =>
+    tapeRow(
+      referenceRow({
+        instrument: 'Fed funds target upper bound',
+        value,
+        series,
+        priorClose,
+        normalRange: 0,
+        normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
+      }),
+    );
+
+  const flat = zeroRow(4.5);
+  assert.equal(flat.change, 0);
+  assert.equal(flat.moved, false, 'no change against a zero range is not moved');
+  assert.ok(
+    flat.normalRangeRatio === null || flat.normalRangeRatio === 0,
+    'the ratio is absent or zero for a zero range',
+  );
+
+  const changed = zeroRow(4.75);
+  assert.equal(changed.change, 0.25);
+  assert.equal(changed.moved, true, 'any nonzero change against a zero range is moved');
+
+  const fallen = zeroRow(4.25);
+  assert.equal(fallen.change, -0.25);
+  assert.equal(fallen.moved, true, 'a negative nonzero change against a zero range is moved');
 });

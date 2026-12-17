@@ -181,6 +181,34 @@ export function dueCadences({ now, markers = {} }) {
  * A completing run advances the marker to the covered end, carrying the
  * uncovered period forward. A cadence with nothing to do does not call this.
  */
+/** Validate a list of cadence keys; any unknown or non-string entry is refused. */
+function assertCadenceList(name, list) {
+  if (!Array.isArray(list)) {
+    throw new TypeError(`requestedCadences requires ${name} to be an array of cadence keys`);
+  }
+  for (const entry of list) {
+    if (typeof entry !== 'string' || !CADENCES.includes(entry)) {
+      throw new TypeError(`requestedCadences requires ${name} to list cadence keys`);
+    }
+  }
+}
+
+/**
+ * The cadences a run should take: the asked-for cadences that are due, in the
+ * fixed daily→yearly order. Cadences not asked for remain due (FR-34, 9.6).
+ */
+export function requestedCadences(options) {
+  if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('requestedCadences requires an options object with due and asked arrays');
+  }
+  const { due, asked } = options;
+  assertCadenceList('due', due);
+  assertCadenceList('asked', asked);
+  const dueSet = new Set(due);
+  const askedSet = new Set(asked);
+  return Object.freeze(CADENCES.filter((cadence) => dueSet.has(cadence) && askedSet.has(cadence)));
+}
+
 export function advanceCompletionMarker({ cadence, period }) {
   return {
     cadence,

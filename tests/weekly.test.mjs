@@ -951,3 +951,77 @@ test('the static gate rejects an old nine-column weekly comparison header and ac
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the weekly builder refuses a missing or empty reader-written account (ADV-1)', () => {
+  for (const accountValue of [
+    { writtenWithoutArtifacts: true },
+    { ...account(), explanations: [], domainMechanisms: [], whatWouldChangeMyMind: '' },
+    { ...account(), explanations: [], domainMechanisms: [], whatWouldChangeMyMind: '   ' },
+  ]) {
+    assert.throws(
+      () => artifact({ account: accountValue }),
+      (error) => {
+        assert.ok(error instanceof TypeError, 'an empty reader account is refused with a TypeError');
+        assert.match(String(error.message), /account/i, 'the error names the reader account');
+        return true;
+      },
+    );
+  }
+
+  // A non-empty reader-written piece is accepted.
+  const textOnly = artifact({
+    account: {
+      writtenWithoutArtifacts: true,
+      explanations: [],
+      domainMechanisms: [],
+      whatWouldChangeMyMind: 'Gold falling while real yields fall would change my mind.',
+    },
+  });
+  assert.equal(
+    textOnly.sections["Reader's unaided account"].whatWouldChangeMyMind,
+    'Gold falling while real yields fall would change my mind.',
+  );
+  const explanationsOnly = artifact({
+    account: { ...account(), domainMechanisms: [], whatWouldChangeMyMind: '' },
+  });
+  assert.ok(
+    explanationsOnly.sections["Reader's unaided account"].addressed.length > 0,
+    'a non-empty explanations list is accepted as reader content',
+  );
+});
+
+test('the weekly comparison holds ambiguous rows out of moved and lists them (ADV-2)', () => {
+  const row = (instrument, overrides) => ({
+    instrument,
+    value: 5110,
+    driver: 'Asset prices',
+    series: `Example Market Data ${instrument} daily closes`,
+    dailyChanges: [25, 5],
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+    ...overrides,
+  });
+  const result = artifact({
+    tape: {
+      current: [
+        row('S&P 500', { ambiguous: true }),
+        row('gold', { ambiguous: false, series: 'Example Market Data gold daily closes' }),
+      ],
+      previous: [
+        { instrument: 'S&P 500', value: 5090 },
+        { instrument: 'gold', value: 5090 },
+      ],
+    },
+  });
+  const comparison = result.sections['Week-over-week comparison'];
+  assert.deepEqual(comparison.moved, ['gold'], 'an ambiguous row is excluded from the moved set');
+  assert.equal(comparison.movedCount, 1, 'the moved count excludes ambiguous rows');
+  assert.deepEqual(comparison.heldOut, ['S&P 500'], 'ambiguous rows are listed as held out');
+  const accountSection = result.sections["Reader's unaided account"];
+  assert.deepEqual(accountSection.moved, ['gold']);
+  assert.equal(accountSection.movedCount, 1);
+});

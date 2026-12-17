@@ -74,6 +74,7 @@ import {
   runPeriod,
   isDue,
   dueCadences,
+  requestedCadences,
   advanceCompletionMarker,
 } from '../scripts/lib/cadence.mjs';
 
@@ -467,4 +468,45 @@ test('nothing is schedule-triggered: no scheduler, timer, watcher or ambient clo
     /schedule|cron|timer|interval|watch|autostart/i.test(name),
   );
   assert.deepEqual(schedulingNames, []);
+});
+
+test('requestedCadences returns only the asked due cadences in daily-to-yearly order (ADV-13)', () => {
+  const due = ['yearly', 'weekly', 'daily', 'monthly'];
+  assert.deepEqual(
+    requestedCadences({ due, asked: ['weekly', 'daily'] }),
+    ['daily', 'weekly'],
+    'asked and due cadences are returned in daily-to-yearly order',
+  );
+  assert.deepEqual(
+    requestedCadences({ due, asked: ['quarterly'] }),
+    [],
+    'an asked cadence that is not due does not run',
+  );
+  assert.deepEqual(requestedCadences({ due, asked: [] }), [], 'nothing runs when nothing is asked');
+  assert.deepEqual(due, ['yearly', 'weekly', 'daily', 'monthly'], 'the due list is not mutated');
+
+  const now = '2026-12-09T12:00:00+08:00';
+  const dueNow = dueCadences({ now, markers: {} });
+  const toRun = requestedCadences({ due: dueNow, asked: ['weekly'] });
+  assert.deepEqual(toRun, ['weekly']);
+  for (const unasked of ['daily', 'monthly', 'quarterly', 'yearly']) {
+    assert.ok(dueNow.includes(unasked), `${unasked} is still due`);
+    assert.ok(!toRun.includes(unasked), `${unasked} was not asked and does not run`);
+  }
+
+  for (const bad of [
+    undefined,
+    null,
+    {},
+    { due: 'daily', asked: [] },
+    { due: [], asked: 'weekly' },
+    { due: ['bogus'], asked: [] },
+    { due: ['daily'], asked: ['bogus'] },
+  ]) {
+    assert.throws(
+      () => requestedCadences(bad),
+      TypeError,
+      `invalid arguments ${JSON.stringify(bad)} throw a TypeError`,
+    );
+  }
 });

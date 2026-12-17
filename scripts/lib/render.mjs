@@ -366,25 +366,36 @@ function buildDailyTapeRow(row, index) {
     'priorClose.publicationTime',
   );
   const priorAsOf = requireContextText(prior.asOf, where, 'priorClose.asOf');
+  const priorSeries = requireContextText(prior.series, where, 'priorClose.series');
   if (
     typeof row.normalRange !== 'number' ||
     !Number.isFinite(row.normalRange) ||
-    row.normalRange <= 0
+    row.normalRange < 0
   ) {
-    throw new TypeError(`${where}: normalRange must be a positive finite number`);
+    throw new TypeError(`${where}: normalRange must be a non-negative finite number`);
   }
   const normalRangeSource = requireContextText(row.normalRangeSource, where, 'normalRangeSource');
+  const normalRangePublication = requireContextText(
+    row.normalRangePublicationTime,
+    where,
+    'normalRangePublicationTime',
+  );
   const normalRangeAsOf = requireContextText(row.normalRangeAsOf, where, 'normalRangeAsOf');
   const series = requireContextText(row.series, where, 'series');
+  if (priorSeries !== series) {
+    throw new TypeError(`${where}: priorClose.series must be the same named series as the quote`);
+  }
   const change = renderRound(row.value - prior.value);
-  const ratio = renderRound(Math.abs(change) / row.normalRange, 3);
-  const moved = Math.abs(change) > row.normalRange;
+  // A zero normal range (flat series) has no ratio; the moved flag compares
+  // the change against zero (ADV-5).
+  const ratio =
+    row.normalRange > 0 ? renderRound(Math.abs(change) / row.normalRange, 3) : null;
+  const moved = row.normalRange > 0 ? Math.abs(change) > row.normalRange : Math.abs(change) > 0;
   const changeText =
     change === 0 ? '0.00' : `${change > 0 ? '+' : ''}${change.toFixed(2)}`;
-  const priorText = `${showValue(prior.value)} — ${display(priorSource)}, ${boundedLabel(priorAsOf, 40)}`;
-  const ratioText = `${showValue(ratio)} — ${moved ? 'moved' : 'not moved'}`;
-  const barText = `${showValue(row.normalRange)} — ${display(series)} — ${display(normalRangeSource)}, as of ${boundedLabel(normalRangeAsOf, 40)}`;
-  void priorPublication;
+  const priorText = `${showValue(prior.value)} — ${display(priorSource)}, published ${boundedLabel(priorPublication, 40)}, as of ${boundedLabel(priorAsOf, 40)}`;
+  const ratioText = `${ratio === null ? '—' : showValue(ratio)} — ${moved ? 'moved' : 'not moved'}`;
+  const barText = `${showValue(row.normalRange)} — ${display(series)} — ${display(normalRangeSource)}, published ${boundedLabel(normalRangePublication, 40)}, as of ${boundedLabel(normalRangeAsOf, 40)}`;
   return {
     instrument: name,
     status,
@@ -496,9 +507,9 @@ function validateItemContext(item, index) {
       !Number.isFinite(range.low) ||
       typeof range.high !== 'number' ||
       !Number.isFinite(range.high) ||
-      !(range.low < range.high)
+      !(range.low <= range.high)
     ) {
-      throw new TypeError(`${where}: context.range requires finite low < high`);
+      throw new TypeError(`${where}: context.range requires finite low <= high`);
     }
     if (typeof context.level !== 'number' || !Number.isFinite(context.level)) {
       throw new TypeError(`${where}: context.level must be a finite number when range is stated`);
@@ -548,13 +559,22 @@ function validateItemContext(item, index) {
 function itemContextParts(context) {
   const display = (value) => boundedLabel(showValue(value), 120);
   const displayTime = (value) => boundedLabel(showValue(value), 40);
-  const pct =
-    context.range === null
-      ? null
-      : renderRound(
-          ((context.level - context.range.low) / (context.range.high - context.range.low)) * 100,
-          1,
-        );
+  let positionText = null;
+  if (context.range !== null) {
+    const { window, low, high } = context.range;
+    if (high > low) {
+      const pct = renderRound(((context.level - low) / (high - low)) * 100, 1);
+      if (pct < 0) positionText = `below the ${window} range (${pct}%)`;
+      else if (pct > 100) positionText = `above the ${window} range (${pct}%)`;
+      else positionText = `position ${pct}%`;
+    } else if (context.level === low) {
+      positionText = `at the range (flat ${window})`;
+    } else if (context.level > low) {
+      positionText = `above the range (flat ${window})`;
+    } else {
+      positionText = `below the range (flat ${window})`;
+    }
+  }
   return {
     label: display(context.label),
     level: display(context.level),
@@ -565,14 +585,14 @@ function itemContextParts(context) {
     window: context.range?.window ?? null,
     low: context.range === null ? null : showValue(context.range.low),
     high: context.range === null ? null : showValue(context.range.high),
-    pct,
+    positionText,
   };
 }
 
 function itemContextText(context) {
   const parts = itemContextParts(context);
   if (parts.window !== null) {
-    return `${parts.label} ${parts.level}; ${parts.window} range ${parts.low}–${parts.high}, position ${parts.pct}% — ${parts.source}, as of ${parts.asOf} (published ${parts.publicationTime}).`;
+    return `${parts.label} ${parts.level}; ${parts.window} range ${parts.low}–${parts.high}, ${parts.positionText} — ${parts.source}, as of ${parts.asOf} (published ${parts.publicationTime}).`;
   }
   return `${parts.label} ${parts.level}; last changed ${parts.changedAt} — ${parts.source}, as of ${parts.asOf} (published ${parts.publicationTime}).`;
 }
@@ -580,7 +600,7 @@ function itemContextText(context) {
 function itemContextMarkdown(context) {
   const parts = itemContextParts(context);
   if (parts.window !== null) {
-    return `- Context (derived): ${labelText(parts.label)} ${labelText(parts.level)}; ${parts.window} range ${parts.low}–${parts.high}, position ${parts.pct}% — ${labelText(parts.source)}, as of ${labelText(parts.asOf)} (published ${labelText(parts.publicationTime)}).`;
+    return `- Context (derived): ${labelText(parts.label)} ${labelText(parts.level)}; ${parts.window} range ${parts.low}–${parts.high}, ${parts.positionText} — ${labelText(parts.source)}, as of ${labelText(parts.asOf)} (published ${labelText(parts.publicationTime)}).`;
   }
   return `- Context (derived): ${labelText(parts.label)} ${labelText(parts.level)}; last changed ${labelText(parts.changedAt)} — ${labelText(parts.source)}, as of ${labelText(parts.asOf)} (published ${labelText(parts.publicationTime)}).`;
 }

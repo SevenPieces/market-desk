@@ -191,6 +191,15 @@ function comparisonSection({ tape, week, previousWeek }) {
     const direction = change === null ? null : change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
     const rawRange = row.normalRange;
     const hasFigure = Number.isFinite(currentValue) || Number.isFinite(rawRange);
+    let ambiguous = false;
+    if (row.ambiguous !== undefined) {
+      if (typeof row.ambiguous !== 'boolean') {
+        throw new TypeError(
+          `weekly comparison ${boundedValue(row.instrument)}: ambiguous must be a boolean`,
+        );
+      }
+      ambiguous = row.ambiguous;
+    }
     let dailyChanges = [];
     if (hasFigure) {
       // The moved test applies the 9.8 daily normal range to each covered day's
@@ -236,7 +245,9 @@ function comparisonSection({ tape, week, previousWeek }) {
     }
     const normalRange = typeof rawRange === 'number' && Number.isFinite(rawRange) ? rawRange : null;
     const moved =
-      normalRange !== null && dailyChanges.some((dailyChange) => qualifies(dailyChange, normalRange));
+      !ambiguous &&
+      normalRange !== null &&
+      dailyChanges.some((dailyChange) => qualifies(dailyChange, normalRange));
     if (Number.isFinite(currentValue) || Number.isFinite(previousValue)) {
       requireFigureAttribution(`week-over-week ${boundedValue(row.instrument)}`, row);
     }
@@ -252,6 +263,7 @@ function comparisonSection({ tape, week, previousWeek }) {
       normalRange,
       normalRangeSource: typeof row.normalRangeSource === 'string' ? row.normalRangeSource : null,
       normalRangeAsOf: typeof row.normalRangeAsOf === 'string' ? row.normalRangeAsOf : null,
+      ambiguous,
       moved,
       source: row.source ?? null,
       publicationTime: row.publicationTime ?? null,
@@ -259,12 +271,16 @@ function comparisonSection({ tape, week, previousWeek }) {
     });
   });
   const drivers = [...new Set(rows.map((row) => row.driver).filter((driver) => driver !== null))];
-  const moved = rows.filter((row) => row.moved).map((row) => row.instrument);
+  const heldOut = rows.filter((row) => row.ambiguous).map((row) => row.instrument);
+  const moved = rows
+    .filter((row) => row.moved && !row.ambiguous)
+    .map((row) => row.instrument);
   return Object.freeze({
     week,
     previousWeek,
     rows: Object.freeze(rows),
     drivers: Object.freeze(drivers),
+    heldOut: Object.freeze(heldOut),
     moved: Object.freeze(moved),
     movedCount: moved.length,
   });
@@ -435,6 +451,19 @@ export function buildWeeklyArtifact({
   if (!isObject(account) || account.writtenWithoutArtifacts !== true) {
     throw new TypeError(
       "the reader's unaided account must be written without reference to the week's artifacts",
+    );
+  }
+  // The account must carry reader-written content: a what-would-change-your-mind
+  // statement, explanations or domain mechanisms. An empty account does not
+  // complete; the block path handles a missing/declined account (ADV-1).
+  const hasReaderContent =
+    (typeof account.whatWouldChangeMyMind === 'string' &&
+      account.whatWouldChangeMyMind.trim().length > 0) ||
+    (Array.isArray(account.explanations) && account.explanations.length > 0) ||
+    (Array.isArray(account.domainMechanisms) && account.domainMechanisms.length > 0);
+  if (!hasReaderContent) {
+    throw new TypeError(
+      "the reader's unaided account requires non-empty reader-written content (what would change your mind, explanations or domain mechanisms)",
     );
   }
   const weekValue = isObject(week) ? Object.freeze({ ...week }) : week;

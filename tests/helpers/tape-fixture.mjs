@@ -16,14 +16,16 @@ export const TAPE_FIXTURE_SOURCE = 'Example Market Data';
 export const TAPE_FIXTURE_PUBLISHED = '2026-12-09T15:00:00+08:00';
 export const TAPE_FIXTURE_AS_OF = '2026-12-09T15:00:00+08:00';
 export const TAPE_FIXTURE_SERIES = 'Example Market Data tape series';
-export const TAPE_FIXTURE_PRIOR_PUBLISHED = '2026-12-08T15:00:00+08:00';
+export const TAPE_FIXTURE_PRIOR_PUBLISHED = '2026-12-08T14:00:00+08:00';
 export const TAPE_FIXTURE_PRIOR_AS_OF = '2026-12-08T15:00:00+08:00';
+export const TAPE_FIXTURE_NORMAL_RANGE_PUBLISHED = '2026-12-09T14:00:00+08:00';
 
 export const TAPE_PRIOR_CLOSE = Object.freeze({
   value: 99,
   source: TAPE_FIXTURE_SOURCE,
   publicationTime: TAPE_FIXTURE_PRIOR_PUBLISHED,
   asOf: TAPE_FIXTURE_PRIOR_AS_OF,
+  series: TAPE_FIXTURE_SERIES,
 });
 
 export const TAPE_ROW_DEFAULTS = Object.freeze({
@@ -37,6 +39,7 @@ export const TAPE_ROW_DEFAULTS = Object.freeze({
   normalRange: 2,
   normalRangeSource: TAPE_FIXTURE_SOURCE,
   normalRangeAsOf: TAPE_FIXTURE_AS_OF,
+  normalRangePublicationTime: TAPE_FIXTURE_NORMAL_RANGE_PUBLISHED,
 });
 
 /** The twenty tape instruments in 9.8 order as `tapeRow` objects. */
@@ -56,6 +59,7 @@ export function tapeSummaryRows(overrides = {}) {
       delete params.normalRange;
       delete params.normalRangeSource;
       delete params.normalRangeAsOf;
+      delete params.normalRangePublicationTime;
     }
     return tapeRow(params);
   });
@@ -100,10 +104,12 @@ export function tapeMarkdownRows({ overrides = {}, date = '2026-12-09' } = {}) {
         ? round3(Math.abs(change) / row.normalRange)
         : null;
     const moved = change !== null && Number.isFinite(row.normalRange) ? Math.abs(change) > row.normalRange : false;
-    const priorCell = prior ? `${prior.value} — ${prior.source}, ${prior.asOf}` : '—';
-    const ratioCell = ratio === null ? '—' : `${ratio} — ${moved ? 'moved' : 'not moved'}`;
+    const priorCell = prior
+      ? `${prior.value} — ${prior.source}, published ${prior.publicationTime}, as of ${prior.asOf}`
+      : '—';
+    const ratioCell = ratio === null ? `— — ${moved ? 'moved' : 'not moved'}` : `${ratio} — ${moved ? 'moved' : 'not moved'}`;
     const barCell = Number.isFinite(row.normalRange)
-      ? `${row.normalRange} — ${row.series} — ${row.normalRangeSource}, as of ${row.normalRangeAsOf}`
+      ? `${row.normalRange} — ${row.series} — ${row.normalRangeSource}, published ${row.normalRangePublicationTime}, as of ${row.normalRangeAsOf}`
       : '—';
     return `| ${instrument} | ${status} | ${value} | ${change === null ? '—' : changeText(change)} | ${priorCell} | ${ratioCell} | ${barCell} | ${source} | ${published} | ${asOf} |`;
   });

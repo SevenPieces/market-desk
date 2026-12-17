@@ -113,13 +113,19 @@ function renderedHtmlByCadence() {
     gaps: [],
     items: [],
     tape: { current: [], previous: [] },
-    account: { writtenWithoutArtifacts: true, explained: [], attempted: [] },
+    account: {
+      writtenWithoutArtifacts: true,
+      explanations: [],
+      domainMechanisms: [],
+      whatWouldChangeMyMind: 'A week that contradicts this account would change my mind.',
+    },
   });
 
   const monthly = buildMonthlyArtifact({
     date: DATE,
     month: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
     proxy: { indices: proposeProxySet().indices },
+    recordedAt: `${DATE}T09:00:00+08:00`,
     modelRevision: {
       text: 'I now think the policy rate stays higher for longer than I assumed last month.',
       asOf: '2026-12-09T09:00:00+08:00',

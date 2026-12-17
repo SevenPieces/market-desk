@@ -256,24 +256,66 @@ function validateConflict(conflict, where) {
 }
 
 function tapeContext(
-  { priorClose, normalRange, normalRangeSource, normalRangeAsOf, series },
+  {
+    priorClose,
+    normalRange,
+    normalRangeSource,
+    normalRangeAsOf,
+    normalRangePublicationTime,
+    series,
+  },
   where,
 ) {
-  const prior = requireReading(priorClose, where, 'priorClose');
+  const base = requireReading(priorClose, where, 'priorClose');
+  const priorSeries = requireText(priorClose.series, where, 'priorClose.series');
+  const quoteSeries = requireText(series, where, 'series');
+  if (priorSeries !== quoteSeries) {
+    throw new TypeError(`${where}: priorClose.series must be the same named series as the quote`);
+  }
+  const prior = Object.freeze({ ...base, series: priorSeries });
+  // A zero normal range is allowed (a flat series): the ratio is null and the
+  // moved flag compares the change against zero (9.8, ADV-5).
   if (
     typeof normalRange !== 'number' ||
     !Number.isFinite(normalRange) ||
-    normalRange <= 0
+    normalRange < 0
   ) {
-    throw new TypeError(`${where}: normalRange must be a positive finite number`);
+    throw new TypeError(`${where}: normalRange must be a non-negative finite number`);
   }
   return {
     priorClose: prior,
     normalRange,
     normalRangeSource: requireText(normalRangeSource, where, 'normalRangeSource'),
+    normalRangePublicationTime: requireText(
+      normalRangePublicationTime,
+      where,
+      'normalRangePublicationTime',
+    ),
     normalRangeAsOf: requireText(normalRangeAsOf, where, 'normalRangeAsOf'),
-    series: requireText(series, where, 'series'),
+    series: quoteSeries,
   };
+}
+
+function normalRangeMoved(change, normalRange) {
+  return normalRange > 0 ? Math.abs(change) > normalRange : Math.abs(change) > 0;
+}
+
+function normalRangeRatio(change, normalRange) {
+  return normalRange > 0 ? round(Math.abs(change) / normalRange, 3) : null;
+}
+
+function conflictMateriality({ conflict, value, priorClose, normalRange, where }) {
+  if (conflict === null) return null;
+  const primaryMoved = normalRangeMoved(round(value - priorClose.value), normalRange);
+  for (const reading of conflict.readings) {
+    const readingMoved = normalRangeMoved(round(reading.value - priorClose.value), normalRange);
+    if (readingMoved !== primaryMoved && conflict.ambiguous !== true) {
+      throw new TypeError(
+        `${where}: a conflicting reading that changes qualification must be marked ambiguous`,
+      );
+    }
+  }
+  return conflict;
 }
 
 /**
@@ -295,6 +337,7 @@ export function tapeRow({
   priorClose,
   normalRange,
   normalRangeSource,
+  normalRangePublicationTime,
   normalRangeAsOf,
   series,
   conflict = null,
@@ -309,11 +352,25 @@ export function tapeRow({
       throw new TypeError('an open row needs its as-of time');
     }
     const context = tapeContext(
-      { priorClose, normalRange, normalRangeSource, normalRangeAsOf, series },
+      {
+        priorClose,
+        normalRange,
+        normalRangeSource,
+        normalRangePublicationTime,
+        normalRangeAsOf,
+        series,
+      },
       where,
     );
     const validatedConflict = validateConflict(conflict, where);
     const change = round(value - context.priorClose.value);
+    conflictMateriality({
+      conflict: validatedConflict,
+      value,
+      priorClose: context.priorClose,
+      normalRange: context.normalRange,
+      where,
+    });
     return Object.freeze({
       instrument,
       status,
@@ -323,10 +380,10 @@ export function tapeRow({
       publicationTime,
       ...context,
       change,
-      normalRangeRatio: round(Math.abs(change) / context.normalRange, 3),
-      moved: qualifies(change, context.normalRange),
+      normalRangeRatio: normalRangeRatio(change, context.normalRange),
+      moved: normalRangeMoved(change, context.normalRange),
       conflict: validatedConflict,
-      ambiguous: Boolean(validatedConflict?.ambiguous),
+      ambiguous: validatedConflict?.ambiguous === true,
     });
   }
   if (status === TAPE_STATUS.closed) {
@@ -338,11 +395,25 @@ export function tapeRow({
       throw new TypeError('a closed row needs its as-of time');
     }
     const context = tapeContext(
-      { priorClose, normalRange, normalRangeSource, normalRangeAsOf, series },
+      {
+        priorClose,
+        normalRange,
+        normalRangeSource,
+        normalRangePublicationTime,
+        normalRangeAsOf,
+        series,
+      },
       where,
     );
     const validatedConflict = validateConflict(conflict, where);
     const change = round(lastClose - context.priorClose.value);
+    conflictMateriality({
+      conflict: validatedConflict,
+      value: lastClose,
+      priorClose: context.priorClose,
+      normalRange: context.normalRange,
+      where,
+    });
     return Object.freeze({
       instrument,
       status,
@@ -354,10 +425,10 @@ export function tapeRow({
       mark: 'closed',
       ...context,
       change,
-      normalRangeRatio: round(Math.abs(change) / context.normalRange, 3),
-      moved: qualifies(change, context.normalRange),
+      normalRangeRatio: normalRangeRatio(change, context.normalRange),
+      moved: normalRangeMoved(change, context.normalRange),
       conflict: validatedConflict,
-      ambiguous: Boolean(validatedConflict?.ambiguous),
+      ambiguous: validatedConflict?.ambiguous === true,
     });
   }
   if (status === TAPE_STATUS.unavailable) {
@@ -376,14 +447,30 @@ export function tapeRow({
       priorClose: null,
       normalRange: null,
       normalRangeSource: null,
+      normalRangePublicationTime: null,
       normalRangeAsOf: null,
       series: null,
       change: null,
       normalRangeRatio: null,
       moved: false,
       conflict: validatedConflict,
-      ambiguous: Boolean(validatedConflict?.ambiguous),
+      ambiguous: validatedConflict?.ambiguous === true,
     });
   }
   throw new TypeError(`unknown tape status: ${boundedValue(status)}`);
+}
+
+
+/**
+ * The tape rows eligible for selection: rows not marked ambiguous by a
+ * material conflicting market-data reading are selectable; ambiguous rows are
+ * held out until the conflict is resolved (9.8, ADV-2).
+ */
+export function selectableTapeRows(rows) {
+  if (!Array.isArray(rows)) {
+    throw new TypeError('selectableTapeRows requires an array of tape rows');
+  }
+  return Object.freeze(
+    rows.filter((row) => row !== null && typeof row === 'object' && row.ambiguous !== true),
+  );
 }

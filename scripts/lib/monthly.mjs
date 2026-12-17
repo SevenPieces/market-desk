@@ -283,6 +283,9 @@ function modelRevisionSection({ modelRevision, monthKey }) {
   ) {
     throw new TypeError('monthly model revision requires non-empty reader-written text');
   }
+  if (!isTimestamp(modelRevision.recordedAt)) {
+    throw new TypeError('monthly model revision requires a valid recordedAt timestamp');
+  }
   const input = modelRevision;
   const record = createRecord({
     kind: 'model_revision',
@@ -310,20 +313,30 @@ function modelRevisionSection({ modelRevision, monthKey }) {
  * sections in order, with the reader-written model revision also returned in
  * `records` so the run stores it as a 9.10 record.
  */
-export function buildMonthlyArtifact({
-  date,
-  timeZone = 'Asia/Shanghai',
-  month,
-  regime,
-  trend,
-  tape,
-  learning,
-  claims,
-  proxy,
-  practice,
-  modelRevision,
-  corrections,
-} = {}) {
+export function buildMonthlyArtifact(options = {}) {
+  const {
+    date,
+    timeZone = 'Asia/Shanghai',
+    month,
+    regime,
+    trend,
+    tape,
+    learning,
+    claims,
+    proxy,
+    practice,
+    modelRevision,
+    corrections,
+  } = options;
+  // A caller-supplied top-level recordedAt, if present, must be a valid instant.
+  if (
+    options !== null &&
+    typeof options === 'object' &&
+    Object.prototype.hasOwnProperty.call(options, 'recordedAt') &&
+    !isTimestamp(options.recordedAt)
+  ) {
+    throw new TypeError('monthly artifact recordedAt must be a valid timestamp');
+  }
   const monthValue = month !== null && typeof month === 'object' ? Object.freeze({ ...month }) : month;
   const monthKey = monthKeyOf(month?.start);
   // The monthly artifact always carries the FR-26 proxy table and transmission

@@ -1114,3 +1114,57 @@ test('blockCadence reports released:false when the run token does not own the lo
   assert.equal(other.acquired, false, 'the still-held lock refuses a fresh beginRun');
   STATE.abortRun({ desk, run: begun.run });
 });
+
+test('an item record with pending admission round-trips through writeRecord and readRecords (ADV-10)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'pending-admission') });
+  const written = STATE.writeRecord({
+    desk,
+    record: {
+      kind: 'item',
+      state: 'explained',
+      itemId: 'item-1',
+      pendingAdmission: true,
+      pendingAdmissionConcept: 4,
+      createdAt: NOW,
+    },
+  });
+  const stored = STATE.readRecords({ desk }).find((record) => record.id === written.id);
+  assert.ok(stored, 'the item record is persisted');
+  assert.equal(stored.kind, 'item');
+  assert.equal(stored.pendingAdmission, true, 'pendingAdmission round-trips');
+  assert.equal(stored.pendingAdmissionConcept, 4, 'pendingAdmissionConcept round-trips');
+});
+
+test('blockCadence requires now, writes createdAt and reuses an existing open gap (ADV-11)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'block-created-at') });
+  for (const now of [undefined, null, '', 'not-a-time']) {
+    assert.throws(
+      () => STATE.blockCadence({ desk, run: null, cadence: 'weekly', now }),
+      TypeError,
+      `now=${JSON.stringify(now)} is refused`,
+    );
+  }
+  assert.equal(
+    STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
+    0,
+    'no gap record is written without a valid now',
+  );
+
+  const begun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW });
+  const first = STATE.blockCadence({ desk, run: begun.run, cadence: 'weekly', now: NOW });
+  assert.equal(first.blocked, true);
+  const gaps = () => STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record');
+  assert.equal(gaps().length, 1, 'one gap record is written');
+  const gap = gaps()[0];
+  assert.equal(typeof gap.createdAt, 'string', 'the gap record carries createdAt');
+  assert.ok(Number.isFinite(Date.parse(gap.createdAt)), 'createdAt is a valid timestamp');
+  assert.equal(Date.parse(gap.createdAt), Date.parse(NOW), 'createdAt is the caller now instant');
+
+  const second = STATE.blockCadence({ desk, cadence: 'weekly', now: NOW2 });
+  assert.equal(second.blocked, true);
+  assert.equal(second.record.id, first.record.id, 'the existing open gap is returned');
+  assert.equal(gaps().length, 1, 'no duplicate open gap is written');
+  assert.equal(second.released, false, 'a run-less repeat releases nothing');
+});

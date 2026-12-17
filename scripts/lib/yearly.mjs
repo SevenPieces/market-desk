@@ -13,7 +13,7 @@
  */
 import { SPINE, SPINE_CLOSED } from './parameters.mjs';
 import { createRecord } from './records.mjs';
-import { toMillis } from './time.mjs';
+import { isTimestamp, toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 
@@ -237,6 +237,9 @@ export function buildYearlyArtifact({
     throw new TypeError(
       'yearly letter to self requires non-empty reader-written text and next-year focus',
     );
+  }
+  if (!isTimestamp(recordedAt)) {
+    throw new TypeError('yearly artifact requires a valid recordedAt timestamp');
   }
   const yearValue = isObject(year) ? Object.freeze({ ...year }) : year;
   const yearKey = yearKeyOf(year?.start);

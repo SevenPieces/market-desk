@@ -620,7 +620,11 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
       throw new TypeError(`blocked run must be the ${cadence} run`);
     }
   }
+  if (!isTimestamp(now)) {
+    throw new TypeError('blockCadence requires a valid now timestamp');
+  }
   const missing = READER_INPUT_BY_CADENCE[cadence];
+  const path = recordsLogPath(desk);
   const fields = {
     kind: 'gap_record',
     state: 'open',
@@ -628,11 +632,31 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
     cadence,
     missing,
     reason: reason ?? null,
-    createdAt: now,
+    createdAt: declaredZoneTimestamp(now),
     claim: false,
     scored: false,
   };
-  const written = writeRecord({ desk, record: fields });
+  // Idempotent: an existing open missing_reader_input gap for the same cadence
+  // is returned without writing a duplicate (ADV-11).
+  const existing = [...readRecords({ desk })]
+    .reverse()
+    .find(
+      (record) =>
+        record.kind === 'gap_record' &&
+        record.state === 'open' &&
+        record.gap === 'missing_reader_input' &&
+        record.cadence === cadence,
+    );
+  let record;
+  let written;
+  if (existing !== undefined) {
+    written = false;
+    record = Object.freeze({ ...existing, path });
+  } else {
+    const result = writeRecord({ desk, record: fields });
+    written = true;
+    record = Object.freeze({ ...fields, id: result.id, path: result.path });
+  }
   // Fail closed: released is true only when the lock was actually released by
   // this run's token/identity; a mismatched run leaves the lock held.
   let released = false;
@@ -644,8 +668,9 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
     blocked: true,
     cadence,
     missing,
-    record: Object.freeze({ ...fields, id: written.id, path: written.path }),
+    record,
     released,
+    written,
   });
 }
 

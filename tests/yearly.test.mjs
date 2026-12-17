@@ -535,3 +535,15 @@ test('a missing or incomplete reader letter is refused before any framework vers
   assert.match(section.text, /\S/);
   assert.match(section.nextYearFocus, /\S/);
 });
+
+test('the yearly builder requires a valid recordedAt timestamp (ADV-11)', () => {
+  for (const recordedAt of [undefined, null, '', 'not-a-time']) {
+    assert.throws(
+      () => artifact({ recordedAt }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `recordedAt=${JSON.stringify(recordedAt)} throws a TypeError`);
+        return true;
+      },
+    );
+  }
+});

@@ -951,3 +951,15 @@ test('invalid proxy index names produce bounded error messages that name a short
     }
   }
 });
+
+test('the monthly builder requires a valid recordedAt timestamp (ADV-11)', () => {
+  for (const recordedAt of [undefined, null, '', 'not-a-time']) {
+    assert.throws(
+      () => artifact({ recordedAt }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `recordedAt=${JSON.stringify(recordedAt)} throws a TypeError`);
+        return true;
+      },
+    );
+  }
+});

@@ -152,6 +152,7 @@ record(
       date: '2026-12-09',
       month: { start: value, end: '2026-12-31T23:59:59+08:00' },
       proxy: { indices: PROXY.proposeProxySet().indices },
+      recordedAt: '2026-12-09T12:00:00+08:00',
       modelRevision: { text: 'A recorded monthly model revision.', asOf: '2026-12-09T09:00:00+08:00', recordedAt: '2026-12-09T08:00:00+08:00' },
     }).sections['Regime check'].month,
 );
@@ -164,6 +165,7 @@ record(
       date: '2026-12-09',
       month: { start: value, end: '2026-12-31T23:59:59+08:00' },
       proxy: { indices: PROXY.proposeProxySet().indices },
+      recordedAt: '2026-12-09T12:00:00+08:00',
       modelRevision: { text: 'A recorded monthly model revision.', asOf: '2026-12-09T09:00:00+08:00', recordedAt: '2026-12-09T08:00:00+08:00' },
     }).sections['Regime check'].month,
 );
@@ -293,6 +295,7 @@ const PARSERS = {
       date: '2026-12-09',
       month: { start: value, end: '2026-12-31T23:59:59+08:00' },
       proxy: { indices: proposeProxySet().indices },
+      recordedAt: '2026-12-09T12:00:00+08:00',
       modelRevision: { text: 'A recorded monthly model revision.', asOf: '2026-12-09T09:00:00+08:00', recordedAt: '2026-12-09T08:00:00+08:00' },
     }),
   contract: (value) => toDeclaredZone(value),

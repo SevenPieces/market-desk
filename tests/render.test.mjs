@@ -722,12 +722,14 @@ function dailyRow(instrument) {
     priorClose: {
       value: 99,
       source: 'Example Market Data',
-      publicationTime: '2026-12-08T15:00:00+08:00',
+      publicationTime: '2026-12-08T14:00:00+08:00',
       asOf: '2026-12-08T15:00:00+08:00',
+      series: 'Example Market Data tape series',
     },
     normalRange: 2,
     normalRangeSource: 'Example Market Data',
     normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+    normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
   });
 }
 
@@ -1128,11 +1130,12 @@ test('a daily tape row with a non-string, empty or link-bearing status is refuse
 
 test('the daily Market summary states the derived change, prior close, series, bar and ratio, with dashes for unavailable rows (D7)', () => {
   const row = (overrides) => ({ ...overrides });
-  const prior = (value) => ({
+  const prior = (value, series) => ({
     value,
     source: 'Example Market Data',
-    publicationTime: '2026-12-08T15:00:00+08:00',
+    publicationTime: '2026-12-08T14:00:00+08:00',
     asOf: '2026-12-08T15:00:00+08:00',
+    series,
   });
   const rendered = renderArtifact(
     makeArtifact({
@@ -1140,19 +1143,21 @@ test('the daily Market summary states the derived change, prior close, series, b
         'S&P 500': row({
           status: 'open',
           value: 200,
-          priorClose: prior(140),
+          priorClose: prior(140, 'Example Market Data S&P 500 daily closes'),
           normalRange: 20,
           normalRangeSource: 'Example Market Data',
           normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+          normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
           series: 'Example Market Data S&P 500 daily closes',
         }),
         'Nasdaq 100': row({
           status: 'closed',
           lastClose: 150,
-          priorClose: prior(160),
+          priorClose: prior(160, 'Example Market Data Nasdaq 100 daily closes'),
           normalRange: 20,
           normalRangeSource: 'Example Market Data',
           normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+          normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
           series: 'Example Market Data Nasdaq 100 daily closes',
         }),
         copper: { status: 'unavailable' },
@@ -1198,9 +1203,11 @@ test('the daily Market summary states the derived change, prior close, series, b
   assert.match(sp['Prior close (source, as of)'], /140/, 'the prior close value is shown');
   assert.match(sp['Prior close (source, as of)'], /Example Market Data/, 'the prior close source is shown');
   assert.match(sp['Prior close (source, as of)'], /2026-12-08T15:00:00\+08:00|2026-12-08 15:00/, 'the prior close as-of is shown');
+  assert.match(sp['Prior close (source, as of)'], /2026-12-08T14:00:00\+08:00|2026-12-08 14:00/, 'the prior close publication time is shown');
   assert.match(sp['Normal-range bar (series, source, as of)'], /20/);
   assert.match(sp['Normal-range bar (series, source, as of)'], /Example Market Data S&P 500 daily closes/, 'the series is shown with the figure');
   assert.match(sp['Normal-range bar (series, source, as of)'], /2026-12-11T14:00:00\+08:00|2026-12-11 14:00/);
+  assert.match(sp['Normal-range bar (series, source, as of)'], /2026-12-11T13:00:00\+08:00|2026-12-11 13:00/, 'the bar publication time is shown');
   assert.match(sp['Normal-range ratio / moved (derived)'], /3(?:\.0+)?/, 'the ratio is change / range');
   assert.match(sp['Normal-range ratio / moved (derived)'], /\bmoved\b/);
   assert.doesNotMatch(sp['Normal-range ratio / moved (derived)'], /not moved/);
@@ -1282,7 +1289,7 @@ test('a selected item renders its derived context with a range position or last-
   for (const badContext of [
     undefined,
     {},
-    { label: 'S&P 500', level: 150, range: { window: '60-day', low: 100, high: 100 }, source: 'Example Market Data', publicationTime: '2026-12-09T15:00:00+08:00', asOf: '2026-12-09T15:00:00+08:00' },
+    { label: 'S&P 500', level: 150, range: { window: '60-day', low: 300, high: 100 }, source: 'Example Market Data', publicationTime: '2026-12-09T15:00:00+08:00', asOf: '2026-12-09T15:00:00+08:00' },
     { label: 'S&P 500', level: 150, range: { window: '60-day', low: 100, high: 300 }, source: '', publicationTime: '2026-12-09T15:00:00+08:00', asOf: '2026-12-09T15:00:00+08:00' },
     { label: 'Fed funds target upper bound', level: 4.5, changedAt: 'not-a-date', source: 'Federal Reserve', publicationTime: '2026-12-09T15:00:00+08:00', asOf: '2026-12-09T15:00:00+08:00' },
   ]) {
@@ -1298,22 +1305,24 @@ test('a selected item renders its derived context with a range position or last-
 });
 
 test('the daily Market summary states a conflict or a corroboration once per row (D6)', () => {
-  const prior = {
+  const priorFor = (series) => ({
     value: 140,
     source: 'Example Market Data',
-    publicationTime: '2026-12-08T15:00:00+08:00',
+    publicationTime: '2026-12-08T14:00:00+08:00',
     asOf: '2026-12-08T15:00:00+08:00',
-  };
+    series,
+  });
   const rendered = renderArtifact(
     makeArtifact({
       marketSummary: tapeSummaryRows({
         'S&P 500': {
           status: 'open',
           value: 200,
-          priorClose: prior,
+          priorClose: priorFor('Example Market Data S&P 500 daily closes'),
           normalRange: 20,
           normalRangeSource: 'Example Market Data',
           normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+          normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
           series: 'Example Market Data S&P 500 daily closes',
           conflict: {
             ambiguous: true,
@@ -1330,10 +1339,11 @@ test('the daily Market summary states a conflict or a corroboration once per row
         gold: {
           status: 'open',
           value: 200,
-          priorClose: prior,
+          priorClose: priorFor('Example Market Data gold daily closes'),
           normalRange: 20,
           normalRangeSource: 'Example Market Data',
           normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+          normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
           series: 'Example Market Data gold daily closes',
           conflict: {
             ambiguous: false,
@@ -1381,8 +1391,9 @@ test('conflict and corroboration labels are escaped and bounded (D6)', () => {
   const prior = {
     value: 140,
     source: 'Example Market Data',
-    publicationTime: '2026-12-08T15:00:00+08:00',
+    publicationTime: '2026-12-08T14:00:00+08:00',
     asOf: '2026-12-08T15:00:00+08:00',
+    series: 'Example Market Data S&P 500 daily closes',
   };
   const rowWith = (sourceValue) => ({
     status: 'open',
@@ -1391,6 +1402,7 @@ test('conflict and corroboration labels are escaped and bounded (D6)', () => {
     normalRange: 20,
     normalRangeSource: 'Example Market Data',
     normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
     series: 'Example Market Data S&P 500 daily closes',
     conflict: {
       ambiguous: true,
@@ -1523,4 +1535,99 @@ test('invalid cadence and carry deferred render errors are bounded (D7)', () => 
       return true;
     },
   );
+});
+
+test('flat and out-of-range item contexts render at/above/below, and a zero normal range renders a dash ratio (ADV-5)', () => {
+  const baseContext = {
+    label: 'S&P 500',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+  };
+  const contextLine = (context) => {
+    const rendered = renderArtifact(
+      makeArtifact({ items: [urlItem('https://example.com/a', { context })] }),
+    );
+    return rendered.markdown.split('\n').find((line) => /^- Context \(derived\):/.test(line));
+  };
+
+  const flatAt = contextLine({
+    ...baseContext,
+    level: 100,
+    range: { window: '60-day', low: 100, high: 100 },
+  });
+  assert.ok(flatAt, 'a flat range renders');
+  assert.match(flatAt, /\bat\b[^;]*range/i, 'a flat range at its level renders at the range');
+
+  const flatAbove = contextLine({
+    ...baseContext,
+    level: 150,
+    range: { window: '60-day', low: 100, high: 100 },
+  });
+  assert.match(flatAbove, /\babove\b[^;]*range/i, 'a flat range above its level renders above the range');
+
+  const flatBelow = contextLine({
+    ...baseContext,
+    level: 50,
+    range: { window: '60-day', low: 100, high: 100 },
+  });
+  assert.match(flatBelow, /\bbelow\b[^;]*range/i, 'a flat range below its level renders below the range');
+
+  const aboveRange = contextLine({
+    ...baseContext,
+    level: 400,
+    range: { window: '60-day', low: 100, high: 300 },
+  });
+  assert.match(aboveRange, /above/i, 'a level above the range is named above');
+  assert.match(aboveRange, /150(?:\.0+)?%/, 'the out-of-range position is shown with its percentage');
+
+  const belowRange = contextLine({
+    ...baseContext,
+    level: 0,
+    range: { window: '60-day', low: 100, high: 300 },
+  });
+  assert.match(belowRange, /below/i, 'a level below the range is named below');
+  assert.match(belowRange, /-?50(?:\.0+)?%/, 'the out-of-range position is shown with its percentage');
+
+  // A zero-width normal range row renders the ratio as a dash with the moved flag.
+  const series = 'Example Market Data policy rate series';
+  const zeroRow = (value) => ({
+    status: 'open',
+    value,
+    series,
+    priorClose: {
+      value: 4.5,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-08T14:00:00+08:00',
+      asOf: '2026-12-08T15:00:00+08:00',
+      series,
+    },
+    normalRange: 0,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+  });
+  const rendered = renderArtifact(
+    makeArtifact({
+      marketSummary: tapeSummaryRows({
+        'Fed funds target upper bound': zeroRow(4.5),
+      }),
+    }),
+  );
+  const lines = rendered.markdown.split('\n');
+  const header = lines.find(
+    (line) => line.startsWith('| Instrument |') && line.includes('Change (derived)'),
+  );
+  const headers = header.split('|').slice(1, -1).map((cell) => cell.trim());
+  const row = lines.find((line) => line.startsWith('| Fed funds target upper bound |'));
+  assert.ok(row, 'the zero-range row renders');
+  const cells = row.split('|').slice(1, -1).map((cell) => cell.trim());
+  const byName = Object.fromEntries(headers.map((heading, index) => [heading, cells[index]]));
+  assert.match(
+    byName['Normal-range ratio / moved (derived)'],
+    /—/,
+    'the ratio renders as a dash for a zero range',
+  );
+  assert.match(byName['Normal-range ratio / moved (derived)'], /not moved/);
+  assert.match(byName['Normal-range bar (series, source, as of)'], /^0\b/);
 });

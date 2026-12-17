@@ -189,7 +189,13 @@ function baseAdmission() {
  * successful explanation names the channel, at least one reacting actor and
  * contradicts no recorded move in the item's period.
  */
-export function reviewExplanation({ item, attempt, read = false }) {
+export function reviewExplanation({
+  item,
+  attempt,
+  read = false,
+  concepts = [],
+  conceptOrder = null,
+}) {
   const chain = item?.chain ?? [];
   const moves = item?.moves ?? [];
   const itemActors = item?.actors ?? [];
@@ -268,6 +274,18 @@ export function reviewExplanation({ item, attempt, read = false }) {
         ? 'contradicted'
         : 'successful';
 
+  if (concepts !== undefined && !Array.isArray(concepts)) {
+    throw new TypeError('reviewExplanation requires concepts to be an array of concept states');
+  }
+  // A successful explanation of an unadmitted concept is pending admission: it
+  // demonstrates only once the concept is admitted and queues no retry yet; the
+  // run records the pendingAdmission field on the item record (ADV-10).
+  const pendingConcept = conceptOrder ?? item?.conceptOrder ?? null;
+  const unadmitted =
+    pendingConcept !== null &&
+    pendingConcept !== undefined &&
+    !isAdmittedConcept(Array.isArray(concepts) ? concepts : [], pendingConcept);
+  const pendingAdmission = successful && unadmitted;
   return {
     itemId,
     itemState: uncompared ? (partlyRead ? 'read-unexplained' : 'unread') : 'explained',
@@ -283,6 +301,8 @@ export function reviewExplanation({ item, attempt, read = false }) {
     directionChecks,
     gaps,
     reTeachQueued: verdict === 'incomplete',
+    pendingAdmission,
+    pendingAdmissionConcept: pendingAdmission ? pendingConcept : null,
   };
 }
 
@@ -309,8 +329,11 @@ function retrySchedule(conceptOrder, now) {
   };
 }
 
-export function retryPlan({ conceptOrder, now, concepts = [] }) {
+export function retryPlan({ conceptOrder, now, concepts }) {
   assertSpineOrder(conceptOrder);
+  if (!Array.isArray(concepts)) {
+    throw new TypeError('retryPlan requires concepts to be an array of concept states');
+  }
   // A retry after an incomplete explanation exists only for an admitted
   // concept (FR-17, FR-19); an unadmitted concept queues no retry until
   // admitted. A failed prior-knowledge test keeps its retry per FR-20 (see
@@ -433,9 +456,12 @@ export function assessDemonstration({
   corrections = [],
   priorKnowledgePass = null,
   diagnosticPass = null,
-  concepts = [],
+  concepts,
 }) {
   assertSpineOrder(conceptOrder);
+  if (!Array.isArray(concepts)) {
+    throw new TypeError('assessDemonstration requires concepts to be an array of concept states');
+  }
   const successes = explanations.filter((explanation) => explanation.verdict === 'successful');
   const successCount = successes.length;
   const days = new Set(successes.map((explanation) => declaredDay(explanation.at)));
@@ -505,8 +531,11 @@ export function assessDemonstration({
  * The quarterly re-check (FR-19). A failed re-check reopens the concept and
  * schedules the FR-17 retry without revoking demonstrated dependants.
  */
-export function quarterlyRecheck({ conceptOrder, route, passed, at, concepts = [] }) {
+export function quarterlyRecheck({ conceptOrder, route, passed, at, concepts }) {
   assertSpineOrder(conceptOrder);
+  if (!Array.isArray(concepts)) {
+    throw new TypeError('quarterlyRecheck requires concepts to be an array of concept states');
+  }
   if (!isAdmittedConcept(concepts, conceptOrder)) {
     return Object.freeze({
       conceptOrder,

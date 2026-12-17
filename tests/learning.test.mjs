@@ -498,6 +498,7 @@ test('a correction is progress but does not demonstrate the concept', () => {
     corrections: [
       { at: `${NEXT_DAY}T10:00:00+08:00`, text: 'The channel was credit, not currency.' },
     ],
+    concepts: [{ order: 4, state: 'admitted' }],
   });
 
   assert.equal(result.progress, true);
@@ -679,6 +680,7 @@ test('a prior-knowledge pass demonstrates the concept without further explanatio
   const result = LEARNING.assessDemonstration({
     conceptOrder: 4,
     priorKnowledgePass: { at: `${DAY}T10:00:00+08:00`, demonstrated: true },
+    concepts: [{ order: 4, state: 'admitted' }],
   });
 
   assert.equal(result.demonstrated, true);
@@ -691,6 +693,7 @@ test('a first-run diagnostic pass demonstrates the concept', () => {
   const result = LEARNING.assessDemonstration({
     conceptOrder: 4,
     diagnosticPass: { at: `${DAY}T10:00:00+08:00`, demonstrated: true },
+    concepts: [{ order: 4, state: 'admitted' }],
   });
 
   assert.equal(result.demonstrated, true);
@@ -722,7 +725,11 @@ test('a false or failed prior-knowledge/diagnostic pass does not demonstrate (H-
   ];
 
   for (const [label, passes] of failed) {
-    const result = LEARNING.assessDemonstration({ conceptOrder: 4, ...passes });
+    const result = LEARNING.assessDemonstration({
+      conceptOrder: 4,
+      ...passes,
+      concepts: [{ order: 4, state: 'admitted' }],
+    });
     assert.equal(result.demonstrated, false, `${label} does not demonstrate`);
     assert.equal(result.route, null, `${label} has no route`);
     assert.equal(result.successCount, 0, `${label} has no successes`);
@@ -735,7 +742,11 @@ test('a true prior-knowledge or diagnostic pass still demonstrates with its rout
     ['diagnosticPass', 'diagnostic'],
   ]) {
     for (const pass of [true, { passed: true }, { demonstrated: true }]) {
-      const result = LEARNING.assessDemonstration({ conceptOrder: 4, [key]: pass });
+      const result = LEARNING.assessDemonstration({
+        conceptOrder: 4,
+        [key]: pass,
+        concepts: [{ order: 4, state: 'admitted' }],
+      });
       assert.equal(result.demonstrated, true, `${key}=${JSON.stringify(pass)} demonstrates`);
       assert.equal(result.route, route, `${key}=${JSON.stringify(pass)} has route ${route}`);
     }
@@ -750,7 +761,11 @@ test('a true prior-knowledge or diagnostic pass still demonstrates with its rout
     now: `${DAY}T10:00:00+08:00`,
   });
   assert.equal(passed.demonstrated, true);
-  const composed = LEARNING.assessDemonstration({ conceptOrder: 4, priorKnowledgePass: passed });
+  const composed = LEARNING.assessDemonstration({
+    conceptOrder: 4,
+    priorKnowledgePass: passed,
+    concepts: [{ order: 4, state: 'admitted' }],
+  });
   assert.equal(composed.demonstrated, true);
   assert.equal(composed.route, 'prior_knowledge');
 });
@@ -1101,7 +1116,7 @@ test('every spine order 1..12 still works across admission, attachment, deferral
 test('spine-bound demonstration and re-check entry points refuse an out-of-spine order (B-8)', () => {
   for (const order of [0, 13, 99]) {
     assert.throws(
-      () => LEARNING.assessDemonstration({ conceptOrder: order, explanations: [] }),
+      () => LEARNING.assessDemonstration({ conceptOrder: order, explanations: [], concepts: [] }),
       TypeError,
       `assessDemonstration refuses order ${order}`,
     );
@@ -1118,7 +1133,8 @@ test('spine-bound demonstration and re-check entry points refuse an out-of-spine
       `quarterlyRecheck refuses order ${order}`,
     );
     assert.throws(
-      () => LEARNING.retryPlan({ conceptOrder: order, now: `${DAY}T10:00:00+08:00` }),
+      () =>
+        LEARNING.retryPlan({ conceptOrder: order, now: `${DAY}T10:00:00+08:00`, concepts: [] }),
       TypeError,
       `retryPlan refuses order ${order}`,
     );
@@ -1269,4 +1285,73 @@ test('learning order validation errors stay bounded for a long conceptOrder (D5)
       );
     }
   }
+});
+
+test('learning helpers refuse a missing or non-array concepts list (ADV-10)', () => {
+  const validExplanations = [
+    { at: `${DAY}T10:00:00+08:00`, verdict: 'successful' },
+    { at: `${NEXT_DAY}T10:00:00+08:00`, verdict: 'successful' },
+  ];
+  const calls = [
+    ['retryPlan', (concepts) => LEARNING.retryPlan({ conceptOrder: 4, now: NOW, concepts })],
+    [
+      'assessDemonstration',
+      (concepts) =>
+        LEARNING.assessDemonstration({ conceptOrder: 4, explanations: validExplanations, concepts }),
+    ],
+    [
+      'quarterlyRecheck',
+      (concepts) =>
+        LEARNING.quarterlyRecheck({
+          conceptOrder: 4,
+          route: 'two_explanations',
+          passed: true,
+          at: '2027-04-01T10:00:00+08:00',
+          concepts,
+        }),
+    ],
+  ];
+  for (const [label, call] of calls) {
+    for (const bad of [undefined, null, 'admitted', {}, 4]) {
+      assert.throws(
+        () => call(bad),
+        (error) => {
+          assert.ok(error instanceof TypeError, `${label} with concepts=${JSON.stringify(bad)} throws a TypeError`);
+          return true;
+        },
+      );
+    }
+  }
+});
+
+test('a successful explanation of an unadmitted concept returns pending admission (ADV-10)', () => {
+  const unadmitted = LEARNING.reviewExplanation({
+    item: item({ conceptOrder: 4 }),
+    attempt: attempt(),
+    concepts: [],
+  });
+  assert.equal(unadmitted.successful, true);
+  assert.equal(unadmitted.pendingAdmission, true, 'the success is recorded as pending admission');
+  assert.equal(unadmitted.pendingAdmissionConcept, 4, 'the pending concept order is returned');
+  assert.equal(unadmitted.credit, true, 'the explanation itself is still successful');
+
+  const admitted = LEARNING.reviewExplanation({
+    item: item({ conceptOrder: 4 }),
+    attempt: attempt(),
+    concepts: [{ order: 4, state: 'admitted' }],
+  });
+  assert.equal(admitted.successful, true);
+  assert.equal(admitted.pendingAdmission, false);
+  assert.equal(admitted.pendingAdmissionConcept, null);
+
+  // A non-concept or unsuccessful review is not pending admission.
+  const noConcept = LEARNING.reviewExplanation({ item: item(), attempt: attempt(), concepts: [] });
+  assert.equal(noConcept.pendingAdmission, false);
+  const incomplete = LEARNING.reviewExplanation({
+    item: item({ conceptOrder: 4 }),
+    attempt: attempt({ channel: null }),
+    concepts: [],
+  });
+  assert.equal(incomplete.successful, false);
+  assert.equal(incomplete.pendingAdmission, false);
 });

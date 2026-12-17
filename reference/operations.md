@@ -27,8 +27,9 @@ Each cadence answers a question the others cannot, and no cadence repeats anothe
 
 A cadence begins when the reader asks rather than on a fixed schedule.
 On opening, the system states which cadences are due.
+The opening computes the asked-for due cadences with `requestedCadences({ due, asked })`, which validates both cadence lists and returns only the asked-for due cadences in the fixed daily-to-yearly order.
 Nothing is pushed and nothing runs unattended.
-The session is the reader's; a cadence that the reader does not ask for waits.
+The session is the reader's; a cadence that the reader does not ask for waits and remains due.
 
 ## When a cadence is due
 
@@ -46,16 +47,16 @@ The order is fixed, so a shorter cadence completes before the longer cadence tha
 
 ## Daily reference context and ambiguous market data
 
-The daily market summary states each open or closed row's level and reference context: the derived change from the prior close with the prior close's own source and as-of time, the derived normal-range ratio and moved flag, and the normal-range bar with one named public series supplying the quote and the bar and the bar's source and as-of. Derived figures are labelled derived. Each selected item states its current level and range position (60-day low–high, or 52-week where available) or a policy rate's level and last-change date, with source and as-of.
-When two public readings for an instrument differ in a way that could change whether it crossed its normal range, both readings are shown side by side with their sources and as-of times in a Conflict line, the row is marked ambiguous, and the row is held out from selection until the conflict is resolved; an item whose qualification depends on an ambiguous row is likewise held out per FR-30 with the gap stated. When the other reading does not change qualification, it is recorded as a Corroboration line.
+The daily market summary states each open or closed row's level and reference context: the derived change from the prior close with the prior close's own source, publication time and as-of time, the derived normal-range ratio and moved flag (a dash ratio when the normal range is zero, when any nonzero change is moved), and the normal-range bar with one named public series supplying the quote, the prior close and the bar and the bar's source, publication time and as-of. Derived figures are labelled derived. Each selected item states its current level and range position (60-day low–high, or 52-week where available) or a policy rate's level and last-change date, with source and as-of; the position text is `position <pct>%` inside the range, `above`/`below the <window> range (<pct>%)` outside it, and `at`/`above`/`below the range (flat <window>)` for a flat range.
+When two public readings for an instrument differ in a way that could change whether it crossed its normal range, both readings are shown side by side with their sources and as-of times in a Conflict line; a material conflict must be marked ambiguous, and selection uses `selectableTapeRows` so the ambiguous row is held out until the conflict is resolved; an item whose qualification depends on an ambiguous row is likewise held out per FR-30 with the gap stated. When the other reading does not change qualification, it is recorded as a Corroboration line.
 
 ## Weekly comparison provenance
 
-The weekly moved test applies the 9.8 daily normal range to each covered day's close-to-close change, using the covered days' changes from the daily records or public data; the week-over-week change is shown for context and does not drive the moved test. One named public series supplies each instrument's quote and its normal-range bar, and the bar's source and as-of time are recorded and shown with the figure.
+The weekly moved test applies the 9.8 daily normal range to each covered day's close-to-close change, using the covered days' changes from the daily records or public data; the week-over-week change is shown for context and does not drive the moved test. One named public series supplies each instrument's quote and its normal-range bar, and the bar's source and as-of time are recorded and shown with the figure. A row marked ambiguous is held out: it is excluded from the moved set and moved count and listed in the held-out array.
 
 ## Blocked cadence: missing reader-written input
 
-When the reader declines or skips a cadence's required reader-written text (the weekly reader account, the monthly model revision or the yearly letter to self), the run does not call the builder with empty text. It records an open `gap_record` in the record log with `gap: missing_reader_input`, the `cadence` and the `missing` input name, renders no artifact, leaves the completion marker unchanged and releases the run; the cadence remains due until the reader supplies the text. No record states that the reader wrote text that was not written, and no `model_revision`, `framework_version` or letter record is created.
+When the reader declines or skips a cadence's required reader-written text (the weekly reader account, the monthly model revision or the yearly letter to self), the run does not call the builder with empty text. It calls `blockCadence`, which requires a valid `now` timestamp and writes `createdAt` in the declared zone; records an open `gap_record` in the record log with `gap: missing_reader_input`, the `cadence` and the `missing` input name (reusing an existing open gap for the same cadence idempotently with `written: false`), renders no artifact, leaves the completion marker unchanged and releases the run; the cadence remains due until the reader supplies the text. No record states that the reader wrote text that was not written, and no `model_revision`, `framework_version` or letter record is created.
 
 ## Catch-up
 
