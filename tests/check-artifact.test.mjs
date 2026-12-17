@@ -2712,3 +2712,38 @@ test('figure tables without a Value column fail, while valid and supplementary t
   assert.equal(sourceNA.status, 1, 'a figure Value table with Source N/A fails');
   assert.match(sourceNA.stdout, /bare-figure \(source\)/);
 });
+
+test('figure-like tables without a Value column fail missing-value-column, while comparison tables are not figure tables (figure-like tables)', () => {
+  const sample = dailySample();
+  const block = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  assert.ok(sample.includes(block), 'the figure block exists');
+  const withTable = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+
+  const trendLike = runCheck(
+    withTable(
+      '| Figure | Direction | Regime label | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | up | neutral | 50% | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ),
+  );
+  assert.equal(trendLike.status, 1, 'a Figure + Direction/Regime/Base rate table without Value fails');
+  assert.match(trendLike.stdout, /bare-figure \(missing-value-column\)/);
+
+  const comparisonLike = runCheck(
+    withTable(
+      '| Figure | Previous | Current | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | 5090 | 5123.45 | 33.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ),
+  );
+  assert.equal(comparisonLike.status, 1, 'a Figure + Previous/Current/Change table without Value fails');
+  assert.match(comparisonLike.stdout, /bare-figure \(missing-value-column\)/);
+
+  const bareDash = runCheck(withTable('| Figure | Direction |', '| S&P 500 | — |'));
+  assert.equal(bareDash.status, 1, 'a bare Figure + Direction all-dash table fails');
+  assert.match(bareDash.stdout, /missing-value-column/);
+  assert.match(bareDash.stdout, /missing-attribution-columns/);
+
+  assertAccepted(runCheck(sample), 'valid figure tables still pass');
+});

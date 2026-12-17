@@ -1253,3 +1253,43 @@ test('a monthly trend table with real attribution renders and passes both gates,
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('monthly attributed trend and comparison tables are not mistaken for Value-less figure tables (monthly comparison tables)', () => {
+  const base = monthlyInput();
+  const content = artifact({
+    trend: {
+      ...base.trend,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-09T15:00:00+08:00',
+      asOf: '2026-12-09T15:00:00+08:00',
+      history: [
+        { series: 'S&P 500', month: '2026-11', value: 5090.0 },
+        { series: 'S&P 500', month: MONTH_KEY, value: 5123.45 },
+      ],
+      decisions: [],
+      expectations: [],
+    },
+  });
+  const rendered = renderArtifact(content);
+  for (const header of [
+    '| Dimension | Current | Previous | Change |',
+    '| Instrument | Previous | Current | Change |',
+    '| Series | Direction | Regime label | Shifted | Base rate |',
+  ]) {
+    assert.ok(rendered.markdown.includes(header), `the monthly carries the ${header} table`);
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-monthly-tables-'));
+  const htmlCli = fileURLToPath(new URL('../scripts/check-artifact-html.mjs', import.meta.url));
+  try {
+    const mdFile = path.join(dir, `${DATE}-monthly.md`);
+    const htmlFile = path.join(dir, `${DATE}-monthly.html`);
+    fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+    fs.writeFileSync(htmlFile, rendered.html, 'utf8');
+    const mdGate = spawnSync(process.execPath, [CLI_PATH, '--check', mdFile], { encoding: 'utf8' });
+    assert.equal(mdGate.status, 0, `the monthly attributed tables pass the Markdown gate:\n${mdGate.stdout}${mdGate.stderr}`);
+    const htmlGate = spawnSync(process.execPath, [htmlCli, '--check', htmlFile], { encoding: 'utf8' });
+    assert.equal(htmlGate.status, 0, `the monthly attributed tables pass the HTML gate:\n${htmlGate.stdout}${htmlGate.stderr}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

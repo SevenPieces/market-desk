@@ -622,7 +622,9 @@ function checkFigures(lines) {
       ) ||
       (String(headerCells[0] ?? '').trim().toLowerCase() === 'series' &&
         headerCells.some((cell) => /^direction(?:\b|\s|$)/i.test(cell)));
-    const valueOptionalTable = isComparisonTable || isTrendTable;
+    // Only non-Figure-headed narrative/comparison tables are value-optional;
+    // a table with an explicit Figure header always requires a Value column.
+    const valueOptionalTable = !hasFigureHeader && (isComparisonTable || isTrendTable);
     if (!hasValueColumn) {
       if ((hasFigureHeader || hasOtherFigureColumns) && !valueOptionalTable) {
         problems.push('bare-figure (missing-value-column)');
