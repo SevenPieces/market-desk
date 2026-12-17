@@ -510,3 +510,48 @@ test('requestedCadences returns only the asked due cadences in daily-to-yearly o
     );
   }
 });
+
+test('cadence validation errors stay bounded for long caller values (bounded errors)', () => {
+  const longString = 'x'.repeat(5000);
+  const longObject = { toString: () => 'y'.repeat(5000) };
+  const start = '2026-12-08T00:00:00+08:00';
+  const end = '2026-12-09T00:00:00+08:00';
+  const now = '2026-12-09T12:00:00+08:00';
+  const boundedTypeError = (fn, label) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 200, `${label}: message bounded (saw ${message.length} chars)`);
+      assert.ok(!/x{64,}/.test(message), `${label}: long string payload not echoed`);
+      assert.ok(!/y{64,}/.test(message), `${label}: long toString payload not echoed`);
+      return true;
+    });
+  };
+
+  for (const bad of [longString, longObject]) {
+    boundedTypeError(() => capWindow(bad, start, end), 'capWindow cadence');
+    boundedTypeError(() => isDue(bad, null, now), 'isDue cadence');
+    boundedTypeError(
+      () => advanceCompletionMarker({ cadence: bad, period: { end, uncovered: null } }),
+      'advanceCompletionMarker cadence',
+    );
+  }
+
+  for (const [label, fn] of [
+    ['capWindow', () => capWindow('hourly', start, end)],
+    ['isDue', () => isDue('hourly', null, now)],
+    [
+      'advanceCompletionMarker',
+      () => advanceCompletionMarker({ cadence: 'hourly', period: { end, uncovered: null } }),
+    ],
+  ]) {
+    assert.throws(
+      fn,
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        assert.match(String(error.message), /hourly/, `${label}: a short invalid cadence is named`);
+        return true;
+      },
+    );
+  }
+});

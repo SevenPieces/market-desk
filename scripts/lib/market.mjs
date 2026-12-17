@@ -102,7 +102,7 @@ function tierOf(item) {
   if (item.tier === TIERS.market || item.tier === TIERS.rule || item.tier === TIERS.explainer) {
     return item.tier;
   }
-  throw new TypeError(`an item carries one of the three tiers, saw ${String(item.tier)}`);
+  throw new TypeError(`an item carries one of the three tiers, saw ${boundedValue(item.tier)}`);
 }
 
 function compareItems(a, b) {
@@ -160,7 +160,7 @@ export function recurrence({ firstAppearanceAt, reportedAt, hasNewFacts = false 
 export function assignDomain({ actorDomain = null, domains = [] } = {}) {
   if (actorDomain !== null && actorDomain !== undefined) {
     if (!DOMAIN_IDS.includes(actorDomain)) {
-      throw new TypeError(`unknown domain: ${String(actorDomain)}`);
+      throw new TypeError(`unknown domain: ${boundedValue(actorDomain)}`);
     }
     return actorDomain;
   }
@@ -177,7 +177,7 @@ export function assignDomain({ actorDomain = null, domains = [] } = {}) {
 
 /** The items assigned to one domain, in input order; a quiet domain is empty. */
 export function itemsInDomain(items, domainId) {
-  if (!DOMAIN_IDS.includes(domainId)) throw new TypeError(`unknown domain: ${String(domainId)}`);
+  if (!DOMAIN_IDS.includes(domainId)) throw new TypeError(`unknown domain: ${boundedValue(domainId)}`);
   return Object.freeze(items.filter((item) => item.domain === domainId));
 }
 

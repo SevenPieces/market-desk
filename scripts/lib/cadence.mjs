@@ -28,6 +28,27 @@ function iso(ms) {
   return new Date(ms).toISOString();
 }
 
+/** A bounded, exception-safe rendering of a caller value for error messages. */
+function boundedValue(value, limit = 40) {
+  let text;
+  if (typeof value === 'string') text = value;
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = undefined;
+    }
+    if (text === undefined) {
+      try {
+        text = String(value);
+      } catch {
+        text = '[unprintable]';
+      }
+    }
+  }
+  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
+}
+
 function zonedDate(ms) {
   return new Date(ms + ZONE_OFFSET_MS);
 }
@@ -80,7 +101,7 @@ function unitStart(cadence, ms) {
     case 'yearly':
       return fromZoned(year, 0, 1, 0, 0, 0, 0);
     default:
-      throw new TypeError(`unknown cadence: ${String(cadence)}`);
+      throw new TypeError(`unknown cadence: ${boundedValue(cadence)}`);
   }
 }
 
@@ -97,7 +118,7 @@ function cappedStart(cadence, endMs) {
     case 'yearly':
       return addCalendarMonths(endMs, -12 * CATCH_UP_CAPS.yearly.count);
     default:
-      throw new TypeError(`unknown cadence: ${String(cadence)}`);
+      throw new TypeError(`unknown cadence: ${boundedValue(cadence)}`);
   }
 }
 
@@ -151,7 +172,7 @@ export function runPeriod({ cadence, now, marker, resumeFrom = null }) {
 }
 
 function isCadence(cadence) {
-  if (!CADENCES.includes(cadence)) throw new TypeError(`unknown cadence: ${String(cadence)}`);
+  if (!CADENCES.includes(cadence)) throw new TypeError(`unknown cadence: ${boundedValue(cadence)}`);
 }
 
 /**
@@ -210,6 +231,9 @@ export function requestedCadences(options) {
 }
 
 export function advanceCompletionMarker({ cadence, period }) {
+  if (!CADENCES.includes(cadence)) {
+    throw new TypeError(`unknown cadence: ${boundedValue(cadence)}`);
+  }
   return {
     cadence,
     marker: period.end,

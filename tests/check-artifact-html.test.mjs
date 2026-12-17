@@ -682,3 +682,90 @@ test('the daily example tape header and item context match the renderer and both
   assertPass(markdownResult, 'daily example Markdown gate');
   assertPass(runGate([path.join(EXAMPLES, 'sample-daily.html')]), 'daily example HTML gate');
 });
+
+test('every example daily row renders published and as-of context, matching between Markdown and HTML (ADV-4)', () => {
+  const decode = (text) =>
+    text
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'");
+
+  for (const base of ['sample-daily', 'sample-bilingual']) {
+    const markdown = fs.readFileSync(path.join(EXAMPLES, `${base}.md`), 'utf8');
+    const html = fs.readFileSync(path.join(EXAMPLES, `${base}.html`), 'utf8');
+    const lines = markdown.split('\n');
+    const headerAt = lines.findIndex(
+      (line) => line.startsWith('| Instrument |') && line.includes('Change (derived)'),
+    );
+    assert.ok(headerAt >= 0, `${base}: the tape header renders`);
+    const headers = lines[headerAt]
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    const statusAt = headers.indexOf('Status');
+    const priorAt = headers.findIndex((heading) => heading.startsWith('Prior close'));
+    const barAt = headers.findIndex((heading) => heading.startsWith('Normal-range bar'));
+    assert.ok(statusAt >= 0 && priorAt >= 0 && barAt >= 0, `${base}: context columns present`);
+
+    const markdownRows = [];
+    for (let index = headerAt + 2; index < lines.length && lines[index].startsWith('|'); index += 1) {
+      const cells = lines[index]
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim());
+      markdownRows.push(cells);
+      if (cells[statusAt] === 'open' || cells[statusAt] === 'closed') {
+        assert.match(cells[priorAt], /published/, `${base}: the prior cell states published`);
+        assert.match(cells[priorAt], /as of/, `${base}: the prior cell states as of`);
+        assert.match(cells[barAt], /published/, `${base}: the bar cell states published`);
+        assert.match(cells[barAt], /as of/, `${base}: the bar cell states as of`);
+      }
+    }
+    assert.ok(markdownRows.length > 0, `${base}: the tape rows render`);
+
+    const tables = html.match(/<table>[\s\S]*?<\/table>/g) ?? [];
+    const comparison = tables.find((block) => /Normal-range bar/.test(block) && /Prior close/.test(block));
+    assert.ok(comparison, `${base}: the HTML tape table renders`);
+    const htmlHeaders = [
+      ...comparison.match(/<thead><tr>([\s\S]*?)<\/tr><\/thead>/)[1].matchAll(/<th>([\s\S]*?)<\/th>/g),
+    ].map((match) => decode(match[1].trim()));
+    const htmlStatusAt = htmlHeaders.indexOf('Status');
+    const htmlPriorAt = htmlHeaders.findIndex((heading) => heading.startsWith('Prior close'));
+    const htmlBarAt = htmlHeaders.findIndex((heading) => heading.startsWith('Normal-range bar'));
+    const htmlRows = [
+      ...comparison.match(/<tbody>([\s\S]*?)<\/tbody>/)[1].matchAll(/<tr>([\s\S]*?)<\/tr>/g),
+    ].map((rowMatch) =>
+      [...rowMatch[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((cellMatch) => decode(cellMatch[1].trim())),
+    );
+    assert.equal(htmlRows.length, markdownRows.length, `${base}: Markdown and HTML row counts agree`);
+    for (let index = 0; index < markdownRows.length; index += 1) {
+      assert.equal(
+        htmlRows[index].length,
+        markdownRows[index].length,
+        `${base}: row ${index} column counts agree`,
+      );
+      if (htmlRows[index][htmlStatusAt] === 'open' || htmlRows[index][htmlStatusAt] === 'closed') {
+        assert.equal(
+          htmlRows[index][htmlPriorAt],
+          markdownRows[index][priorAt],
+          `${base}: the prior cell agrees between Markdown and HTML`,
+        );
+        assert.equal(
+          htmlRows[index][htmlBarAt],
+          markdownRows[index][barAt],
+          `${base}: the bar cell agrees between Markdown and HTML`,
+        );
+      }
+    }
+
+    assertPass(
+      spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', path.join(EXAMPLES, `${base}.md`)], {
+        encoding: 'utf8',
+      }),
+      `${base} Markdown gate`,
+    );
+    assertPass(runGate([path.join(EXAMPLES, `${base}.html`)]), `${base} HTML gate`);
+  }
+});

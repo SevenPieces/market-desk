@@ -52,7 +52,7 @@ When two public readings for an instrument differ in a way that could change whe
 
 ## Weekly comparison provenance
 
-The weekly moved test applies the 9.8 daily normal range to each covered day's close-to-close change, using the covered days' changes from the daily records or public data; the week-over-week change is shown for context and does not drive the moved test. One named public series supplies each instrument's quote and its normal-range bar, and the bar's source and as-of time are recorded and shown with the figure. A row marked ambiguous is held out: it is excluded from the moved set and moved count and listed in the held-out array.
+The weekly moved test applies the 9.8 daily normal range to each covered day's close-to-close change, using the covered days' changes from the daily records or public data; the week-over-week change is shown for context and does not drive the moved test. The covered days' close-to-close changes carry their declared calendar dates (one real covered day per change, in order, no repeats, within the covered week). One named public series supplies each instrument's current quote, its previous-week value and its normal-range bar; the previous value carries its own source, publication time and as-of time, its series must equal the current row's series, and the bar's source, publication time and as-of time are recorded and shown with the figure (per-vintage attribution, FR-1). A row marked ambiguous is held out: it is excluded from the moved set and moved count and listed in the held-out array.
 
 ## Blocked cadence: missing reader-written input
 

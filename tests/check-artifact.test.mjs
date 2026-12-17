@@ -1029,7 +1029,7 @@ test('the daily gate rejects a malformed conflict statement and accepts a stated
   }
 
   const stated =
-    '- Conflict: S&P 500 primary 200 — Example Market Data, as of 2026-12-09T15:00:00+08:00 vs 150 — Other Wire, as of 2026-12-09T15:00:00+08:00; marked ambiguous and held out from selection until resolved.';
+    '- Conflict: S&P 500 — primary 200 (Example Market Data, as of 2026-12-09T15:00:00+08:00) vs 150 (Other Wire, as of 2026-12-09T15:00:00+08:00); marked ambiguous and held out from selection until resolved.';
   assertAccepted(runCheck(insertInSummary(stated)), 'a fully stated conflict line passes');
 });
 
@@ -1090,4 +1090,114 @@ test('item-level corroboration does not trip the market-data conflict rule (D6)'
     ),
   );
   assertAccepted(statedCorroboration, 'a stated market-data Corroboration line passes');
+});
+
+test('the daily gate rejects calendar-invalid timestamps, weak context and bogus conflicts (ADV-6, ADV-7, ADV-8)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const headerLine = lines.find((line) => line.startsWith('| Instrument | Status | Value |'));
+  const headers = headerLine
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+  const at = {
+    status: headers.indexOf('Status'),
+    change: headers.indexOf('Change (derived)'),
+    prior: headers.findIndex((heading) => heading.startsWith('Prior close')),
+    ratio: headers.findIndex((heading) => heading.startsWith('Normal-range ratio')),
+    bar: headers.findIndex((heading) => heading.startsWith('Normal-range bar')),
+    source: headers.indexOf('Source'),
+    published: headers.indexOf('Published (Asia/Shanghai)'),
+    asOf: headers.indexOf('As of (Asia/Shanghai)'),
+  };
+  const mutateRow = (instrument, mutate) => {
+    const line = lines.find((candidate) => candidate.startsWith(`| ${instrument} |`));
+    assert.ok(line, `${instrument} row found`);
+    const cells = line
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    mutate(cells);
+    return sample.replace(line, `| ${cells.join(' | ')} |`);
+  };
+
+  // Calendar-invalid tape timestamps fail; valid ones pass (sample itself).
+  for (const [bad, index, label] of [
+    ['2026-02-30 09:00', at.published, 'published'],
+    ['2026-13-01', at.asOf, 'as of'],
+  ]) {
+    const result = runCheck(mutateRow('S&P 500', (cells) => { cells[index] = bad; }));
+    assert.equal(result.status, 1, `tape ${label} ${bad} fails the gate`);
+    assert.match(result.stdout, new RegExp(`daily-tape-attribution \\(${label}\\)`));
+  }
+
+  // Calendar-invalid item timestamp fails.
+  const badItem = sample.replace(
+    `- Published: ${DATE} 14:00 (Asia/Shanghai)`,
+    '- Published: 2026-02-30 09:00 (Asia/Shanghai)',
+  );
+  assert.notEqual(badItem, sample);
+  const itemResult = runCheck(badItem);
+  assert.equal(itemResult.status, 1, 'a calendar-invalid item timestamp fails the gate');
+  assert.match(itemResult.stdout, /daily-item-timestamp/);
+
+  // Blank change and blank ratio/moved cells fail daily-tape-context.
+  for (const [label, index, value] of [
+    ['blank change', at.change, ''],
+    ['blank ratio/moved', at.ratio, '—'],
+  ]) {
+    const result = runCheck(mutateRow('S&P 500', (cells) => { cells[index] = value; }));
+    assert.equal(result.status, 1, `${label} fails the gate`);
+    assert.match(result.stdout, /daily-tape-context/);
+  }
+
+  // Prior and bar cells missing published/as of fail daily-tape-context.
+  for (const [label, index, value] of [
+    ['prior without published/as of', at.prior, '5100 — Example Market Data'],
+    ['bar without published/as of', at.bar, '20 — Example Market Data S&P 500 daily closes — Example Market Data'],
+  ]) {
+    const result = runCheck(mutateRow('S&P 500', (cells) => { cells[index] = value; }));
+    assert.equal(result.status, 1, `${label} fails the gate`);
+    assert.match(result.stdout, /daily-tape-context/);
+  }
+
+  // An unavailable row carrying numeric context instead of dashes fails.
+  const numericContext = mutateRow('copper', (cells) => {
+    cells[at.change] = '9';
+    cells[at.prior] = '9 — X, published 2026-12-09 14:00, as of 2026-12-09 15:00';
+    cells[at.ratio] = '9 — moved';
+    cells[at.bar] = '9 — X — Y, published 2026-12-09 14:00, as of 2026-12-09 15:00';
+  });
+  const unavailableResult = runCheck(numericContext);
+  assert.equal(unavailableResult.status, 1, 'an unavailable row with numeric context fails the gate');
+  assert.match(unavailableResult.stdout, /daily-tape-context/);
+
+  // A minimal Context line lacking level/position/source/published fails.
+  const minimalContext = sample.replace(
+    /^- Context \(derived\):.*$/m,
+    '- Context (derived): something — whatever, as of 2026-12-09 15:00.',
+  );
+  assert.notEqual(minimalContext, sample);
+  const contextResult = runCheck(minimalContext);
+  assert.equal(contextResult.status, 1, 'a minimal Context line fails the gate');
+  assert.match(contextResult.stdout, /daily-item-context/);
+
+  // A bogus-instrument Conflict line fails; a tape-instrument one passes.
+  const insertInSummary = (extra) => sample.replace('\n## Selected items', `\n${extra}\n\n## Selected items`);
+  const bogus = runCheck(
+    insertInSummary(
+      '- Conflict: Bogus Index — 1 (X, as of 2026-12-09T15:00:00+08:00) vs 2 (Y, as of 2026-12-09T15:00:00+08:00); marked ambiguous and held out from selection until resolved.',
+    ),
+  );
+  assert.equal(bogus.status, 1, 'a conflict line for a non-tape instrument fails');
+  assert.match(bogus.stdout, /daily-conflict/);
+
+  const tapeConflict = runCheck(
+    insertInSummary(
+      '- Conflict: S&P 500 — primary 5123.45 (Example Market Data, as of 2026-12-09T15:00:00+08:00) vs 5000 (Other Wire, as of 2026-12-09T15:00:00+08:00); marked ambiguous and held out from selection until resolved.',
+    ),
+  );
+  assertAccepted(tapeConflict, 'a conflict line for a tape instrument passes');
+
+  assertAccepted(runCheck(sample), 'the valid daily sample passes');
 });

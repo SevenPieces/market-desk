@@ -632,3 +632,52 @@ test('a zero-width normal range builds a row and moves on any nonzero change (AD
   assert.equal(fallen.change, -0.25);
   assert.equal(fallen.moved, true, 'a negative nonzero change against a zero range is moved');
 });
+
+test('market validation errors stay bounded for long caller values (bounded errors)', () => {
+  const longString = 'x'.repeat(5000);
+  const longObject = { toString: () => 'y'.repeat(5000) };
+  const boundedTypeError = (fn, label) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 200, `${label}: message bounded (saw ${message.length} chars)`);
+      assert.ok(!/x{64,}/.test(message), `${label}: long string payload not echoed`);
+      assert.ok(!/y{64,}/.test(message), `${label}: long toString payload not echoed`);
+      return true;
+    });
+  };
+
+  for (const bad of [longString, longObject]) {
+    boundedTypeError(
+      () => rankItems([{ tier: bad, publicationTime: '2026-12-09T15:00:00+08:00' }]),
+      'rankItems item.tier',
+    );
+    boundedTypeError(() => assignDomain({ actorDomain: bad }), 'assignDomain actorDomain');
+    boundedTypeError(() => itemsInDomain([], bad), 'itemsInDomain domainId');
+  }
+
+  assert.throws(
+    () => rankItems([{ tier: 9, publicationTime: '2026-12-09T15:00:00+08:00' }]),
+    (error) => {
+      assert.ok(error instanceof TypeError);
+      assert.match(String(error.message), /\b9\b/, 'a short invalid tier is still named');
+      return true;
+    },
+  );
+  assert.throws(
+    () => assignDomain({ actorDomain: 'planetary' }),
+    (error) => {
+      assert.ok(error instanceof TypeError);
+      assert.match(String(error.message), /planetary/, 'a short invalid domain is still named');
+      return true;
+    },
+  );
+  assert.throws(
+    () => itemsInDomain([], 'planetary'),
+    (error) => {
+      assert.ok(error instanceof TypeError);
+      assert.match(String(error.message), /planetary/, 'a short invalid domain is still named');
+      return true;
+    },
+  );
+});

@@ -1306,8 +1306,13 @@ function weeklyGapLines(section) {
   return lines;
 }
 
-function normalRangeBarText(row) {
-  return `${showValue(row.normalRange)} — ${showValue(row.normalRangeSource)}, as of ${showValue(row.normalRangeAsOf)}`;
+function weeklyComparisonBarText(row) {
+  return `${showValue(row.normalRange)} — ${showValue(row.series)} — ${boundedLabel(showValue(row.normalRangeSource), 120)}, published ${boundedLabel(showValue(row.normalRangePublicationTime), 40)}, as of ${boundedLabel(showValue(row.normalRangeAsOf), 40)}`;
+}
+
+function weeklyPreviousCellText(row) {
+  if (!Number.isFinite(row.previousValue)) return showValue(row.previousValue);
+  return `${showValue(row.previousValue)} — ${boundedLabel(showValue(row.previousSource), 120)}, published ${boundedLabel(showValue(row.previousPublicationTime), 40)}, as of ${boundedLabel(showValue(row.previousAsOf), 40)}`;
 }
 
 function weeklyComparisonLines(section) {
@@ -1322,12 +1327,12 @@ function weeklyComparisonLines(section) {
       ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.rows.map((row) => [
         labelCell(row.instrument),
-        labelCell(showValue(row.previousValue)),
+        labelCell(weeklyPreviousCellText(row)),
         labelCell(showValue(row.currentValue)),
         labelCell(showValue(row.change)),
         labelCell(showValue(row.direction)),
         labelCell(showValue(row.series)),
-        labelCell(normalRangeBarText(row)),
+        labelCell(weeklyComparisonBarText(row)),
         showValue(row.driver),
         labelCell(showValue(row.source)),
         labelCell(showTime(row.publicationTime)),
@@ -1471,12 +1476,12 @@ function weeklyComparisonHtml(section) {
     ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     section.rows.map((row) => [
       row.instrument,
-      showValue(row.previousValue),
+      weeklyPreviousCellText(row),
       showValue(row.currentValue),
       showValue(row.change),
       showValue(row.direction),
       showValue(row.series),
-      normalRangeBarText(row),
+      weeklyComparisonBarText(row),
       showValue(row.driver),
       showValue(row.source),
       showTime(row.publicationTime),

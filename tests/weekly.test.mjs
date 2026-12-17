@@ -33,15 +33,19 @@
  *     items: [{ id, headline, domain, state: 'unread'|'read-unexplained'|'explained' }],
  *     tape: {
  *       current:  [{ instrument, value, driver, series, dailyChanges,
- *                   normalRange, normalRangeSource, normalRangeAsOf,
- *                   source, publicationTime, asOf }],
- *       previous: [{ instrument, value }],
+ *                   dailyChangeDates, normalRange, normalRangeSource,
+ *                   normalRangeAsOf, normalRangePublicationTime,
+ *                   source, publicationTime, asOf, ambiguous? }],
+ *       previous: [{ instrument, value, source, publicationTime, asOf, series }],
  *     },
  *     - `series` names the public series supplying the quote and the bar;
- *       `dailyChanges` is the covered days' close-to-close changes (numbers);
- *       `normalRangeSource` and `normalRangeAsOf` attribute the normal-range
- *       bar. All four are required and non-empty; a missing one throws a
- *       TypeError naming the instrument.
+ *       `dailyChanges` is the covered days' close-to-close changes (numbers)
+ *       and `dailyChangeDates` the matching covered calendar days (YYYY-MM-DD,
+ *       same length, within the covered week, no duplicates); the normal-range
+ *       bar carries source, as-of and publication time. All are required; a
+ *       missing, mismatched or invalid one throws a TypeError naming the
+ *       instrument. A previous row carries its own source, publication time,
+ *       as-of and the same series as the current row.
 
  *     account: {
  *       writtenWithoutArtifacts: true,
@@ -258,18 +262,18 @@ function weeklyInput(overrides = {}) {
     ],
     tape: {
       current: [
-        { instrument: 'S&P 500', value: 5123.45, driver: 'Asset prices', series: 'Example Market Data S&P 500 daily closes', dailyChanges: [30, 5], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
-        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks', series: 'Example Market Data gold daily closes', dailyChanges: [25, 5], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
-        { instrument: 'Nikkei 225', value: 39100.5, driver: 'Currency', series: 'Example Market Data Nikkei 225 daily closes', dailyChanges: [-210, -140], normalRange: 200, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
-        { instrument: 'US dollar index', value: 103.4, driver: 'Policy rates and money', series: 'Example Market Data dollar index daily closes', dailyChanges: [1.1, -0.1], normalRange: 0.8, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
-        { instrument: 'copper', value: 4.25, driver: 'Commodity supply shocks', series: 'Example Market Data copper daily closes', dailyChanges: [0.05, 0.01], normalRange: 0.1, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'S&P 500', value: 5123.45, driver: 'Asset prices', series: 'Example Market Data S&P 500 daily closes', dailyChanges: [30, 5], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks', series: 'Example Market Data gold daily closes', dailyChanges: [25, 5], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'Nikkei 225', value: 39100.5, driver: 'Currency', series: 'Example Market Data Nikkei 225 daily closes', dailyChanges: [-210, -140], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 200, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'US dollar index', value: 103.4, driver: 'Policy rates and money', series: 'Example Market Data dollar index daily closes', dailyChanges: [1.1, -0.1], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 0.8, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'copper', value: 4.25, driver: 'Commodity supply shocks', series: 'Example Market Data copper daily closes', dailyChanges: [0.05, 0.01], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 0.1, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
       ],
       previous: [
-        { instrument: 'S&P 500', value: 5090.0 },
-        { instrument: 'gold', value: 2620.0 },
-        { instrument: 'Nikkei 225', value: 39450.0 },
-        { instrument: 'US dollar index', value: 102.4 },
-        { instrument: 'copper', value: 4.2 },
+        { instrument: 'S&P 500', value: 5090.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' },
+        { instrument: 'gold', value: 2620.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes' },
+        { instrument: 'Nikkei 225', value: 39450.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data Nikkei 225 daily closes' },
+        { instrument: 'US dollar index', value: 102.4, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data dollar index daily closes' },
+        { instrument: 'copper', value: 4.2, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data copper daily closes' },
       ],
     },
     account: account(),
@@ -490,9 +494,9 @@ test('when no tape instrument moved, the score is null and the account states so
   const section = artifact({
     tape: {
       current: [
-        { instrument: 'S&P 500', value: 5091, driver: 'Asset prices', series: 'Example Market Data S&P 500 daily closes', dailyChanges: [1, 0.5], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'S&P 500', value: 5091, driver: 'Asset prices', series: 'Example Market Data S&P 500 daily closes', dailyChanges: [1, 0.5], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
       ],
-      previous: [{ instrument: 'S&P 500', value: 5090 }],
+      previous: [{ instrument: 'S&P 500', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' }],
     },
     account: { ...account(), explanations: [] },
   }).sections["Reader's unaided account"];
@@ -600,10 +604,10 @@ test('the week-over-week comparison attributes every numeric figure (A-2)', () =
             value: 5123.45,
             driver: 'Asset prices',
             series: 'Example Market Data S&P 500 daily closes',
-            dailyChanges: [5, 3],
+            dailyChanges: [5, 3], dailyChangeDates: ['2026-12-07', '2026-12-08'],
             normalRange: 20,
             normalRangeSource: 'Example Market Data',
-            normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+            normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
             source: 'Example Market Data',
             publicationTime: '2026-12-11T15:00:00+08:00',
             asOf: '2026-12-11T15:00:00+08:00',
@@ -613,18 +617,18 @@ test('the week-over-week comparison attributes every numeric figure (A-2)', () =
             value: 2650.4,
             driver: 'Commodity supply shocks',
             series: 'Example Market Data gold daily closes',
-            dailyChanges: [5, 3],
+            dailyChanges: [5, 3], dailyChangeDates: ['2026-12-07', '2026-12-08'],
             normalRange: 20,
             normalRangeSource: 'Example Market Data',
-            normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+            normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
             source: 'Example Market Data',
             publicationTime: '2026-12-11T15:00:00+08:00',
             asOf: '2026-12-11T15:00:00+08:00',
           },
         ],
         previous: [
-          { instrument: 'S&P 500', value: 5090.0 },
-          { instrument: 'gold', value: 2620.0 },
+          { instrument: 'S&P 500', value: 5090.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' },
+          { instrument: 'gold', value: 2620.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes' },
         ],
       },
     }),
@@ -667,16 +671,16 @@ test('run-supplied weekly comparison labels containing link syntax do not form M
             value: 5123.45,
             driver: 'Asset prices',
             series: 'Example Market Data S&P 500 daily closes',
-            dailyChanges: [5, 3],
+            dailyChanges: [5, 3], dailyChangeDates: ['2026-12-07', '2026-12-08'],
             normalRange: 20,
             normalRangeSource: 'Example Market Data',
-            normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+            normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
             source: injection,
             publicationTime: '2026-12-11T15:00:00+08:00',
             asOf: '2026-12-11T15:00:00+08:00',
           },
         ],
-        previous: [{ instrument: `S&P 500 ${injection}`, value: 5090.0 }],
+        previous: [{ instrument: `S&P 500 ${injection}`, value: 5090.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' }],
       },
     }),
   );
@@ -701,7 +705,7 @@ test("the weekly moved test uses each covered day's change, not the week-over-we
     series: 'Example Market Data S&P 500 daily closes',
     normalRange: 20,
     normalRangeSource: 'Example Market Data',
-    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
     source: 'Example Market Data',
     publicationTime: '2026-12-11T15:00:00+08:00',
     asOf: '2026-12-11T15:00:00+08:00',
@@ -709,19 +713,19 @@ test("the weekly moved test uses each covered day's change, not the week-over-we
   const result = artifact({
     tape: {
       current: [
-        { ...baseRow, instrument: 'S&P 500', value: 5110, dailyChanges: [25, -5] },
+        { ...baseRow, instrument: 'S&P 500', value: 5110, dailyChanges: [25, -5], dailyChangeDates: ['2026-12-07', '2026-12-08'] },
         {
           ...baseRow,
           instrument: 'gold',
           value: 5130,
           driver: 'Commodity supply shocks',
           series: 'Example Market Data gold daily closes',
-          dailyChanges: [18, -15, 20],
+          dailyChanges: [18, -15, 20], dailyChangeDates: ['2026-12-07', '2026-12-08', '2026-12-09'],
         },
       ],
       previous: [
-        { instrument: 'S&P 500', value: 5100 },
-        { instrument: 'gold', value: 5090 },
+        { instrument: 'S&P 500', value: 5100, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' },
+        { instrument: 'gold', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes' },
       ],
     },
     account: { ...account(), explanations: [] },
@@ -759,10 +763,10 @@ test('a weekly tape row missing series, dailyChanges or bar provenance is refuse
     value: 5123.45,
     driver: 'Asset prices',
     series: 'Example Market Data S&P 500 daily closes',
-    dailyChanges: [30, 5],
+    dailyChanges: [30, 5], dailyChangeDates: ['2026-12-07', '2026-12-08'],
     normalRange: 20,
     normalRangeSource: 'Example Market Data',
-    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
     source: 'Example Market Data',
     publicationTime: '2026-12-11T15:00:00+08:00',
     asOf: '2026-12-11T15:00:00+08:00',
@@ -781,7 +785,7 @@ test('a weekly tape row missing series, dailyChanges or bar provenance is refuse
       assert.throws(
         () =>
           artifact({
-            tape: { current: [row], previous: [{ instrument: 'S&P 500', value: 5090 }] },
+            tape: { current: [row], previous: [{ instrument: 'S&P 500', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' }] },
           }),
         (error) => {
           assert.ok(error instanceof TypeError, `${field}=${JSON.stringify(badValue)} throws a TypeError`);
@@ -796,8 +800,8 @@ test('a weekly tape row missing series, dailyChanges or bar provenance is refuse
   // covered day, so nothing moved, while the week-over-week change is shown.
   const emptyDays = artifact({
     tape: {
-      current: [{ ...base, dailyChanges: [] }],
-      previous: [{ instrument: 'S&P 500', value: 5090 }],
+      current: [{ ...base, dailyChanges: [], dailyChangeDates: [] }],
+      previous: [{ instrument: 'S&P 500', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' }],
     },
   }).sections['Week-over-week comparison'];
   const row = emptyDays.rows.find((entry) => entry.instrument === 'S&P 500');
@@ -816,16 +820,16 @@ test('the weekly comparison shows the series and the bar source and as-of with t
             value: 5123.45,
             driver: 'Asset prices',
             series: 'Example Market Data S&P 500 daily closes',
-            dailyChanges: [30, 5],
+            dailyChanges: [30, 5], dailyChangeDates: ['2026-12-07', '2026-12-08'],
             normalRange: 20,
             normalRangeSource: 'Example Range Authority',
-            normalRangeAsOf: '2026-12-11T13:30:00+08:00',
+            normalRangeAsOf: '2026-12-11T13:30:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
             source: 'Example Market Data',
             publicationTime: '2026-12-11T15:00:00+08:00',
             asOf: '2026-12-11T15:00:00+08:00',
           },
         ],
-        previous: [{ instrument: 'S&P 500', value: 5090 }],
+        previous: [{ instrument: 'S&P 500', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' }],
       },
     }),
   );
@@ -859,10 +863,10 @@ test('weekly comparison validation errors stay bounded for a long instrument nam
     value: 5123.45,
     driver: 'Asset prices',
     series: 'Example Market Data S&P 500 daily closes',
-    dailyChanges: [30, 5],
+    dailyChanges: [30, 5], dailyChangeDates: ['2026-12-07', '2026-12-08'],
     normalRange: 20,
     normalRangeSource: 'Example Market Data',
-    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
     source: 'Example Market Data',
     publicationTime: '2026-12-11T15:00:00+08:00',
     asOf: '2026-12-11T15:00:00+08:00',
@@ -901,7 +905,7 @@ test('weekly comparison validation errors stay bounded for a long instrument nam
   assert.throws(
     () =>
       artifact({
-        tape: { current: [normalRow], previous: [{ instrument: 'S&P 500', value: 5090 }] },
+        tape: { current: [normalRow], previous: [{ instrument: 'S&P 500', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' }] },
       }),
     (error) => {
       assert.ok(error instanceof TypeError);
@@ -996,10 +1000,10 @@ test('the weekly comparison holds ambiguous rows out of moved and lists them (AD
     value: 5110,
     driver: 'Asset prices',
     series: `Example Market Data ${instrument} daily closes`,
-    dailyChanges: [25, 5],
+    dailyChanges: [25, 5], dailyChangeDates: ['2026-12-07', '2026-12-08'],
     normalRange: 20,
     normalRangeSource: 'Example Market Data',
-    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
     source: 'Example Market Data',
     publicationTime: '2026-12-11T15:00:00+08:00',
     asOf: '2026-12-11T15:00:00+08:00',
@@ -1012,8 +1016,8 @@ test('the weekly comparison holds ambiguous rows out of moved and lists them (AD
         row('gold', { ambiguous: false, series: 'Example Market Data gold daily closes' }),
       ],
       previous: [
-        { instrument: 'S&P 500', value: 5090 },
-        { instrument: 'gold', value: 5090 },
+        { instrument: 'S&P 500', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' },
+        { instrument: 'gold', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes' },
       ],
     },
   });
@@ -1024,4 +1028,180 @@ test('the weekly comparison holds ambiguous rows out of moved and lists them (AD
   const accountSection = result.sections["Reader's unaided account"];
   assert.deepEqual(accountSection.moved, ['gold']);
   assert.equal(accountSection.movedCount, 1);
+});
+
+test('previous-week rows require attribution and the same series, and are rendered (ADV-3)', () => {
+  const current = (overrides = {}) => ({
+    instrument: 'S&P 500',
+    value: 5123.45,
+    driver: 'Asset prices',
+    series: 'Example Market Data S&P 500 daily closes',
+    dailyChanges: [30, 5],
+    dailyChangeDates: ['2026-12-07', '2026-12-08'],
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+    ...overrides,
+  });
+  const previous = (overrides = {}) => ({
+    instrument: 'S&P 500',
+    value: 5090,
+    source: 'Previous Wire',
+    publicationTime: '2026-12-04T10:00:00+08:00',
+    asOf: '2026-12-04T12:00:00+08:00',
+    series: 'Example Market Data S&P 500 daily closes',
+    ...overrides,
+  });
+  const namesInstrument = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+      assert.match(String(error.message), /S&P 500/, `${label}: names the instrument`);
+      return true;
+    });
+  };
+
+  for (const field of ['source', 'publicationTime', 'asOf', 'series']) {
+    const previousRow = previous();
+    delete previousRow[field];
+    namesInstrument(`previous without ${field}`, () =>
+      artifact({ tape: { current: [current()], previous: [previousRow] } }),
+    );
+  }
+  namesInstrument('mismatched previous series', () =>
+    artifact({
+      tape: { current: [current()], previous: [previous({ series: 'Another Series' })] },
+    }),
+  );
+  const noBarPublication = current();
+  delete noBarPublication.normalRangePublicationTime;
+  namesInstrument('current without normalRangePublicationTime', () =>
+    artifact({ tape: { current: [noBarPublication], previous: [previous()] } }),
+  );
+
+  const result = artifact({ tape: { current: [current()], previous: [previous()] } });
+  const row = result.sections['Week-over-week comparison'].rows[0];
+  assert.equal(row.previousSource, 'Previous Wire', 'the comparison row carries previousSource');
+  assert.equal(row.previousPublicationTime, '2026-12-04T10:00:00+08:00');
+  assert.equal(row.previousAsOf, '2026-12-04T12:00:00+08:00');
+  assert.deepEqual([...row.dailyChangeDates], ['2026-12-07', '2026-12-08']);
+
+  const rendered = renderArtifact(result);
+  for (const [label, text] of [
+    ['Markdown', rendered.markdown],
+    ['HTML', rendered.html],
+  ]) {
+    assert.ok(text.includes('Previous Wire'), `${label} shows the previous source`);
+    assert.match(text, /2026-12-04(?:T| )10:00/, `${label} shows the previous publication time`);
+    assert.match(text, /2026-12-04(?:T| )12:00/, `${label} shows the previous as-of`);
+    assert.match(text, /2026-12-11(?:T| )13:00/, `${label} shows the bar publication time`);
+  }
+});
+
+test('dailyChangeDates are required, matching and inside the covered week (ADV-9)', () => {
+  const currentRow = (overrides = {}) => ({
+    instrument: 'S&P 500',
+    value: 5123.45,
+    driver: 'Asset prices',
+    series: 'Example Market Data S&P 500 daily closes',
+    dailyChanges: [30, 5],
+    dailyChangeDates: ['2026-12-07', '2026-12-08'],
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+    ...overrides,
+  });
+  const previous = {
+    instrument: 'S&P 500',
+    value: 5090,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-04T15:00:00+08:00',
+    asOf: '2026-12-04T16:00:00+08:00',
+    series: 'Example Market Data S&P 500 daily closes',
+  };
+  const cases = [
+    ['missing dailyChangeDates', (row) => delete row.dailyChangeDates],
+    ['non-array dailyChangeDates', (row) => { row.dailyChangeDates = '2026-12-07'; }],
+    ['length mismatch', (row) => { row.dailyChangeDates = ['2026-12-07']; }],
+    ['invalid calendar day', (row) => { row.dailyChangeDates = ['2026-02-30', '2026-12-08']; }],
+    ['day outside the covered week', (row) => { row.dailyChangeDates = ['2026-11-30', '2026-12-08']; }],
+    ['duplicate day', (row) => { row.dailyChangeDates = ['2026-12-07', '2026-12-07']; }],
+  ];
+  for (const [label, mutate] of cases) {
+    const row = currentRow();
+    mutate(row);
+    assert.throws(
+      () => artifact({ tape: { current: [row], previous: [previous] } }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        assert.match(String(error.message), /S&P 500/, `${label}: names the instrument`);
+        return true;
+      },
+    );
+  }
+
+  const valid = artifact({ tape: { current: [currentRow()], previous: [previous] } });
+  assert.deepEqual(
+    [...valid.sections['Week-over-week comparison'].rows[0].dailyChangeDates],
+    ['2026-12-07', '2026-12-08'],
+    'the comparison row records dailyChangeDates',
+  );
+});
+
+test('the static gate rejects a weekly comparison row with blank provenance (ADV-6)', () => {
+  const rendered = renderArtifact(artifact());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-row-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    const lines = rendered.markdown.split('\n');
+    const headerAt = lines.findIndex((line) =>
+      /^\| Instrument \| Previous \| Current \|/.test(line),
+    );
+    assert.ok(headerAt >= 0, 'the weekly comparison table renders');
+    const headers = lines[headerAt]
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    const seriesAt = headers.findIndex((heading) => /^series$/i.test(heading));
+    const barAt = headers.findIndex((heading) => /^normal-range bar/i.test(heading));
+    assert.ok(seriesAt >= 0, 'the header carries Series');
+    assert.ok(barAt >= 0, 'the header carries Normal-range bar');
+    const rowAt = lines.findIndex(
+      (line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'),
+    );
+    assert.ok(rowAt > headerAt, 'the S&P 500 comparison row renders');
+
+    const blankCell = (index) => {
+      const cells = lines[rowAt]
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim());
+      cells[index] = '—';
+      const next = [...lines];
+      next[rowAt] = `| ${cells.join(' | ')} |`;
+      return next.join('\n');
+    };
+    for (const [label, index] of [
+      ['series', seriesAt],
+      ['bar', barAt],
+    ]) {
+      const result = check(blankCell(index));
+      assert.equal(result.status, 1, `a blank ${label} cell fails the weekly gate`);
+      assert.match(result.stdout, /weekly-comparison/, 'the gate reports a weekly comparison rule');
+    }
+    assert.equal(check(rendered.markdown).status, 0, 'the valid weekly passes the gate');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

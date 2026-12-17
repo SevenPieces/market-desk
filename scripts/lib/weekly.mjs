@@ -14,6 +14,7 @@
 import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { qualifies } from './market.mjs';
 import { createRecord } from './records.mjs';
+import { toMillis } from './time.mjs';
 
 /** The 9.8 calendar bodies whose scheduled releases and decisions the week lists, in 9.8 order. */
 export const WEEKLY_CALENDAR_BODIES = Object.freeze([
@@ -36,6 +37,27 @@ const DEEP_TREATMENT_PARTS = Object.freeze([
   'historicalParallel.description',
   'falsifier',
 ]);
+
+const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+/** The declared-zone calendar day (YYYY-MM-DD) of an instant. */
+function declaredDayOf(ms) {
+  return new Date(ms + ZONE_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+function isValidCalendarDate(text) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (match === null) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day
+  );
+}
 
 /** A bounded, exception-safe rendering of a caller value for error messages. */
 function boundedValue(value, limit = 40) {
@@ -177,12 +199,35 @@ function comparisonSection({ tape, week, previousWeek }) {
   const current = (Array.isArray(input.current) ? input.current : []).filter((row) => isObject(row));
   const previous = Array.isArray(input.previous) ? input.previous : [];
   const previousByInstrument = new Map(
-    previous.filter((row) => isObject(row)).map((row) => [row.instrument, row.value]),
+    previous.filter((row) => isObject(row)).map((row) => [row.instrument, row]),
   );
+  const weekStartDay = declaredDayOf(toMillis(isObject(week) ? week.start : null, 'week.start'));
+  const weekEndDay = declaredDayOf(toMillis(isObject(week) ? week.end : null, 'week.end'));
   const rows = current.map((row) => {
-    const previousValue = previousByInstrument.has(row.instrument)
-      ? previousByInstrument.get(row.instrument)
-      : null;
+    const where = `weekly comparison ${boundedValue(row.instrument)}`;
+    const previousRow = previousByInstrument.get(row.instrument);
+    const previousValue = previousRow === undefined ? null : (previousRow.value ?? null);
+    if (Number.isFinite(previousValue)) {
+      if (typeof previousRow.source !== 'string' || previousRow.source.trim().length === 0) {
+        throw new TypeError(`${where}: previous source must be non-empty text`);
+      }
+      if (
+        typeof previousRow.publicationTime !== 'string' ||
+        previousRow.publicationTime.trim().length === 0
+      ) {
+        throw new TypeError(`${where}: previous publicationTime must be non-empty text`);
+      }
+      if (typeof previousRow.asOf !== 'string' || previousRow.asOf.trim().length === 0) {
+        throw new TypeError(`${where}: previous asOf must be non-empty text`);
+      }
+      if (
+        typeof previousRow.series !== 'string' ||
+        previousRow.series.trim().length === 0 ||
+        previousRow.series !== row.series
+      ) {
+        throw new TypeError(`${where}: previous series must equal the current series`);
+      }
+    }
     const currentValue = row.value ?? null;
     let change = null;
     if (Number.isFinite(currentValue) && Number.isFinite(previousValue)) {
@@ -231,6 +276,14 @@ function comparisonSection({ tape, week, previousWeek }) {
           `weekly comparison ${boundedValue(row.instrument)}: normalRangeAsOf must be non-empty text`,
         );
       }
+      if (
+        typeof row.normalRangePublicationTime !== 'string' ||
+        row.normalRangePublicationTime.trim().length === 0
+      ) {
+        throw new TypeError(
+          `weekly comparison ${boundedValue(row.instrument)}: normalRangePublicationTime must be non-empty text`,
+        );
+      }
       dailyChanges = row.dailyChanges;
     } else if (row.dailyChanges !== undefined) {
       if (
@@ -242,6 +295,45 @@ function comparisonSection({ tape, week, previousWeek }) {
         );
       }
       dailyChanges = row.dailyChanges;
+    }
+    // Covered-day dates: one declared calendar day per daily change, in order,
+    // each a real day inside the covered week and not repeated (ADV-9).
+    if (!Array.isArray(row.dailyChangeDates)) {
+      throw new TypeError(`${where}: dailyChangeDates must be an array of declared days`);
+    }
+    if (row.dailyChangeDates.length !== dailyChanges.length) {
+      throw new TypeError(`${where}: dailyChangeDates must match dailyChanges in length`);
+    }
+    const seenDays = new Set();
+    for (const entry of row.dailyChangeDates) {
+      if (typeof entry !== 'string' || entry.trim().length === 0) {
+        throw new TypeError(`${where}: dailyChangeDates entries must be declared days`);
+      }
+      const textValue = entry.trim();
+      let day;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(textValue)) {
+        if (!isValidCalendarDate(textValue)) {
+          throw new TypeError(`${where}: dailyChangeDates entry is not a real calendar day`);
+        }
+        day = textValue;
+      } else {
+        let millis;
+        try {
+          millis = toMillis(textValue, 'dailyChangeDates');
+        } catch {
+          throw new TypeError(
+            `${where}: dailyChangeDates entry must be a declared day or ISO timestamp`,
+          );
+        }
+        day = declaredDayOf(millis);
+      }
+      if (day < weekStartDay || day > weekEndDay) {
+        throw new TypeError(`${where}: dailyChangeDates day must fall within the covered week`);
+      }
+      if (seenDays.has(day)) {
+        throw new TypeError(`${where}: dailyChangeDates must not repeat a day`);
+      }
+      seenDays.add(day);
     }
     const normalRange = typeof rawRange === 'number' && Number.isFinite(rawRange) ? rawRange : null;
     const moved =
@@ -259,10 +351,19 @@ function comparisonSection({ tape, week, previousWeek }) {
       direction,
       driver: row.driver ?? null,
       dailyChanges: Object.freeze([...dailyChanges]),
+      dailyChangeDates: Object.freeze([...row.dailyChangeDates]),
       series: typeof row.series === 'string' ? row.series : null,
       normalRange,
       normalRangeSource: typeof row.normalRangeSource === 'string' ? row.normalRangeSource : null,
+      normalRangePublicationTime:
+        typeof row.normalRangePublicationTime === 'string' ? row.normalRangePublicationTime : null,
       normalRangeAsOf: typeof row.normalRangeAsOf === 'string' ? row.normalRangeAsOf : null,
+      previousSource:
+        typeof previousRow?.source === 'string' ? previousRow.source : null,
+      previousPublicationTime:
+        typeof previousRow?.publicationTime === 'string' ? previousRow.publicationTime : null,
+      previousAsOf: typeof previousRow?.asOf === 'string' ? previousRow.asOf : null,
+      previousSeries: typeof previousRow?.series === 'string' ? previousRow.series : null,
       ambiguous,
       moved,
       source: row.source ?? null,
