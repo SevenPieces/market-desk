@@ -2137,3 +2137,20 @@ test('a rendered figure with a tiny value 1e-7 passes its own gate (ADV11-1)', (
   assert.ok(rendered.markdown.includes('1e-7'), 'the rendered figure shows the value');
   assert.equal(dailyGateAccepts(rendered.markdown), true, 'the rendered 1e-7 figure table passes the gate');
 });
+
+test('an over-limit render cadence is bounded with a length placeholder (ADV20-1)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  assert.throws(
+    () => renderArtifact({ cadence: long }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'long cadence throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'canary absent');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      assert.ok(message.includes(`[value of ${long.length} chars]`), `length placeholder (${message})`);
+      return true;
+    },
+  );
+});

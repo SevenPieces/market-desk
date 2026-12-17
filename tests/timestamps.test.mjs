@@ -408,3 +408,27 @@ test('the unlabelled timestamp error does not repeat the word "timestamp" (NEW-2
   }
   assert.match(String(labelled.message), /^invalid marker timestamp:/, 'a labelled call keeps the field');
 });
+
+test('toMillis refuses a hostile value with a bounded safe error (ADV20-2)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  const hostile = {
+    toString() {
+      throw new Error(long);
+    },
+    toJSON() {
+      throw new Error(long);
+    },
+  };
+  assert.throws(
+    () => toMillis(hostile, 'probe'),
+    (error) => {
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'canary absent');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      assert.ok(message.includes('[unprintable]'), `safe placeholder (${message})`);
+      return true;
+    },
+  );
+});

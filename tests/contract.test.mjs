@@ -288,3 +288,62 @@ test('toDeclaredZone and createFigure refuse hostile toString inputs with bounde
     }),
   );
 });
+
+test('over-limit values in toDeclaredZone and createFigure are bounded with a length placeholder, and hostile objects are safe (ADV20-1, ADV20-2)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  const bounded = (label, fn, expectPlaceholder) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      if (expectPlaceholder) {
+        assert.ok(message.includes(`[value of ${long.length} chars]`), `${label}: length placeholder (${message})`);
+      }
+      return true;
+    });
+  };
+  bounded('toDeclaredZone long', () => toDeclaredZone(long), true);
+  bounded(
+    'createFigure long publicationTime',
+    () =>
+      createFigure({
+        label: 'L',
+        value: 1,
+        unit: 'u',
+        source: 'Example Market Data',
+        publicationTime: long,
+        asOf: '2026-12-09T15:00:00+08:00',
+      }),
+    true,
+  );
+
+  const hostile = {
+    toString() {
+      throw new Error(long);
+    },
+    toJSON() {
+      throw new Error(long);
+    },
+  };
+  assert.throws(
+    () => toDeclaredZone(hostile),
+    (error) => {
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `hostile toDeclaredZone message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'hostile canary absent');
+      assert.ok(!/A{64}/.test(message), 'hostile no long payload run');
+      assert.ok(message === 'invalid timestamp: [unprintable]' || message === 'invalid timestamp: {}', `hostile message safe (${message})`);
+      return true;
+    },
+  );
+  assert.throws(
+    () => toDeclaredZone({}),
+    (error) => {
+      assert.equal(String(error.message), 'invalid timestamp: {}');
+      return true;
+    },
+  );
+});

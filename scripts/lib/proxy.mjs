@@ -73,11 +73,17 @@ const TRANSMISSION_CHANNELS = deepFreeze({
 
 /** A bounded, structure-safe rendering of a rejected name for an error message. */
 function displayName(value) {
-  const text = String(value ?? '')
+  let raw;
+  try {
+    raw = String(value ?? '');
+  } catch {
+    return '[unprintable]';
+  }
+  const text = raw
     .replace(/[\r\n\t]/g, ' ')
     .replace(/[<>\[\]!|]/g, '?')
     .trim();
-  return text.length <= 40 ? text : `${text.slice(0, 40)}…`;
+  return text.length <= 40 ? text : `[value of ${text.length} chars]`;
 }
 
 function assess(indices) {

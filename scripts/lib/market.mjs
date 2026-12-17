@@ -8,7 +8,7 @@
  */
 import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { isRealSource } from './source.mjs';
-import { isTimestamp, toMillis } from './time.mjs';
+import { boundedValue, isTimestamp, toMillis } from './time.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -188,26 +188,6 @@ function requireFinite(value, label) {
   }
 }
 
-/** A bounded, exception-safe rendering of a caller value for error messages. */
-function boundedValue(value, limit = 40) {
-  let text;
-  if (typeof value === 'string') text = value;
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      text = undefined;
-    }
-    if (text === undefined) {
-      try {
-        text = String(value);
-      } catch {
-        text = '[unprintable]';
-      }
-    }
-  }
-  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
-}
 
 function round(value, places = 6) {
   const factor = 10 ** places;

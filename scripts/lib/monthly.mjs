@@ -21,7 +21,7 @@ import {
   transmissionMap,
   validateProxySet,
 } from './proxy.mjs';
-import { isTimestamp, toMillis } from './time.mjs';
+import { boundedValue, isTimestamp, toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
@@ -34,26 +34,6 @@ const REGIME_DIMENSIONS = Object.freeze([
   Object.freeze({ dimension: 'Credit', key: 'credit' }),
 ]);
 
-/** A bounded, exception-safe rendering of a caller value for error messages. */
-function boundedValue(value, limit = 40) {
-  let text;
-  if (typeof value === 'string') text = value;
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      text = undefined;
-    }
-    if (text === undefined) {
-      try {
-        text = String(value);
-      } catch {
-        text = '[unprintable]';
-      }
-    }
-  }
-  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
-}
 
 function round(value, places = 6) {
   const factor = 10 ** places;

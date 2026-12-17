@@ -8,6 +8,7 @@
  * exposes no in-place edit path.
  */
 import { randomUUID } from 'node:crypto';
+import { boundedValue } from './time.mjs';
 
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object') return value;
@@ -122,26 +123,6 @@ export function normalizeClaimState(state) {
   return CLAIM_STATE_ALIASES[state] ?? state;
 }
 
-/** A bounded, exception-safe rendering of a caller value for error messages. */
-function boundedValue(value, limit = 40) {
-  let text;
-  if (typeof value === 'string') text = value;
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      text = undefined;
-    }
-    if (text === undefined) {
-      try {
-        text = String(value);
-      } catch {
-        text = '[unprintable]';
-      }
-    }
-  }
-  return text.length <= limit ? text : `[value of ${text.length} chars]`;
-}
 
 /**
  * Move a record to its next state. The result is a new frozen record with the

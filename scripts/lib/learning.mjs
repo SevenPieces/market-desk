@@ -13,7 +13,7 @@
  * introduced.
  */
 import { RETRY_SPACING, SPINE } from './parameters.mjs';
-import { isTimestamp, toMillis } from './time.mjs';
+import { boundedValue, isTimestamp, toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -36,25 +36,6 @@ const INTRODUCED_STATES = Object.freeze(['admitted', 'demonstrated', 'deferred']
  * twelve mechanisms. An order outside it is refused with a descriptive error
  * instead of being treated as a prerequisite-free or ungraded concept.
  */
-/** A bounded, exception-safe rendering of a caller value for error messages. */
-function boundedValue(value, limit = 40) {
-  if (Number.isInteger(value)) return String(value);
-  if (typeof value === 'string') return value.length <= limit ? value : `${value.slice(0, limit)}...`;
-  let text;
-  try {
-    text = JSON.stringify(value);
-  } catch {
-    text = undefined;
-  }
-  if (text === undefined) {
-    try {
-      text = String(value);
-    } catch {
-      text = '[unprintable]';
-    }
-  }
-  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
-}
 
 function assertSpineOrder(order) {
   if (!Number.isInteger(order) || order < 1 || order > SPINE.length) {

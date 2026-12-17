@@ -1800,20 +1800,26 @@ function checkWeeklyComparison(cadence, sections) {
   return problems;
 }
 
-/** Quarterly claim-record counts must be numbers and self-selected yes/no. */
+/**
+ * The quarterly Claim record section must carry exactly one canonical Recorded
+ * statement (any Markdown list marker or none, optional spaces before colons)
+ * with numeric counts and self-selected yes/no, and no other non-empty lines.
+ */
 function checkQuarterlyClaimRecord(cadence, sections) {
   if (cadence !== 'quarterly') return [];
   const section = sections.get('Claim record') ?? '';
-  for (const line of section.split('\n')) {
-    const trimmed = line.trim();
-    if (!/^-\s*Recorded:/i.test(trimmed)) continue;
-    if (
-      !/^-\s*Recorded:\s*\d+\s*;\s*accepted:\s*\d+\s*;\s*self-selected:\s*(?:yes|no)\.\s*$/i.test(
-        trimmed,
-      )
-    ) {
-      return ['quarterly-claim-record'];
-    }
+  const contentLines = section
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (contentLines.length !== 1) return ['quarterly-claim-record'];
+  const line = contentLines[0];
+  if (
+    !/^(?:(?:[-*+]|\d+\.)\s+)?Recorded\s*:\s*\d+\s*;\s*accepted\s*:\s*\d+\s*;\s*self-selected\s*:\s*(?:yes|no)\.$/.test(
+      line,
+    )
+  ) {
+    return ['quarterly-claim-record'];
   }
   return [];
 }

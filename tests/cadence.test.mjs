@@ -555,3 +555,20 @@ test('cadence validation errors stay bounded for long caller values (bounded err
     );
   }
 });
+
+test('over-limit cadence and period values are bounded with a length placeholder (ADV20-1)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  assert.throws(
+    () => advanceCompletionMarker({ cadence: long, period: '2026-12' }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'long cadence throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'canary absent');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      assert.ok(message.includes(`[value of ${long.length} chars]`), `length placeholder (${message})`);
+      return true;
+    },
+  );
+});

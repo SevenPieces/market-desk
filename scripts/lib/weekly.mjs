@@ -15,7 +15,7 @@ import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { qualifies } from './market.mjs';
 import { createRecord } from './records.mjs';
 import { isRealSource } from './source.mjs';
-import { isTimestamp, toMillis } from './time.mjs';
+import { boundedValue, isTimestamp, toMillis } from './time.mjs';
 
 /** The 9.8 calendar bodies whose scheduled releases and decisions the week lists, in 9.8 order. */
 export const WEEKLY_CALENDAR_BODIES = Object.freeze([
@@ -60,26 +60,6 @@ function isValidCalendarDate(text) {
   );
 }
 
-/** A bounded, exception-safe rendering of a caller value for error messages. */
-function boundedValue(value, limit = 40) {
-  let text;
-  if (typeof value === 'string') text = value;
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      text = undefined;
-    }
-    if (text === undefined) {
-      try {
-        text = String(value);
-      } catch {
-        text = '[unprintable]';
-      }
-    }
-  }
-  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
-}
 
 function round(value, places = 6) {
   const factor = 10 ** places;

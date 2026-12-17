@@ -1847,3 +1847,87 @@ test('a long unknown status class produces bounded HTML gate output (observation
   assert.ok(!/A{64}/.test(output), 'no 64-char payload run in gate output');
   assert.ok(output.length <= 500, `gate output bounded (${output.length})`);
 });
+
+test('hostile header objects in daily/weekly/monthly/quarterly/yearly render safely with bounded errors or placeholders (ADV20-2)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  const hostile = {
+    toString() {
+      throw new Error(long);
+    },
+    toJSON() {
+      throw new Error(long);
+    },
+  };
+  const weekly = buildWeeklyArtifact({
+    date: DATE,
+    week: { start: '2026-12-04T00:00:00+08:00', end: '2026-12-10T23:59:00+08:00' },
+    previousWeek: { start: '2026-11-27T00:00:00+08:00', end: '2026-12-03T23:59:00+08:00' },
+    recordedAt: `${DATE}T09:00:00+08:00`,
+    claims: [],
+    deepTreatment: null,
+    calendar: { retrieved: false, statement: 'The calendar could not be retrieved.' },
+    gaps: [],
+    items: [],
+    tape: { current: [], previous: [] },
+    account: {
+      writtenWithoutArtifacts: true,
+      explanations: [],
+      domainMechanisms: [],
+      whatWouldChangeMyMind: 'A week that contradicts this account would change my mind.',
+    },
+  });
+  const monthly = buildMonthlyArtifact({
+    date: DATE,
+    month: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    proxy: { indices: proposeProxySet().indices },
+    recordedAt: `${DATE}T09:00:00+08:00`,
+    modelRevision: {
+      text: 'I now think the policy rate stays higher for longer than I assumed last month.',
+      asOf: '2026-12-09T09:00:00+08:00',
+      recordedAt: '2026-12-09T09:05:00+08:00',
+    },
+  });
+  const quarterly = buildQuarterlyArtifact({
+    quarter: { start: '2026-10-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+  });
+  const yearly = buildYearlyArtifact({
+    date: DATE,
+    year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    recordedAt: `${DATE}T09:00:00+08:00`,
+    letter: {
+      text: 'Dear self, this year taught me to write the channel before the conclusion.',
+      nextYearFocus: 'Trace how a credit impulse reaches China property prices.',
+    },
+  });
+  const artifacts = {
+    daily: dailyArtifact(),
+    weekly: { ...weekly, cadence: 'weekly' },
+    monthly: { ...monthly, cadence: 'monthly' },
+    quarterly: { ...quarterly, cadence: 'quarterly' },
+    yearly: { ...yearly, cadence: 'yearly' },
+  };
+  for (const [cadence, artifact] of Object.entries(artifacts)) {
+    const withHostile = { ...artifact, date: hostile, timeZone: hostile, generatedAt: hostile, correctionDue: hostile };
+    let rendered = null;
+    let failure = null;
+    try {
+      rendered = renderArtifact(withHostile);
+    } catch (error) {
+      failure = error;
+    }
+    if (failure !== null) {
+      const message = String(failure.message);
+      assert.ok(message.length <= 300, `${cadence}: error bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${cadence}: canary absent from error`);
+      assert.ok(!/A{64}/.test(message), `${cadence}: no long payload run in error`);
+      assert.ok(message.includes('[unprintable]'), `${cadence}: safe placeholder in error (${message})`);
+    } else {
+      for (const part of [rendered.markdown, rendered.html]) {
+        assert.ok(!part.includes(canary), `${cadence}: canary absent from artifact`);
+        assert.ok(!/A{64}/.test(part), `${cadence}: no long payload run in artifact`);
+        assert.ok(part.includes('[unprintable]'), `${cadence}: safe placeholder in artifact`);
+      }
+    }
+  }
+});

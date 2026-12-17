@@ -873,3 +873,22 @@ test('spaced-initial NA variants stay refused by the source helpers and tapeRow 
     assert.equal(tapeRow(referenceRow({ source: good })).source, good, `tapeRow accepts ${JSON.stringify(good)}`);
   }
 });
+
+test('over-limit instrument, tier and actorDomain values are bounded with a length placeholder (ADV20-1)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  const bounded = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      assert.ok(message.includes(`[value of ${long.length} chars]`), `${label}: length placeholder (${message})`);
+      return true;
+    });
+  };
+  bounded('tapeRow instrument', () => tapeRow({ instrument: long }));
+  bounded('rankItems tier', () => rankItems([{ tier: long }]));
+  bounded('assignDomain actorDomain', () => assignDomain({ actorDomain: long }));
+});

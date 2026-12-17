@@ -15,27 +15,8 @@
  * label; guidance language is never used.
  */
 import { BASE_RATE, DOMAINS } from './parameters.mjs';
+import { boundedValue } from './time.mjs';
 
-/** A bounded, exception-safe rendering of a caller value for error messages. */
-function boundedValue(value, limit = 40) {
-  let text;
-  if (typeof value === 'string') text = value;
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      text = undefined;
-    }
-    if (text === undefined) {
-      try {
-        text = String(value);
-      } catch {
-        text = '[unprintable]';
-      }
-    }
-  }
-  return text.length <= limit ? text : `[value of ${text.length} chars]`;
-}
 
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object') return value;

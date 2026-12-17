@@ -27,13 +27,37 @@ function fractionToMillis(fraction) {
 }
 
 /**
- * A bounded rendering of an offending value, so a long or content-bearing
- * timestamp is named by a 40-character JSON prefix plus an ellipsis instead of
- * being echoed in full.
+ * A bounded, exception-safe rendering of a caller value for error messages:
+ * short text is shown exactly; an over-limit value is reduced to
+ * `[value of N chars]` so no payload prefix (secret/canary) is ever echoed;
+ * objects are JSON-stringified safely (`{}` for plain objects), throwing
+ * getters/toString/toJSON become `[unprintable]`.
  */
+export function boundedValue(value, limit = 40) {
+  let text;
+  if (typeof value === 'string') text = value;
+  else {
+    let serialized;
+    try {
+      serialized = JSON.stringify(value);
+    } catch {
+      return '[unprintable]';
+    }
+    if (serialized !== undefined) {
+      text = serialized;
+    } else {
+      try {
+        text = String(value);
+      } catch {
+        return '[unprintable]';
+      }
+    }
+  }
+  return text.length <= limit ? text : `[value of ${text.length} chars]`;
+}
+
 function describe(value, limit = 40) {
-  const text = typeof value === 'string' ? JSON.stringify(value) : String(value);
-  return text.length <= limit ? text : `${text.slice(0, limit)}…`;
+  return boundedValue(value, limit);
 }
 
 function invalid(label, value) {

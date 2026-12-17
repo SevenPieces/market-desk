@@ -14,7 +14,7 @@
  * day to the target month's last day instead of overflowing.
  */
 import { CATCH_UP_CAPS } from './parameters.mjs';
-import { toMillis } from './time.mjs';
+import { boundedValue, toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -28,26 +28,6 @@ function iso(ms) {
   return new Date(ms).toISOString();
 }
 
-/** A bounded, exception-safe rendering of a caller value for error messages. */
-function boundedValue(value, limit = 40) {
-  let text;
-  if (typeof value === 'string') text = value;
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      text = undefined;
-    }
-    if (text === undefined) {
-      try {
-        text = String(value);
-      } catch {
-        text = '[unprintable]';
-      }
-    }
-  }
-  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
-}
 
 function zonedDate(ms) {
   return new Date(ms + ZONE_OFFSET_MS);

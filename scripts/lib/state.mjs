@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { isTimestamp, toMillis } from './time.mjs';
+import { boundedValue, isTimestamp, toMillis } from './time.mjs';
 
 /** The environment variable that overrides the records directory. */
 export const RECORDS_DIR_ENV = 'MARKET_DESK_RECORDS_DIR';
@@ -52,10 +52,6 @@ function isPlainObject(value) {
 }
 
 /** A bounded rendering of an offending value: never echo unbounded content. */
-function boundedValue(value, limit = 40) {
-  const text = JSON.stringify(value) ?? String(value);
-  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
-}
 
 /**
  * Resolve the records directory. The environment override wins; otherwise the

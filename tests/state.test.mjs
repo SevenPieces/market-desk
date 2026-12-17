@@ -1317,3 +1317,24 @@ test('the pendingAdmission helper validates and round-trips the documented item 
   assert.deepEqual(stored.pendingAdmission, { conceptOrder: 4, at: '2026-12-09T10:00:00+08:00' });
   assert.equal(stored.pendingAdmission, field, 'the frozen pendingAdmission field round-trips');
 });
+
+test('blockCadence refuses a hostile cadence object with a bounded safe error (ADV20-2)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  const hostile = {
+    toJSON() {
+      throw new Error(long);
+    },
+  };
+  assert.throws(
+    () => STATE.blockCadence({ desk: null, run: null, cadence: hostile, now: NOW }),
+    (error) => {
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'canary absent');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      assert.ok(message.includes('[unprintable]'), `safe placeholder (${message})`);
+      return true;
+    },
+  );
+});

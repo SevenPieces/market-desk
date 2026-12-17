@@ -3937,3 +3937,31 @@ test('long heading and advice payloads are refused with bounded gate output (M-e
 
   assertAccepted(runCheck(sample), 'the ordinary sample passes');
 });
+
+test('the quarterly Claim record requires the canonical Recorded line (ADV20-3)', () => {
+  const file = fileURLToPath(new URL('../examples/sample-quarterly.md', import.meta.url));
+  const sample = fs.readFileSync(file, 'utf8');
+  const line = '- Recorded: 4; accepted: 3; self-selected: yes.';
+  assert.ok(sample.includes(line), 'the quarterly example carries the canonical line');
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  for (const [label, replacement] of [
+    ['asterisk bullet', `* Recorded: ${long}; accepted: 3; self-selected: maybe.`],
+    ['plus bullet', `+ Recorded: ${long}; accepted: 3; self-selected: yes.`],
+    ['no bullet', `Recorded: ${long}; accepted: 3; self-selected: yes.`],
+    ['space before colon', `- Recorded : ${long}; accepted: 3; self-selected: yes.`],
+    ['numbered', `1. Recorded: ${long}; accepted: 3; self-selected: yes.`],
+    ['removed line', null],
+  ]) {
+    const mutated = replacement === null ? sample.replace(`${line}\n`, '') : sample.replace(line, replacement);
+    assert.notEqual(mutated, sample, `${label}: fixture mutated`);
+    const result = runCheck(mutated);
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, /quarterly-claim-record/, `${label}: reports quarterly-claim-record`);
+  }
+  assertAccepted(runCheck(sample), 'the canonical quarterly sample passes');
+  assertAccepted(
+    runCheck(sample.replace(line, '- Recorded: 0; accepted: 0; self-selected: no.')),
+    'zero recorded and accepted passes',
+  );
+});

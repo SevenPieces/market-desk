@@ -8,6 +8,7 @@
  * network, no external asset and no I/O at render time.
  */
 import { DECLARED_TIME_ZONE, REQUIRED_SECTIONS, toDeclaredZone } from './contract.mjs';
+import { boundedValue } from './time.mjs';
 import { TAPE_INSTRUMENTS } from './parameters.mjs';
 import { containsPlaceholderToken, isRealSource, policyRateHeadIssue } from './source.mjs';
 
@@ -246,34 +247,12 @@ function dailyStatus(value) {
   const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
   if (!DAILY_STATUSES.has(normalized)) {
     throw new TypeError(
-      `daily market summary status must be open, closed or unavailable, saw ${JSON.stringify(
-        String(value ?? '').slice(0, 40),
-      )}`,
+      `daily market summary status must be open, closed or unavailable, saw ${boundedValue(value)}`,
     );
   }
   return normalized;
 }
 
-/** A bounded, exception-safe rendering of a caller value for error messages. */
-function boundedValue(value, limit = 40) {
-  let text;
-  if (typeof value === 'string') text = value;
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      text = undefined;
-    }
-    if (text === undefined) {
-      try {
-        text = String(value);
-      } catch {
-        text = '[unprintable]';
-      }
-    }
-  }
-  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
-}
 
 function renderRound(value, places = 6) {
   const factor = 10 ** places;
@@ -1010,13 +989,13 @@ function renderMonthlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Monthly — ${labelText(headerTimeText(date))}`,
+    `# Market Desk — Monthly — ${headerTimeMarkdown(date)}`,
     '',
     '- Cadence: monthly',
-    `- Date: ${labelText(headerTimeText(date))}`,
-    `- Time zone: ${labelText(headerLabelText(timeZone))}`,
-    `- Generated: ${labelText(headerTimeText(artifact.generatedAt ?? '—'))}`,
-    `- Correction due: ${labelText(headerTimeText(correctionDue))}`,
+    `- Date: ${headerTimeMarkdown(date)}`,
+    `- Time zone: ${headerLabelMarkdown(timeZone)}`,
+    `- Generated: ${headerTimeMarkdown(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${headerTimeMarkdown(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -1235,8 +1214,8 @@ ${correctionsHtml(artifact.corrections)}
     html,
     measures,
     fileNames: {
-      markdown: `${date}-monthly.md`,
-      html: `${date}-monthly.html`,
+      markdown: `${headerTimeText(date)}-monthly.md`,
+      html: `${headerTimeText(date)}-monthly.html`,
     },
   };
 }
@@ -1364,13 +1343,36 @@ function weeklyText(value, limit = 120) {
 }
 
 function headerTimeText(value) {
-  const text = showTime(value);
-  return text.length <= 40 ? text : `[${text.length} chars]`;
+  let text;
+  try {
+    text = showTime(value);
+  } catch {
+    return boundedValue(value, 40);
+  }
+  return boundedValue(text, 40);
 }
 
 function headerLabelText(value, limit = 120) {
-  const text = showValue(value);
-  return text.length <= limit ? text : `[${text.length} chars]`;
+  let text;
+  try {
+    text = showValue(value);
+  } catch {
+    return boundedValue(value, limit);
+  }
+  return boundedValue(text, limit);
+}
+
+function headerTextMarkdown(text) {
+  if (text === '[unprintable]' || /^\[value of \d+ chars\]$/.test(text)) return text;
+  return labelText(text);
+}
+
+function headerTimeMarkdown(value) {
+  return headerTextMarkdown(headerTimeText(value));
+}
+
+function headerLabelMarkdown(value, limit = 120) {
+  return headerTextMarkdown(headerLabelText(value, limit));
 }
 
 function weeklyTimeText(value) {
@@ -1746,13 +1748,13 @@ function renderWeeklyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Weekly — ${labelText(headerTimeText(date))}`,
+    `# Market Desk — Weekly — ${headerTimeMarkdown(date)}`,
     '',
     '- Cadence: weekly',
-    `- Date: ${labelText(headerTimeText(date))}`,
-    `- Time zone: ${labelText(headerLabelText(timeZone))}`,
-    `- Generated: ${labelText(headerTimeText(artifact.generatedAt ?? '—'))}`,
-    `- Correction due: ${labelText(headerTimeText(correctionDue))}`,
+    `- Date: ${headerTimeMarkdown(date)}`,
+    `- Time zone: ${headerLabelMarkdown(timeZone)}`,
+    `- Generated: ${headerTimeMarkdown(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${headerTimeMarkdown(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -1800,8 +1802,8 @@ ${correctionsHtml(artifact.corrections)}
     html,
     measures,
     fileNames: {
-      markdown: `${date}-weekly.md`,
-      html: `${date}-weekly.html`,
+      markdown: `${headerTimeText(date)}-weekly.md`,
+      html: `${headerTimeText(date)}-weekly.html`,
     },
   };
 }
@@ -2006,13 +2008,13 @@ function renderYearlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Yearly — ${labelText(headerTimeText(date))}`,
+    `# Market Desk — Yearly — ${headerTimeMarkdown(date)}`,
     '',
     '- Cadence: yearly',
-    `- Date: ${labelText(headerTimeText(date))}`,
-    `- Time zone: ${labelText(headerLabelText(timeZone))}`,
-    `- Generated: ${labelText(headerTimeText(artifact.generatedAt ?? '—'))}`,
-    `- Correction due: ${labelText(headerTimeText(correctionDue))}`,
+    `- Date: ${headerTimeMarkdown(date)}`,
+    `- Time zone: ${headerLabelMarkdown(timeZone)}`,
+    `- Generated: ${headerTimeMarkdown(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${headerTimeMarkdown(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -2065,8 +2067,8 @@ ${correctionsHtml(artifact.corrections)}
     html,
     measures,
     fileNames: {
-      markdown: `${date}-yearly.md`,
-      html: `${date}-yearly.html`,
+      markdown: `${headerTimeText(date)}-yearly.md`,
+      html: `${headerTimeText(date)}-yearly.html`,
     },
   };
 }
@@ -2385,13 +2387,13 @@ function renderQuarterlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Quarterly — ${labelText(headerTimeText(date))}`,
+    `# Market Desk — Quarterly — ${headerTimeMarkdown(date)}`,
     '',
     '- Cadence: quarterly',
-    `- Date: ${labelText(headerTimeText(date))}`,
-    `- Time zone: ${labelText(headerLabelText(timeZone))}`,
-    `- Generated: ${labelText(headerTimeText(artifact.generatedAt ?? '—'))}`,
-    `- Correction due: ${labelText(headerTimeText(correctionDue))}`,
+    `- Date: ${headerTimeMarkdown(date)}`,
+    `- Time zone: ${headerLabelMarkdown(timeZone)}`,
+    `- Generated: ${headerTimeMarkdown(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${headerTimeMarkdown(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -2444,8 +2446,8 @@ ${correctionsHtml(artifact.corrections)}
     html,
     measures,
     fileNames: {
-      markdown: `${date}-quarterly.md`,
-      html: `${date}-quarterly.html`,
+      markdown: `${headerTimeText(date)}-quarterly.md`,
+      html: `${headerTimeText(date)}-quarterly.html`,
     },
   };
 }
@@ -2535,13 +2537,13 @@ export function renderArtifact(artifact = {}) {
   const measures = instrumentNames;
 
   const markdownLines = [
-    `# Market Desk — Daily — ${labelText(headerTimeText(date))}`,
+    `# Market Desk — Daily — ${headerTimeMarkdown(date)}`,
     '',
     '- Cadence: daily',
-    `- Date: ${labelText(headerTimeText(date))}`,
-    `- Time zone: ${labelText(headerLabelText(timeZone))}`,
-    `- Generated: ${labelText(headerTimeText(artifact.generatedAt ?? '—'))}`,
-    `- Correction due: ${Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? labelText(headerTimeText(date)) : 'none'}`,
+    `- Date: ${headerTimeMarkdown(date)}`,
+    `- Time zone: ${headerLabelMarkdown(timeZone)}`,
+    `- Generated: ${headerTimeMarkdown(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? headerTimeMarkdown(date) : 'none'}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
     '',
@@ -2749,8 +2751,8 @@ ${correctionsHtml(artifact.corrections)}
     html,
     measures,
     fileNames: {
-      markdown: `${date}-daily.md`,
-      html: `${date}-daily.html`,
+      markdown: `${headerTimeText(date)}-daily.md`,
+      html: `${headerTimeText(date)}-daily.html`,
     },
   };
 }
