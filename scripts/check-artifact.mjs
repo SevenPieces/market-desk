@@ -555,9 +555,6 @@ function checkFigures(lines) {
     const asOfAt = findColumn(/^as of(?:\s*\([^)]*\))?$/i, 'as of');
     const valueAt = findColumn(/^value(?:\s*\([^)]*\))?$/i, 'value');
     const unitAt = findColumn(/^unit(?:\s*\([^)]*\))?$/i, 'unit');
-    const isTapeTable =
-      String(header[0] ?? '').trim().toLowerCase() === 'instrument' &&
-      header.some((cell) => /normal-range\s+bar/i.test(String(cell ?? '')));
     if (sourceAt < 0 || publishedAt < 0 || asOfAt < 0) {
       problems.push('bare-figure (missing-attribution-columns)');
       continue;
@@ -568,10 +565,9 @@ function checkFigures(lines) {
       if (!cells.some((cell) => isNumericCell(cell))) continue;
       const status = statusAt >= 0 ? (cells[statusAt] ?? '').trim().toLowerCase() : '';
       if (status === 'unavailable') {
-        // The daily tape's unavailable rows are validated by the tape rules;
-        // in a figure table an unavailable status only skips attribution checks
-        // when value, unit, source, published and as-of are all dash or blank.
-        if (isTapeTable) continue;
+        // For every unavailable row (tape-shaped or figure) attribution checks
+        // skip only when value, unit, source, published and as-of are all dash
+        // or blank; otherwise the normal checks apply.
         const blankOrDash = (index) => {
           if (index < 0) return true;
           const cell = String(cells[index] ?? '').trim();

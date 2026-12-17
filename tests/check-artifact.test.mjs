@@ -2132,3 +2132,46 @@ test('an unavailable status column never exempts figure attribution, and refused
   assert.equal(numericValue.status, 1, 'a numeric value on an unavailable tape row fails');
   assert.match(numericValue.stdout, /daily-tape-value|unavailable/);
 });
+
+test('a tape-shaped table under an item or in Market summary still requires real figure attribution (tape-shaped tables)', () => {
+  const sample = dailySample();
+  const header = TAPE_MARKDOWN_HEADER;
+  const sep = `|${'---|'.repeat(10)}`;
+  const row = (source, published, asOf, value = '4.2') =>
+    `| S&P 500 | unavailable | ${value} | — | — | — | — | ${source} | ${published} | ${asOf} |`;
+  const table = (r) => `${header}\n${sep}\n${r}`;
+  const underItem = (r) => sample.replace('\n### 2.', `\n${table(r)}\n### 2.`);
+
+  for (const source of ['N/A', 'not recorded', '']) {
+    const result = runCheck(underItem(row(source, '2026-12-09 15:00', '2026-12-09 15:00')));
+    assert.equal(result.status, 1, `item tape-shaped table with Source "${source}" fails`);
+    assert.match(result.stdout, /bare-figure \(source\)/);
+  }
+  const blankPublished = runCheck(underItem(row('Example Market Data', '', '2026-12-09 15:00')));
+  assert.equal(blankPublished.status, 1, 'item tape-shaped table with blank Published fails');
+  assert.match(blankPublished.stdout, /bare-figure \(published\)/);
+  const blankAsOf = runCheck(underItem(row('Example Market Data', '2026-12-09 15:00', '')));
+  assert.equal(blankAsOf.status, 1, 'item tape-shaped table with blank As of fails');
+  assert.match(blankAsOf.stdout, /bare-figure \(as of\)/);
+
+  // The same tape-shaped table appended in Market summary fails too.
+  const inSummary = sample.replace(
+    '\n## Selected items',
+    `\n${table(row('N/A', '2026-12-09 15:00', '2026-12-09 15:00'))}\n\n## Selected items`,
+  );
+  const summaryResult = runCheck(inSummary);
+  assert.equal(summaryResult.status, 1, 'a tape-shaped table in Market summary with N/A source fails');
+  assert.match(summaryResult.stdout, /bare-figure|daily-tape|source/i);
+
+  // Genuine all-dash daily tape unavailable row passes; numeric-value unavailable row fails.
+  assertAccepted(runCheck(sample), 'the genuine all-dash unavailable tape row passes');
+  const lines = sample.split('\n');
+  const copperLine = lines.find((line) => line.startsWith('| copper | unavailable |'));
+  const headers = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const valueAt = headers.indexOf('Value');
+  const cells = copperLine.split('|').slice(1, -1).map((c) => c.trim());
+  cells[valueAt] = '4.2';
+  const numeric = runCheck(sample.replace(copperLine, `| ${cells.join(' | ')} |`));
+  assert.equal(numeric.status, 1, 'a numeric value unavailable tape row fails');
+  assert.match(numeric.stdout, /daily-tape-value/);
+});
