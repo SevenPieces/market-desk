@@ -3238,3 +3238,162 @@ test('daily Conflict readings accept valid numeric forms and refuse placeholders
   }
   assertAccepted(runCheck(sample), 'the ordinary daily sample is unchanged');
 });
+
+test('comparison and mixed figure/comparison tables validate values and attribution together (ADV13-1)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const comparison = (current, previous = '4.75', change = '-0.25', source = 'Example Market Data', published = '2026-12-09 15:00', asOf = '2026-12-09 15:00') =>
+    `| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| Policy stance | ${current} | ${previous} | ${change} | ${source} | ${published} | ${asOf} |`;
+
+  const dashBanana = runCheck(append(comparison('banana', '4.75', '-0.25', '—', '—', '—')));
+  assert.equal(dashBanana.status, 1, 'banana Current with dash attribution fails');
+  assert.match(dashBanana.stdout, /bare-figure \(value\)/);
+  assert.match(dashBanana.stdout, /bare-figure \(source\)/);
+  assert.match(dashBanana.stdout, /bare-figure \(published\)/);
+  assert.match(dashBanana.stdout, /bare-figure \(as of\)/);
+
+  const allBanana = runCheck(append(comparison('banana', 'banana', 'banana', '—', '—', '—')));
+  assert.equal(allBanana.status, 1, 'all-banana comparison with dash attribution fails');
+  assert.match(allBanana.stdout, /bare-figure \(value\)/);
+
+  const noAttribution = runCheck(append('| Dimension | Current | Previous | Change |\n|---|---|---|---|\n| Policy stance | banana | banana | banana |'));
+  assert.equal(noAttribution.status, 1, 'all-banana comparison without attribution fails');
+  assert.match(noAttribution.stdout, /bare-figure \(missing-attribution-columns\)/);
+
+  const mixedDashValue = runCheck(
+    append('| Figure | Value | Current | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|\n| S&P 500 | — | banana | — | — | — |'),
+  );
+  assert.equal(mixedDashValue.status, 1, 'Figure|Value|Current with Value dash and Current banana fails');
+  assert.match(mixedDashValue.stdout, /bare-figure \(value\)/);
+
+  assertAccepted(
+    runCheck(append('| Figure | Value | Current | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|\n| S&P 500 | — | 5 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |')),
+    'Figure|Value|Current with Value dash and numeric Current + valid attribution passes',
+  );
+
+  const instrumentValueCurrent = runCheck(
+    append('| Instrument | Value | Current | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| S&P 500 | 5123.45 | banana | 0.5 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'),
+  );
+  assert.equal(instrumentValueCurrent.status, 1, 'non-Figure Instrument|Value|Current|Change with banana Current fails');
+  assert.match(instrumentValueCurrent.stdout, /bare-figure \(value\)/);
+
+  assertAccepted(runCheck(append(comparison('4.5'))), 'a valid comparison control still passes');
+  assertAccepted(runCheck(sample), 'the ordinary sample is unchanged');
+});
+
+
+test('unavailable figure rows with Direction/Base rate/Reading or comparison columns stay all-dash (ADV13-2)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const row = (header, cells) => {
+    const cols = header.split('|').length - 2;
+    return `${header}\n|${'---|'.repeat(cols)}\n| ${cells.join(' | ')} |`;
+  };
+  for (const [label, header, cells] of [
+    [
+      'unavailable with Direction up',
+      '| Figure | Status | Value | Direction | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['S&P 500', 'unavailable', '—', 'up', '—', '—', '—'],
+    ],
+    [
+      'unavailable with Base rate 50%',
+      '| Figure | Status | Value | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['S&P 500', 'unavailable', '—', '50%', '—', '—', '—'],
+    ],
+    [
+      'unavailable with Reading 5',
+      '| Figure | Status | Value | Reading | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['S&P 500', 'unavailable', '—', '5', '—', '—', '—'],
+    ],
+  ]) {
+    const result = runCheck(append(row(header, cells)));
+    assert.equal(result.status, 1, `${label}: fails`);
+    assert.match(result.stdout, /bare-figure \(unavailable\)/);
+  }
+  assertAccepted(
+    runCheck(
+      append(
+        row(
+          '| Figure | Status | Value | Direction | Base rate | Reading | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+          ['S&P 500', 'unavailable', '—', '—', '—', '—', '—', '—', '—'],
+        ),
+      ),
+    ),
+    'the all-dash unavailable row passes',
+  );
+  const comparisonBanana = runCheck(
+    append(
+      `| Figure | Status | Value | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|---|---|\n| S&P 500 | unavailable | — | banana | — | — | — | — | — |`,
+    ),
+  );
+  assert.equal(comparisonBanana.status, 1, 'unavailable comparison row with banana Current fails');
+  assert.match(comparisonBanana.stdout, /bare-figure \(value\)|bare-figure \(unavailable\)/);
+});
+
+test('overflowing numeric magnitudes are refused everywhere while finite forms pass (ADV13-3)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const block = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  const withFigureValue = (value) =>
+    sample.replace(block, `| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | ${value} | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`);
+
+  for (const overflow of ['1e309', '1e999', '-1e309']) {
+    const figure = runCheck(withFigureValue(overflow));
+    assert.equal(figure.status, 1, `figure Value ${overflow} fails`);
+    assert.match(figure.stdout, /bare-figure \(value\)/);
+    const comparison = runCheck(
+      append(
+        `| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| Policy stance | ${overflow} | 4.75 | -0.25 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`,
+      ),
+    );
+    assert.equal(comparison.status, 1, `comparison Current ${overflow} fails`);
+    assert.match(comparison.stdout, /bare-figure \(value\)/);
+  }
+
+  const lines = sample.split('\n');
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const headers = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const cellAt = (prefix, value) => {
+    const cells = spLine.split('|').slice(1, -1).map((c) => c.trim());
+    cells[headers.findIndex((h) => h.startsWith(prefix))] = value;
+    return sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  };
+  const tapeOverflow = runCheck(cellAt('Value', '1e309'));
+  assert.equal(tapeOverflow.status, 1, 'tape Value 1e309 fails');
+  assert.match(tapeOverflow.stdout, /daily-tape-value/);
+  const priorOverflow = runCheck(
+    cellAt('Prior close', '1e309 — Example Market Data, published 2026-12-09 14:00, as of 2026-12-09 15:00'),
+  );
+  assert.equal(priorOverflow.status, 1, 'prior 1e309 fails');
+  assert.match(priorOverflow.stdout, /daily-tape-context/);
+
+  const contextOverflow = runCheck(
+    sample.replace(
+      /^- Context \(derived\):.*$/m,
+      '- Context (derived): S&P 500 1e309; 60-day range 100–300, position 25% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+    ),
+  );
+  assert.equal(contextOverflow.status, 1, 'context level 1e309 fails');
+  assert.match(contextOverflow.stdout, /daily-item-context/);
+  const positionOverflow = runCheck(
+    sample.replace(
+      /^- Context \(derived\):.*$/m,
+      '- Context (derived): S&P 500 5123.45; 60-day range 100–300, position 1e309% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+    ),
+  );
+  assert.equal(positionOverflow.status, 1, 'context position 1e309% fails');
+  assert.match(positionOverflow.stdout, /daily-item-context/);
+
+  for (const finite of ['.5', '5.', '1e-7', '1e+21', '-2.5', '5e-324']) {
+    assertAccepted(runCheck(withFigureValue(finite)), `figure Value ${finite} passes`);
+    assertAccepted(
+      runCheck(
+        append(
+          `| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| Policy stance | ${finite} | 4.75 | -0.25 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`,
+        ),
+      ),
+      `comparison Current ${finite} passes`,
+    );
+  }
+  assertAccepted(runCheck(sample), 'the ordinary sample is unchanged');
+});

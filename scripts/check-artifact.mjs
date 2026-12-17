@@ -118,7 +118,7 @@ function headerIndex(cells, name) {
 function isNumericCell(cell) {
   let value = String(cell ?? '').replace(/,/g, '').trim();
   if (value.endsWith('%')) value = value.slice(0, -1).trim();
-  return NUMERIC_TEXT.test(value);
+  return NUMERIC_TEXT.test(value) && Number.isFinite(Number(value));
 }
 
 function isBlankAttribution(cell) {
@@ -128,7 +128,8 @@ function isBlankAttribution(cell) {
 const NUMERIC_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 function isNumericText(text) {
-  return NUMERIC_TEXT.test(String(text ?? '').trim());
+  const trimmed = String(text ?? '').trim();
+  return NUMERIC_TEXT.test(trimmed) && Number.isFinite(Number(trimmed));
 }
 
 function isRealCalendarDate(day) {
@@ -249,9 +250,12 @@ function isStructuredContextHead(head) {
   const high = afterDash.slice(0, commaAt).trim();
   if (parseSignedNumber(high) === null) return false;
   const tail = afterDash.slice(commaAt + 2).trim();
+  const positionMatch = /^position\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)%$/i.exec(tail);
+  const rangeMatch =
+    /^(?:above|below) the (?:60-day|52-week) range \(([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)%\)$/i.exec(tail);
   return (
-    /^position [+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?%$/i.test(tail) ||
-    /^(?:above|below) the (?:60-day|52-week) range \([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?%\)$/i.test(tail) ||
+    (positionMatch !== null && isNumericText(positionMatch[1])) ||
+    (rangeMatch !== null && isNumericText(rangeMatch[1])) ||
     /^(?:at|above|below) the range \(flat (?:60-day|52-week)\)$/i.test(tail)
   );
 }
@@ -622,9 +626,6 @@ function checkFigures(lines) {
       publishedColumns.length > 0 ||
       asOfColumns.length > 0;
     const hasAnyFigureColumn = hasValueColumn || hasOtherFigureColumns;
-    // Supplementary no-figure/no-numeric tables (Instrument/Status, Note/Value
-    // text tables) are not figure tables.
-    if (!hasAnyFigureColumn && !hasNumericCell && !hasFigureHeader) continue;
     // Comparison columns (Previous/Current/Change/Changes/% Change) and trend
     // columns (Direction/Regime/Regime label/Base rate/Shifted) classify
     // value-optional narrative tables. A Figure-headed table always requires a
@@ -658,8 +659,38 @@ function checkFigures(lines) {
       comparisonCount >= 2 || (firstIsComparisonAnchor && comparisonCount >= 1);
     const hasTrendShape = firstIsTrendAnchor && trendCount >= 1;
     const valueOptionalTable = !hasFigureHeader && (hasComparisonShape || hasTrendShape);
+    // Supplementary no-figure/no-numeric/no-shape tables (Instrument/Status,
+    // Note/Value text tables) are not figure tables.
+    if (
+      !hasAnyFigureColumn &&
+      !hasNumericCell &&
+      !hasFigureHeader &&
+      !hasComparisonShape &&
+      !hasTrendShape
+    ) {
+      continue;
+    }
     const validateComparisonCells =
       comparisonColumns.length > 0 && (hasValueColumn || hasComparisonShape);
+    const comparisonCellValid = (index, trimmed) => {
+      if (trimmed === '' || /^[—–-]+$/.test(trimmed)) return true;
+      const percentNumeric = trimmed.endsWith('%') && isNumericText(trimmed.slice(0, -1).trim());
+      if (isNumericText(trimmed) || percentNumeric) return true;
+      const header = headerCells[index] ?? '';
+      if (/^current(?:\b|\s|\(|%|$)/i.test(header) && trimmed.toLowerCase() === 'unavailable') {
+        return true;
+      }
+      if (/^previous(?:\b|\s|\(|%|$)/i.test(header) && parsePreviousCell(trimmed)) return true;
+      return false;
+    };
+    const hasComparisonContent = rows.some((line) => {
+      const cells = cellsOf(line);
+      if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) return false;
+      return comparisonColumns.some((index) => {
+        const trimmed = String(cells[index] ?? '').trim();
+        return trimmed !== '' && !/^[—–-]+$/.test(trimmed);
+      });
+    });
     if (!hasValueColumn) {
       if ((hasFigureHeader || hasOtherFigureColumns) && !valueOptionalTable) {
         problems.push('bare-figure (missing-value-column)');
@@ -678,8 +709,23 @@ function checkFigures(lines) {
         // Direction) pass without attribution; with attribution columns the
         // row attribution checks below apply.
         if (!hasAttribution) {
-          if (hasOtherFigureColumns || hasNumericCell) {
+          if (hasOtherFigureColumns || hasNumericCell || hasComparisonContent) {
             problems.push('bare-figure (missing-attribution-columns)');
+            if (hasComparisonContent) {
+              let comparisonValueBad = false;
+              for (const line of block.slice(2)) {
+                const cells = cellsOf(line);
+                if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
+                for (const index of comparisonColumns) {
+                  if (!comparisonCellValid(index, String(cells[index] ?? '').trim())) {
+                    comparisonValueBad = true;
+                    break;
+                  }
+                }
+                if (comparisonValueBad) break;
+              }
+              if (comparisonValueBad) problems.push('bare-figure (value)');
+            }
           }
           continue;
         }
@@ -693,6 +739,18 @@ function checkFigures(lines) {
       continue;
     }
     const attributionColumns = [...new Set([...sourceColumns, ...publishedColumns, ...asOfColumns])];
+    const categorizedColumns = new Set([
+      ...valueColumns,
+      ...unitColumns,
+      ...comparisonColumns,
+      ...attributionColumns,
+    ]);
+    const extraColumns = headerCells
+      .map((_, index) => index)
+      .filter((index) => index !== 0 && index !== statusAt && !categorizedColumns.has(index));
+    const unavailableCheckColumns = headerCells
+      .map((_, index) => index)
+      .filter((index) => index !== 0 && index !== statusAt);
     for (const line of block.slice(2)) {
       const cells = cellsOf(line);
       if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
@@ -705,14 +763,12 @@ function checkFigures(lines) {
         // attribution cell (a fully dash/blank row passes). Non-dash value/unit
         // reports bare-figure (unavailable); non-dash (or blank in a row that
         // carries any content) attribution reports the matching attribution rule.
-        const cellsToCheck = [
-          ...valueColumns,
-          ...unitColumns,
-          ...comparisonColumns,
-          ...attributionColumns,
-        ];
-        if (cellsToCheck.every((index) => blankOrDash(index))) continue;
-        if ([...valueColumns, ...unitColumns].some((index) => !blankOrDash(index))) {
+        if (unavailableCheckColumns.every((index) => blankOrDash(index))) continue;
+        if (
+          [...valueColumns, ...unitColumns, ...extraColumns].some(
+            (index) => !blankOrDash(index),
+          )
+        ) {
           problems.push('bare-figure (unavailable)');
         }
         if (comparisonColumns.some((index) => !blankOrDash(index))) {
@@ -729,11 +785,32 @@ function checkFigures(lines) {
         }
         continue;
       }
+      // A comparison-table row whose Current cell is the weekly `unavailable`
+      // marker and whose every other non-label cell is dash/blank passes (the
+      // weekly gate enforces the unavailable-row shape separately).
+      const currentUnavailableAt = comparisonColumns.find(
+        (index) =>
+          /^current(?:\b|\s|\(|%|$)/i.test(headerCells[index] ?? '') &&
+          cellText(index).toLowerCase() === 'unavailable',
+      );
+      if (
+        currentUnavailableAt !== undefined &&
+        unavailableCheckColumns.every(
+          (index) => index === currentUnavailableAt || blankOrDash(index),
+        )
+      ) {
+        continue;
+      }
       // Every non-unavailable figure row is validated. A fully dash/blank row
-      // (value, unit and all attribution cells dash/blank) passes; otherwise
-      // value cells must be numeric or dash (not blank), source must be real,
-      // and published/as-of must be valid timestamps.
-      const rowCells = [...valueColumns, ...unitColumns, ...attributionColumns];
+      // (value, unit, comparison and all attribution cells dash/blank) passes;
+      // otherwise value cells must be numeric or dash (not blank), source must
+      // be real, and published/as-of must be valid timestamps.
+      const rowCells = [
+        ...valueColumns,
+        ...unitColumns,
+        ...comparisonColumns,
+        ...attributionColumns,
+      ];
       const hasValueUnitColumns = valueColumns.length > 0 || unitColumns.length > 0;
       const rowHasNumeric = cells.some((cell) => isNumericCell(cell));
       if (
@@ -748,18 +825,7 @@ function checkFigures(lines) {
       let asOfBad = false;
       if (validateComparisonCells) {
         for (const index of comparisonColumns) {
-          const trimmed = cellText(index);
-          const header = headerCells[index] ?? '';
-          const dashBlank = trimmed === '' || /^[—–-]+$/.test(trimmed);
-          const percentNumeric =
-            trimmed.endsWith('%') && isNumericText(trimmed.slice(0, -1).trim());
-          const numeric = isNumericText(trimmed) || percentNumeric;
-          if (dashBlank || numeric) continue;
-          if (/^current(?:\b|\s|\(|%|$)/i.test(header) && trimmed.toLowerCase() === 'unavailable') {
-            continue;
-          }
-          if (/^previous(?:\b|\s|\(|%|$)/i.test(header) && parsePreviousCell(trimmed)) continue;
-          valueBad = true;
+          if (!comparisonCellValid(index, cellText(index))) valueBad = true;
         }
       }
       for (const index of valueColumns) {
