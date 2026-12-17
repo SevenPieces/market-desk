@@ -1201,3 +1201,56 @@ test('the daily gate rejects calendar-invalid timestamps, weak context and bogus
 
   assertAccepted(runCheck(sample), 'the valid daily sample passes');
 });
+
+test('the daily gate accepts +08 and lowercase-z timestamps and semicolon Context labels, but rejects bad offsets (ADV2-7)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const headerLine = lines.find((line) => line.startsWith('| Instrument | Status | Value |'));
+  const headers = headerLine.split('|').slice(1, -1).map((cell) => cell.trim());
+  const publishedAt = headers.indexOf('Published (Asia/Shanghai)');
+  const asOfAt = headers.indexOf('As of (Asia/Shanghai)');
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const replaceCell = (index, value) => {
+    const cells = spLine.split('|').slice(1, -1).map((cell) => cell.trim());
+    cells[index] = value;
+    return sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  };
+  assertAccepted(runCheck(replaceCell(publishedAt, '2026-12-09T09:00:00+08')), '+08 offset passes');
+  assertAccepted(runCheck(replaceCell(asOfAt, '2026-12-09T09:00:00z')), 'lowercase z passes');
+  const badOffset = runCheck(replaceCell(publishedAt, '2026-12-09 09:00+99:99'));
+  assert.equal(badOffset.status, 1, 'an invalid +99:99 offset fails');
+  assert.match(badOffset.stdout, /daily-tape-attribution/);
+
+  const semicolonContext = sample.replace(
+    /^- Context \(derived\):.*$/m,
+    '- Context (derived): US; cash 4.50; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+  );
+  assert.notEqual(semicolonContext, sample);
+  assertAccepted(runCheck(semicolonContext), 'a Context label containing a semicolon passes');
+});
+
+test('the daily gate rejects a blank prior source and a dash ratio on a nonzero range (ADV2-8)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const headerLine = lines.find((line) => line.startsWith('| Instrument | Status | Value |'));
+  const headers = headerLine.split('|').slice(1, -1).map((cell) => cell.trim());
+  const priorAt = headers.findIndex((heading) => heading.startsWith('Prior close'));
+  const ratioAt = headers.findIndex((heading) => heading.startsWith('Normal-range ratio'));
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const replaceCell = (index, value) => {
+    const cells = spLine.split('|').slice(1, -1).map((cell) => cell.trim());
+    cells[index] = value;
+    return sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  };
+  const blankSource = runCheck(
+    replaceCell(priorAt, '5100 — , published 2026-12-09 14:00, as of 2026-12-09 15:00'),
+  );
+  assert.equal(blankSource.status, 1, 'a blank prior source fails');
+  assert.match(blankSource.stdout, /daily-tape-context/);
+
+  const dashRatio = runCheck(replaceCell(ratioAt, '— — not moved'));
+  assert.equal(dashRatio.status, 1, 'a dash ratio with not moved on a nonzero range fails');
+  assert.match(dashRatio.stdout, /daily-tape-context/);
+
+  assertAccepted(runCheck(sample), 'the valid daily sample passes');
+});

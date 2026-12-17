@@ -14,7 +14,7 @@
 import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { qualifies } from './market.mjs';
 import { createRecord } from './records.mjs';
-import { toMillis } from './time.mjs';
+import { isTimestamp, toMillis } from './time.mjs';
 
 /** The 9.8 calendar bodies whose scheduled releases and decisions the week lists, in 9.8 order. */
 export const WEEKLY_CALENDAR_BODIES = Object.freeze([
@@ -214,20 +214,26 @@ function comparisonSection({ tape, week, previousWeek }) {
   const weekEndDay = declaredDayOf(toMillis(isObject(week) ? week.end : null, 'week.end'));
   const rows = current.map((row) => {
     const where = `weekly comparison ${boundedValue(row.instrument)}`;
+    if (typeof row.source !== 'string' || row.source.trim().length === 0) {
+      throw new TypeError(`${where}: source must be non-empty text`);
+    }
+    if (!isTimestamp(row.publicationTime)) {
+      throw new TypeError(`${where}: publicationTime must be a valid timestamp`);
+    }
+    if (!isTimestamp(row.asOf)) {
+      throw new TypeError(`${where}: asOf must be a valid timestamp`);
+    }
     const previousRow = previousByInstrument.get(row.instrument);
     const previousValue = previousRow === undefined ? null : (previousRow.value ?? null);
     if (Number.isFinite(previousValue)) {
       if (typeof previousRow.source !== 'string' || previousRow.source.trim().length === 0) {
         throw new TypeError(`${where}: previous source must be non-empty text`);
       }
-      if (
-        typeof previousRow.publicationTime !== 'string' ||
-        previousRow.publicationTime.trim().length === 0
-      ) {
-        throw new TypeError(`${where}: previous publicationTime must be non-empty text`);
+      if (!isTimestamp(previousRow.publicationTime)) {
+        throw new TypeError(`${where}: previous publicationTime must be a valid timestamp`);
       }
-      if (typeof previousRow.asOf !== 'string' || previousRow.asOf.trim().length === 0) {
-        throw new TypeError(`${where}: previous asOf must be non-empty text`);
+      if (!isTimestamp(previousRow.asOf)) {
+        throw new TypeError(`${where}: previous asOf must be a valid timestamp`);
       }
       if (
         typeof previousRow.series !== 'string' ||
@@ -280,17 +286,14 @@ function comparisonSection({ tape, week, previousWeek }) {
           `weekly comparison ${boundedValue(row.instrument)}: normalRangeSource must be non-empty text`,
         );
       }
-      if (typeof row.normalRangeAsOf !== 'string' || row.normalRangeAsOf.trim().length === 0) {
+      if (!isTimestamp(row.normalRangeAsOf)) {
         throw new TypeError(
-          `weekly comparison ${boundedValue(row.instrument)}: normalRangeAsOf must be non-empty text`,
+          `weekly comparison ${boundedValue(row.instrument)}: normalRangeAsOf must be a valid timestamp`,
         );
       }
-      if (
-        typeof row.normalRangePublicationTime !== 'string' ||
-        row.normalRangePublicationTime.trim().length === 0
-      ) {
+      if (!isTimestamp(row.normalRangePublicationTime)) {
         throw new TypeError(
-          `weekly comparison ${boundedValue(row.instrument)}: normalRangePublicationTime must be non-empty text`,
+          `weekly comparison ${boundedValue(row.instrument)}: normalRangePublicationTime must be a valid timestamp`,
         );
       }
       dailyChanges = row.dailyChanges;
@@ -345,6 +348,67 @@ function comparisonSection({ tape, week, previousWeek }) {
       seenDays.add(day);
     }
     const normalRange = typeof rawRange === 'number' && Number.isFinite(rawRange) ? rawRange : null;
+    let conflict = null;
+    if (row.conflict !== undefined && row.conflict !== null) {
+      if (typeof row.conflict !== 'object' || Array.isArray(row.conflict)) {
+        throw new TypeError(`${where}: conflict must be an object`);
+      }
+      if (typeof row.conflict.ambiguous !== 'boolean') {
+        throw new TypeError(`${where}: conflict.ambiguous must be a boolean`);
+      }
+      if (!Array.isArray(row.conflict.readings) || row.conflict.readings.length === 0) {
+        throw new TypeError(`${where}: conflict.readings must be a non-empty array`);
+      }
+      const readings = row.conflict.readings.map((reading, index) => {
+        const field = `conflict.readings[${index}]`;
+        if (reading === null || typeof reading !== 'object') {
+          throw new TypeError(`${where}: ${field} must be an object`);
+        }
+        if (typeof reading.value !== 'number' || !Number.isFinite(reading.value)) {
+          throw new TypeError(`${where}: ${field}.value must be a finite number`);
+        }
+        if (typeof reading.source !== 'string' || reading.source.trim().length === 0) {
+          throw new TypeError(`${where}: ${field}.source must be non-empty text`);
+        }
+        if (!isTimestamp(reading.publicationTime)) {
+          throw new TypeError(`${where}: ${field}.publicationTime must be a valid timestamp`);
+        }
+        if (!isTimestamp(reading.asOf)) {
+          throw new TypeError(`${where}: ${field}.asOf must be a valid timestamp`);
+        }
+        return { value: reading.value, source: reading.source, publicationTime: reading.publicationTime, asOf: reading.asOf };
+      });
+      if (
+        !Number.isFinite(currentValue) ||
+        !Number.isFinite(previousValue) ||
+        normalRange === null
+      ) {
+        throw new TypeError(
+          `${where}: conflict requires finite current and previous values and a normal range`,
+        );
+      }
+      const movedFor = (value) => {
+        const delta = round(value - previousValue);
+        return normalRange > 0 ? Math.abs(delta) > normalRange : Math.abs(delta) > 0;
+      };
+      const primaryMoved = movedFor(currentValue);
+      const material = readings.some((reading) => movedFor(reading.value) !== primaryMoved);
+      if (material && row.conflict.ambiguous !== true) {
+        throw new TypeError(
+          `${where}: a conflicting reading that changes qualification must be marked ambiguous`,
+        );
+      }
+      if (!material && row.conflict.ambiguous === true) {
+        throw new TypeError(
+          `${where}: a conflict that does not change qualification must not be marked ambiguous`,
+        );
+      }
+      if (row.ambiguous !== undefined && row.ambiguous !== material) {
+        throw new TypeError(`${where}: ambiguous must equal the conflict materiality`);
+      }
+      ambiguous = material;
+      conflict = { ambiguous: row.conflict.ambiguous, readings };
+    }
     const moved =
       !ambiguous &&
       normalRange !== null &&
@@ -374,6 +438,7 @@ function comparisonSection({ tape, week, previousWeek }) {
       previousAsOf: typeof previousRow?.asOf === 'string' ? previousRow.asOf : null,
       previousSeries: typeof previousRow?.series === 'string' ? previousRow.series : null,
       ambiguous,
+      conflict,
       moved,
       source: row.source ?? null,
       publicationTime: row.publicationTime ?? null,
@@ -563,17 +628,14 @@ export function buildWeeklyArtifact({
       "the reader's unaided account must be written without reference to the week's artifacts",
     );
   }
-  // The account must carry reader-written content: a what-would-change-your-mind
-  // statement, explanations or domain mechanisms. An empty account does not
-  // complete; the block path handles a missing/declined account (ADV-1).
-  const hasReaderContent =
-    (typeof account.whatWouldChangeMyMind === 'string' &&
-      account.whatWouldChangeMyMind.trim().length > 0) ||
-    (Array.isArray(account.explanations) && account.explanations.length > 0) ||
-    (Array.isArray(account.domainMechanisms) && account.domainMechanisms.length > 0);
-  if (!hasReaderContent) {
+  // The reader's statement of what would change their mind is required; the
+  // account may address no instruments (explanations/domainMechanisms empty).
+  if (
+    typeof account.whatWouldChangeMyMind !== 'string' ||
+    account.whatWouldChangeMyMind.trim().length === 0
+  ) {
     throw new TypeError(
-      "the reader's unaided account requires non-empty reader-written content (what would change your mind, explanations or domain mechanisms)",
+      "the reader's unaided account requires a non-empty what-would-change-my-mind statement",
     );
   }
   const weekValue = isObject(week) ? Object.freeze({ ...week }) : week;

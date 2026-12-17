@@ -7,7 +7,7 @@
  * one the design fixes in 9.8; the human contracts state the same values.
  */
 import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
-import { toMillis } from './time.mjs';
+import { isTimestamp, toMillis } from './time.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -227,12 +227,16 @@ function requireReading(value, where, field) {
   if (typeof value.value !== 'number' || !Number.isFinite(value.value)) {
     throw new TypeError(`${where}: ${field}.value must be a finite number`);
   }
-  return Object.freeze({
-    value: value.value,
-    source: requireText(value.source, where, `${field}.source`),
-    publicationTime: requireText(value.publicationTime, where, `${field}.publicationTime`),
-    asOf: requireText(value.asOf, where, `${field}.asOf`),
-  });
+  const source = requireText(value.source, where, `${field}.source`);
+  const publicationTime = requireText(value.publicationTime, where, `${field}.publicationTime`);
+  const asOf = requireText(value.asOf, where, `${field}.asOf`);
+  if (!isTimestamp(publicationTime)) {
+    throw new TypeError(`${where}: ${field}.publicationTime must be a valid timestamp`);
+  }
+  if (!isTimestamp(asOf)) {
+    throw new TypeError(`${where}: ${field}.asOf must be a valid timestamp`);
+  }
+  return Object.freeze({ value: value.value, source, publicationTime, asOf });
 }
 
 function validateConflict(conflict, where) {
@@ -282,16 +286,25 @@ function tapeContext(
   ) {
     throw new TypeError(`${where}: normalRange must be a non-negative finite number`);
   }
+  const barSource = requireText(normalRangeSource, where, 'normalRangeSource');
+  const barPublication = requireText(
+    normalRangePublicationTime,
+    where,
+    'normalRangePublicationTime',
+  );
+  const barAsOf = requireText(normalRangeAsOf, where, 'normalRangeAsOf');
+  if (!isTimestamp(barPublication)) {
+    throw new TypeError(`${where}: normalRangePublicationTime must be a valid timestamp`);
+  }
+  if (!isTimestamp(barAsOf)) {
+    throw new TypeError(`${where}: normalRangeAsOf must be a valid timestamp`);
+  }
   return {
     priorClose: prior,
     normalRange,
-    normalRangeSource: requireText(normalRangeSource, where, 'normalRangeSource'),
-    normalRangePublicationTime: requireText(
-      normalRangePublicationTime,
-      where,
-      'normalRangePublicationTime',
-    ),
-    normalRangeAsOf: requireText(normalRangeAsOf, where, 'normalRangeAsOf'),
+    normalRangeSource: barSource,
+    normalRangePublicationTime: barPublication,
+    normalRangeAsOf: barAsOf,
     series: quoteSeries,
   };
 }
@@ -307,13 +320,18 @@ function normalRangeRatio(change, normalRange) {
 function conflictMateriality({ conflict, value, priorClose, normalRange, where }) {
   if (conflict === null) return null;
   const primaryMoved = normalRangeMoved(round(value - priorClose.value), normalRange);
-  for (const reading of conflict.readings) {
-    const readingMoved = normalRangeMoved(round(reading.value - priorClose.value), normalRange);
-    if (readingMoved !== primaryMoved && conflict.ambiguous !== true) {
-      throw new TypeError(
-        `${where}: a conflicting reading that changes qualification must be marked ambiguous`,
-      );
-    }
+  const material = conflict.readings.some(
+    (reading) => normalRangeMoved(round(reading.value - priorClose.value), normalRange) !== primaryMoved,
+  );
+  if (material && conflict.ambiguous !== true) {
+    throw new TypeError(
+      `${where}: a conflicting reading that changes qualification must be marked ambiguous`,
+    );
+  }
+  if (!material && conflict.ambiguous === true) {
+    throw new TypeError(
+      `${where}: a conflict that does not change qualification must not be marked ambiguous`,
+    );
   }
   return conflict;
 }
@@ -350,6 +368,10 @@ export function tapeRow({
     requireFinite(value, 'an open row');
     if (typeof asOf !== 'string' || asOf.length === 0) {
       throw new TypeError('an open row needs its as-of time');
+    }
+    if (!isTimestamp(asOf)) throw new TypeError(`${where}: asOf must be a valid timestamp`);
+    if (!isTimestamp(publicationTime)) {
+      throw new TypeError(`${where}: publicationTime must be a valid timestamp`);
     }
     const context = tapeContext(
       {
@@ -393,6 +415,10 @@ export function tapeRow({
     requireFinite(lastClose, 'a closed row');
     if (typeof asOf !== 'string' || asOf.length === 0) {
       throw new TypeError('a closed row needs its as-of time');
+    }
+    if (!isTimestamp(asOf)) throw new TypeError(`${where}: asOf must be a valid timestamp`);
+    if (!isTimestamp(publicationTime)) {
+      throw new TypeError(`${where}: publicationTime must be a valid timestamp`);
     }
     const context = tapeContext(
       {

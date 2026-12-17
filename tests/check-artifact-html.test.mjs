@@ -594,20 +594,33 @@ test('the monthly sample intro matches its views and its expectations carry expe
 });
 
 
-test('the weekly example comparison header is the eleven-column form and both examples pass the gates (NEW-1)', () => {
-  const expected = [
-    'Instrument',
-    'Previous',
-    'Current',
-    'Change',
-    'Direction',
-    'Series',
-    'Normal-range bar',
-    'Driver',
-    'Source',
-    'Published (Asia/Shanghai)',
-    'As of (Asia/Shanghai)',
-  ];
+test('the weekly example comparison header matches the renderer and both examples pass the gates (NEW-1)', () => {
+  const probe = renderArtifact(
+    buildWeeklyArtifact({
+      date: '2026-12-13',
+      week: { start: '2026-12-07T00:00:00+08:00', end: '2026-12-13T23:59:59+08:00' },
+      previousWeek: { start: '2026-11-30T00:00:00+08:00', end: '2026-12-06T23:59:59+08:00' },
+      recordedAt: '2026-12-13T20:00:00+08:00',
+      claims: [],
+      deepTreatment: null,
+      calendar: { retrieved: false, statement: 'The calendar could not be retrieved.' },
+      gaps: [],
+      items: [],
+      tape: { current: [], previous: [] },
+      account: {
+        writtenWithoutArtifacts: true,
+        explanations: [],
+        domainMechanisms: [],
+        whatWouldChangeMyMind: 'A week that contradicts this account would change my mind.',
+      },
+    }),
+  );
+  const rendererHeader = probe.markdown
+    .split('\n')
+    .find((line) => /^\| Instrument \| Previous \| Current \|/.test(line))
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
 
   const markdown = fs.readFileSync(path.join(EXAMPLES, 'sample-weekly.md'), 'utf8');
   const lines = markdown.split('\n');
@@ -617,9 +630,9 @@ test('the weekly example comparison header is the eleven-column form and both ex
     .split('|')
     .slice(1, -1)
     .map((cell) => cell.trim());
-  assert.deepEqual(headerCells, expected, 'the Markdown comparison header is the eleven-column form');
-  assert.ok(headerCells.includes('Series'), 'the Markdown header carries the Series column');
-  assert.ok(headerCells.includes('Normal-range bar'), 'the Markdown header carries the Normal-range bar column');
+  assert.deepEqual(headerCells, rendererHeader, 'the Markdown comparison header matches the renderer');
+  assert.ok(headerCells.some((cell) => /^covered-day changes/i.test(cell)), 'the header carries Covered-day changes');
+  assert.ok(headerCells.includes('Held out'), 'the header carries Held out');
 
   const barRow = lines
     .slice(headerAt + 2)
@@ -633,7 +646,7 @@ test('the weekly example comparison header is the eleven-column form and both ex
   );
   const comparisonThead = theads.find((cells) => cells.includes('Normal-range bar'));
   assert.ok(comparisonThead, 'the weekly HTML carries the comparison table header');
-  assert.deepEqual(comparisonThead, expected, 'the HTML comparison header is the eleven-column form');
+  assert.deepEqual(comparisonThead, rendererHeader, 'the HTML comparison header matches the renderer');
   assert.match(html, /as of 2026-/, 'the HTML carries the bar source and as-of');
 
   const markdownResult = spawnSync(

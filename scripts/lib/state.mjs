@@ -498,6 +498,31 @@ export function finishRun({ desk, run, period } = {}) {
         },
       });
     }
+    // Completing the cadence closes any open missing-reader-input gap for it:
+    // the reader supplied the text, so a closed gap record is appended
+    // (ADV2-5). A later decline opens a new gap.
+    const openMissingGaps = readRecords({ desk }).filter(
+      (record) =>
+        record.kind === 'gap_record' &&
+        record.state === 'open' &&
+        record.gap === 'missing_reader_input' &&
+        record.cadence === run.cadence,
+    );
+    for (const gap of openMissingGaps) {
+      writeRecord({
+        desk,
+        record: {
+          kind: 'gap_record',
+          state: 'closed',
+          closes: gap.id,
+          closedBy: 'explanation',
+          cadence: run.cadence,
+          missing: gap.missing,
+          closedAt: marker,
+          createdAt: marker,
+        },
+      });
+    }
     writeCompletionMarker({
       desk,
       cadence: run.cadence,
@@ -615,10 +640,11 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
       `blocked cadence must be weekly, monthly or yearly, saw ${boundedValue(cadence)}`,
     );
   }
-  if (run !== null && run !== undefined) {
-    if (!isPlainObject(run) || run.cadence !== cadence) {
-      throw new TypeError(`blocked run must be the ${cadence} run`);
-    }
+  if (run === null || run === undefined) {
+    throw new TypeError('blockCadence requires a started run');
+  }
+  if (!isPlainObject(run) || run.cadence !== cadence) {
+    throw new TypeError(`blocked run must be the ${cadence} run`);
   }
   if (!isTimestamp(now)) {
     throw new TypeError('blockCadence requires a valid now timestamp');
@@ -637,15 +663,24 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
     scored: false,
   };
   // Idempotent: an existing open missing_reader_input gap for the same cadence
-  // is returned without writing a duplicate (ADV-11).
-  const existing = [...readRecords({ desk })]
+  // is returned without writing a duplicate (ADV-11). A gap that a later
+  // record closes (`record.closes === gap.id`) counts as closed even though the
+  // appended log keeps the original open record (ADV2-5).
+  const records = readRecords({ desk });
+  const closedGapIds = new Set(
+    records
+      .filter((record) => record.kind === 'gap_record' && typeof record.closes === 'string')
+      .map((record) => record.closes),
+  );
+  const existing = [...records]
     .reverse()
     .find(
       (record) =>
         record.kind === 'gap_record' &&
         record.state === 'open' &&
         record.gap === 'missing_reader_input' &&
-        record.cadence === cadence,
+        record.cadence === cadence &&
+        !closedGapIds.has(record.id),
     );
   let record;
   let written;
@@ -659,11 +694,8 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
   }
   // Fail closed: released is true only when the lock was actually released by
   // this run's token/identity; a mismatched run leaves the lock held.
-  let released = false;
-  if (run !== null && run !== undefined) {
-    const outcome = releaseLock({ desk, run });
-    released = outcome?.released === true;
-  }
+  const outcome = releaseLock({ desk, run });
+  const released = outcome?.released === true;
   return Object.freeze({
     blocked: true,
     cadence,

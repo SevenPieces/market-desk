@@ -1033,17 +1033,18 @@ test('blocking for missing reader input never creates a reader-authored record (
     assert.equal(STATE.readRunState({ desk })[cadence], null, 'no failed run-state entry is written');
   }
 
-  // No run started: the gap record is still written, and nothing is released.
+  // A run-less block holds no lock and is refused without writing a gap.
   const deskNull = STATE.openDesk({ recordsDir: path.join(root, 'block-null') });
-  const nullResult = STATE.blockCadence({ desk: deskNull, run: null, cadence: 'monthly', now: NOW });
-  assert.equal(nullResult.blocked, true);
-  assert.equal(nullResult.released, false);
-  assert.equal(nullResult.cadence, 'monthly');
-  assert.equal(nullResult.missing, 'model revision');
-  const nullGaps = STATE.readRecords({ desk: deskNull }).filter((record) => record.kind === 'gap_record');
-  assert.equal(nullGaps.length, 1);
-  assert.equal(nullGaps[0].gap, 'missing_reader_input');
-  assert.equal(nullGaps[0].cadence, 'monthly');
+  assert.throws(
+    () => STATE.blockCadence({ desk: deskNull, run: null, cadence: 'monthly', now: NOW }),
+    TypeError,
+    'a run-less block is refused',
+  );
+  assert.equal(
+    STATE.readRecords({ desk: deskNull }).filter((record) => record.kind === 'gap_record').length,
+    0,
+    'no gap record is written without a held run',
+  );
 
   // An invalid cadence or a run of another cadence is a TypeError.
   const deskBad = STATE.openDesk({ recordsDir: path.join(root, 'block-invalid') });
@@ -1124,16 +1125,18 @@ test('an item record with pending admission round-trips through writeRecord and 
       kind: 'item',
       state: 'explained',
       itemId: 'item-1',
-      pendingAdmission: true,
-      pendingAdmissionConcept: 4,
+      pendingAdmission: { conceptOrder: 4, at: '2026-12-09T10:00:00+08:00' },
       createdAt: NOW,
     },
   });
   const stored = STATE.readRecords({ desk }).find((record) => record.id === written.id);
   assert.ok(stored, 'the item record is persisted');
   assert.equal(stored.kind, 'item');
-  assert.equal(stored.pendingAdmission, true, 'pendingAdmission round-trips');
-  assert.equal(stored.pendingAdmissionConcept, 4, 'pendingAdmissionConcept round-trips');
+  assert.deepEqual(
+    stored.pendingAdmission,
+    { conceptOrder: 4, at: '2026-12-09T10:00:00+08:00' },
+    'pendingAdmission {conceptOrder, at} round-trips',
+  );
 });
 
 test('blockCadence requires now, writes createdAt and reuses an existing open gap (ADV-11)', (t) => {
@@ -1162,9 +1165,51 @@ test('blockCadence requires now, writes createdAt and reuses an existing open ga
   assert.ok(Number.isFinite(Date.parse(gap.createdAt)), 'createdAt is a valid timestamp');
   assert.equal(Date.parse(gap.createdAt), Date.parse(NOW), 'createdAt is the caller now instant');
 
-  const second = STATE.blockCadence({ desk, cadence: 'weekly', now: NOW2 });
+  const secondRun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW2 });
+  const second = STATE.blockCadence({ desk, run: secondRun.run, cadence: 'weekly', now: NOW2 });
   assert.equal(second.blocked, true);
   assert.equal(second.record.id, first.record.id, 'the existing open gap is returned');
   assert.equal(gaps().length, 1, 'no duplicate open gap is written');
-  assert.equal(second.released, false, 'a run-less repeat releases nothing');
+  assert.equal(second.released, true, 'the repeat run released its lock');
+});
+
+test('finishRun closes the open missing-input gap and a later block records a new one (ADV2-5)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'block-close') });
+  const begun = STATE.beginRun({ desk, cadence: 'monthly', owner: 'reader', now: NOW });
+  const block = STATE.blockCadence({ desk, run: begun.run, cadence: 'monthly', now: NOW });
+  const openId = block.record.id;
+  assert.equal(
+    STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
+    1,
+    'the blocked run records one open gap',
+  );
+
+  const completionNow = '2026-12-09T13:00:00+08:00';
+  STATE.finishRun({
+    desk,
+    run: begun.run,
+    period: { end: completionNow, uncovered: null },
+  });
+  const afterFinish = STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record');
+  const original = afterFinish.find((record) => record.id === openId);
+  assert.equal(original.state, 'open', 'the original open record remains immutable');
+  const closed = afterFinish.find((record) => record.closes === openId);
+  assert.ok(closed, 'finishRun appends a closed gap record that closes the open gap');
+  assert.equal(closed.state, 'closed', 'the appended record is closed');
+  assert.equal(closed.closes, openId, 'the closed record names the gap it closes');
+  assert.equal(closed.closedBy, 'explanation', 'the closed record names who closed it');
+  assert.ok(Number.isFinite(Date.parse(closed.closedAt)), 'the closed record carries closedAt');
+
+  // A later decline after completion creates a new open gap, not the stale one.
+  const laterNow = '2026-12-10T13:00:00+08:00';
+  const laterRun = STATE.beginRun({ desk, cadence: 'monthly', owner: 'reader', now: laterNow });
+  const later = STATE.blockCadence({ desk, run: laterRun.run, cadence: 'monthly', now: laterNow });
+  assert.notEqual(later.record.id, openId, 'a later block records a new gap');
+  assert.equal(later.record.state, 'open');
+  const finalGaps = STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record');
+  assert.equal(finalGaps.length, 3, 'the log holds the original open, the closed record and the new open gap');
+  assert.ok(finalGaps.some((record) => record.id === openId && record.state === 'open'));
+  assert.ok(finalGaps.some((record) => record.closes === openId && record.state === 'closed'));
+  assert.ok(finalGaps.some((record) => record.id === later.record.id && record.state === 'open'));
 });

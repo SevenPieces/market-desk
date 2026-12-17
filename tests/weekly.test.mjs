@@ -675,7 +675,7 @@ test('run-supplied weekly comparison labels containing link syntax do not form M
             dailyChangeDates: ['2026-12-07', '2026-12-08'],
             normalRange: 20,
             normalRangeSource: `Example Market Data ${injection}`,
-            normalRangeAsOf: `2026-12-11T14:00:00+08:00 ${injection}`,
+            normalRangeAsOf: '2026-12-11T14:00:00+08:00',
             normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
             source: injection,
             publicationTime: '2026-12-11T15:00:00+08:00',
@@ -709,6 +709,47 @@ test('run-supplied weekly comparison labels containing link syntax do not form M
   );
   assert.doesNotMatch(rendered.html, /<(?:script|img)\b|onerror\s*=/i, 'no active HTML payload is emitted');
   assert.ok(rendered.html.includes('S&amp;P 500'), 'the valid tape instrument still renders');
+
+  // An injected timestamp is refused by the builder with a bounded TypeError.
+  assert.throws(
+    () =>
+      artifact({
+        tape: {
+          current: [
+            {
+              instrument: 'S&P 500',
+              value: 5123.45,
+              driver: 'Asset prices',
+              series: 'Example Market Data S&P 500 daily closes',
+              dailyChanges: [5, 3],
+              dailyChangeDates: ['2026-12-07', '2026-12-08'],
+              normalRange: 20,
+              normalRangeSource: 'Example Market Data',
+              normalRangeAsOf: `2026-12-11T14:00:00+08:00 ${injection}`,
+              normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+              source: 'Example Market Data',
+              publicationTime: '2026-12-11T15:00:00+08:00',
+              asOf: '2026-12-11T15:00:00+08:00',
+            },
+          ],
+          previous: [
+            {
+              instrument: 'S&P 500',
+              value: 5090.0,
+              source: 'Example Market Data',
+              publicationTime: '2026-12-04T15:00:00+08:00',
+              asOf: '2026-12-04T16:00:00+08:00',
+              series: 'Example Market Data S&P 500 daily closes',
+            },
+          ],
+        },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'an injected timestamp is refused');
+      assert.ok(String(error.message).length <= 200, 'the refusal message is bounded');
+      return true;
+    },
+  );
 });
 
 
@@ -935,7 +976,7 @@ test('weekly comparison validation errors stay bounded for a long instrument nam
   );
 });
 
-test('the static gate rejects an old nine-column weekly comparison header and accepts the eleven-column form (NEW-1)', () => {
+test('the static gate accepts the thirteen-column weekly header and rejects the old eleven-column form (ADV2-1)', () => {
   const rendered = renderArtifact(artifact());
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-header-'));
   const check = (markdown) => {
@@ -948,29 +989,41 @@ test('the static gate rejects an old nine-column weekly comparison header and ac
     assert.equal(
       fresh.status,
       0,
-      `the eleven-column weekly comparison passes the gate:\n${fresh.stdout}${fresh.stderr}`,
+      `the thirteen-column weekly comparison passes the gate:\n${fresh.stdout}${fresh.stderr}`,
     );
+
+    const lines = rendered.markdown.split('\n');
+    const headerAt = lines.findIndex((line) =>
+      /^\| Instrument \| Previous \| Current \|/.test(line),
+    );
+    assert.ok(headerAt >= 0, 'the rendered comparison header is present');
+    const headers = lines[headerAt]
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    const coveredAt = headers.findIndex((heading) => /^covered-day changes/i.test(heading));
+    const heldAt = headers.indexOf('Held out');
+    assert.ok(coveredAt >= 0 && heldAt >= 0, 'the fresh header carries Covered-day changes and Held out');
 
     const dropColumns = (line) => {
       const cells = line.split('|').slice(1, -1);
-      return `|${cells.filter((_, index) => index !== 5 && index !== 6).join('|')}|`;
+      return `|${cells.filter((_, index) => index !== coveredAt && index !== heldAt).join('|')}|`;
     };
-    const lines = rendered.markdown.split('\n');
-    const headerAt = lines.findIndex((line) =>
-      /^\| Instrument \| Previous \| Current \| Change \| Direction \| Series \| Normal-range bar \|/.test(line),
-    );
-    assert.ok(headerAt >= 0, 'the rendered comparison header is the eleven-column form');
-    lines[headerAt] =
-      '| Instrument | Previous | Current | Change | Direction | Driver | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
-    lines[headerAt + 1] = dropColumns(lines[headerAt + 1]);
-    for (let index = headerAt + 2; index < lines.length && lines[index].startsWith('|'); index += 1) {
-      lines[index] = dropColumns(lines[index]);
-    }
+    const oldLines = lines.map((line, index) => {
+      if (index === headerAt) {
+        const cells = headers.filter((_, position) => position !== coveredAt && position !== heldAt);
+        return `| ${cells.join(' | ')} |`;
+      }
+      if (index === headerAt + 1) return dropColumns(line);
+      if (index > headerAt + 1 && line.startsWith('|')) return dropColumns(line);
+      if (line.startsWith('Held out (ambiguous):')) return '';
+      return line;
+    });
 
-    const old = check(lines.join('\n'));
-    assert.equal(old.status, 1, `the old nine-column header fails the gate:\n${old.stdout}${old.stderr}`);
+    const old = check(oldLines.join('\n'));
+    assert.equal(old.status, 1, `the old eleven-column header fails the gate:\n${old.stdout}${old.stderr}`);
     assert.match(old.stdout, /FAIL/);
-    assert.match(old.stdout, /(weekly|comparison|header)/i, 'the gate reports a weekly comparison header rule');
+    assert.match(old.stdout, /weekly-comparison/, 'the gate reports a weekly comparison rule');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1005,12 +1058,19 @@ test('the weekly builder refuses a missing or empty reader-written account (ADV-
     textOnly.sections["Reader's unaided account"].whatWouldChangeMyMind,
     'Gold falling while real yields fall would change my mind.',
   );
-  const explanationsOnly = artifact({
-    account: { ...account(), domainMechanisms: [], whatWouldChangeMyMind: '' },
-  });
+  for (const statement of ['', '   ']) {
+    assert.throws(
+      () => artifact({ account: { ...account(), domainMechanisms: [], whatWouldChangeMyMind: statement } }),
+      (error) => {
+        assert.ok(error instanceof TypeError, 'explanations without a statement are refused');
+        assert.match(String(error.message), /account/i);
+        return true;
+      },
+    );
+  }
   assert.ok(
-    explanationsOnly.sections["Reader's unaided account"].addressed.length > 0,
-    'a non-empty explanations list is accepted as reader content',
+    artifact().sections["Reader's unaided account"].whatWouldChangeMyMind.trim().length > 0,
+    "the default account states what would change the reader's mind",
   );
 });
 
@@ -1229,38 +1289,33 @@ test('the static gate rejects a weekly comparison row with blank provenance (ADV
 test('long weekly comparison labels and values render bounded cells and rows (bounded cells)', () => {
   const long = (prefix, ch) => `${prefix} ${ch.repeat(5000)}`;
   const sharedSeries = long('Series A', 'x');
-  const result = artifact({
-    tape: {
-      current: [
-        {
-          instrument: 'S&P 500',
-          value: long('Current', 'c'),
+  const built = artifact();
+  const comparison = built.sections['Week-over-week comparison'];
+  const rows = comparison.rows.map((row, index) =>
+    index === 0
+      ? {
+          ...row,
+          currentValue: long('Current', 'c'),
+          previousValue: long('Previous', 'p'),
           driver: long('Driver A', 'z'),
           series: sharedSeries,
-          dailyChanges: [1, 2],
-          dailyChangeDates: ['2026-12-07', '2026-12-08'],
-          normalRange: 20,
-          normalRangeSource: 'Example Market Data',
-          normalRangeAsOf: '2026-12-11T14:00:00+08:00',
-          normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
           source: long('Wire A', 'y'),
           publicationTime: long('2026-12-11T15:00:00+08:00', 'q'),
           asOf: long('2026-12-11T15:00:00+08:00', 'w'),
-        },
-      ],
-      previous: [
-        {
-          instrument: 'S&P 500',
-          value: long('Previous', 'p'),
-          source: long('Prev Wire', 'u'),
-          publicationTime: long('2026-12-04T15:00:00+08:00', 'r'),
-          asOf: long('2026-12-04T16:00:00+08:00', 's'),
-          series: sharedSeries,
-        },
-      ],
+          previousSource: long('Prev Wire', 'u'),
+          previousPublicationTime: long('2026-12-04T15:00:00+08:00', 'r'),
+          previousAsOf: long('2026-12-04T16:00:00+08:00', 's'),
+        }
+      : row,
+  );
+  const mutated = {
+    ...built,
+    sections: {
+      ...built.sections,
+      'Week-over-week comparison': { ...comparison, rows },
     },
-  });
-  const rendered = renderArtifact(result);
+  };
+  const rendered = renderArtifact(mutated);
 
   const payloads = ['c', 'z', 'x', 'y', 'q', 'w', 'p', 'u', 'r', 's'];
   const prefixes = [
@@ -1513,4 +1568,183 @@ test('non-tape weekly instrument names are refused bounded, while renderer lines
     ),
     'the valid account moved line is unchanged',
   );
+});
+
+test('the weekly render shows covered-day changes and held-out rows, and the gate requires them (ADV2-1)', () => {
+  const mutated = artifact({
+    tape: {
+      current: artifact().sections ? undefined : undefined,
+    },
+  });
+  void mutated;
+  // Ambiguous row (no conflict: the flag alone marks it held out).
+  const input = weeklyInput();
+  const current = input.tape.current.map((row) => ({ ...row }));
+  current[0] = { ...current[0], ambiguous: true };
+  const held = buildWeeklyArtifact({ ...input, tape: { current, previous: input.tape.previous } });
+  const rendered = renderArtifact(held);
+  const lines = rendered.markdown.split('\n');
+  const headerAt = lines.findIndex((line) => /^\| Instrument \| Previous \| Current \|/.test(line));
+  assert.ok(headerAt >= 0, 'the comparison table renders');
+  const headers = lines[headerAt].split('|').slice(1, -1).map((cell) => cell.trim());
+  const coveredAt = headers.findIndex((heading) => /^covered-day changes/i.test(heading));
+  const heldAt = headers.indexOf('Held out');
+  assert.ok(coveredAt >= 0, 'the header carries Covered-day changes');
+  assert.ok(heldAt >= 0, 'the header carries Held out');
+  const spAt = lines.findIndex((line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'));
+  const spCells = lines[spAt].split('|').slice(1, -1).map((cell) => cell.trim());
+  assert.equal(spCells[heldAt], 'yes', 'an ambiguous row is marked held out yes');
+  assert.match(spCells[coveredAt], /2026-12-07/, 'the covered-day dates are shown');
+  assert.match(spCells[coveredAt], /2026-12-08/);
+  assert.match(spCells[coveredAt], /[+-]?30/, 'the covered-day signed change is shown');
+  const goldCells = lines
+    .find((line) => line.startsWith('| gold |'))
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+  assert.equal(goldCells[heldAt], 'no', 'a non-ambiguous row is marked held out no');
+  const heldLine = lines.find((line) => line.startsWith('Held out (ambiguous):'));
+  assert.ok(heldLine, 'the Held out (ambiguous) line renders');
+  assert.match(heldLine, /S&P 500/);
+  assert.match(rendered.html, /Held out \(ambiguous\):/);
+
+  // Gate: an old weekly comparison without the new columns / line fails.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-held-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    assert.equal(check(rendered.markdown).status, 0, 'the valid weekly with held-out columns passes');
+    const dropColumns = (line) => {
+      const cells = line.split('|').slice(1, -1);
+      return `|${cells.filter((_, index) => index !== coveredAt && index !== heldAt).join('|')}|`;
+    };
+    const oldLines = lines.map((line, index) => {
+      if (index === headerAt) {
+        const cells = headers.filter((_, position) => position !== coveredAt && position !== heldAt);
+        return `| ${cells.join(' | ')} |`;
+      }
+      if (index === headerAt + 1) return dropColumns(line);
+      if (index > headerAt + 1 && line.startsWith('|')) return dropColumns(line);
+      if (line.startsWith('Held out (ambiguous):')) return '';
+      return line;
+    });
+    const old = check(oldLines.join('\n'));
+    assert.equal(old.status, 1, 'the old weekly comparison form fails the gate');
+    assert.match(old.stdout, /weekly-comparison/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('weekly conflict materiality is enforced in both directions (ADV2-2)', () => {
+  const input = weeklyInput();
+  const base = { ...input.tape.current[0] };
+  const reading = (value) => ({
+    value,
+    source: 'Other Wire',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+  });
+  // Primary change 33.45 (moved, range 20); reading 5095 gives change 5 (not moved).
+  const material = { ambiguous: false, readings: [reading(5095)] };
+  assert.throws(
+    () =>
+      artifact({
+        tape: {
+          current: [{ ...base, conflict: material }],
+          previous: input.tape.previous,
+        },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a material conflict marked non-ambiguous is refused');
+      assert.match(String(error.message), /S&P 500/);
+      return true;
+    },
+  );
+  // Non-material reading (5124 → change 34, still moved) marked ambiguous.
+  assert.throws(
+    () =>
+      artifact({
+        tape: {
+          current: [{ ...base, conflict: { ambiguous: true, readings: [reading(5124)] } }],
+          previous: input.tape.previous,
+        },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a non-material conflict marked ambiguous is refused');
+      return true;
+    },
+  );
+  const held = artifact({
+    tape: {
+      current: [{ ...base, conflict: { ambiguous: true, readings: [reading(5095)] } }],
+      previous: input.tape.previous,
+    },
+  }).sections['Week-over-week comparison'];
+  assert.deepEqual(held.moved, [], 'the material ambiguous row is excluded from moved');
+  assert.deepEqual(held.heldOut, ['S&P 500'], 'the material ambiguous row is held out');
+  const flagged = artifact({
+    tape: {
+      current: [{ ...base, ambiguous: true }],
+      previous: input.tape.previous,
+    },
+  }).sections['Week-over-week comparison'];
+  assert.deepEqual(flagged.heldOut, ['S&P 500'], 'a no-conflict ambiguous flag is accepted and held out');
+});
+
+test('weekly builder and gate reject malformed previous attribution and non-tape instruments (ADV2-8)', () => {
+  const input = weeklyInput();
+  for (const field of ['publicationTime', 'asOf']) {
+    const previous = input.tape.previous.map((row, index) =>
+      index === 0 ? { ...row, [field]: 'banana' } : row,
+    );
+    assert.throws(
+      () => artifact({ tape: { current: input.tape.current, previous } }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${field} invalid timestamp is refused`);
+        assert.match(String(error.message), /S&P 500/);
+        return true;
+      },
+    );
+    const previousBlank = input.tape.previous.map((row, index) =>
+      index === 0 ? { ...row, source: '' } : row,
+    );
+    assert.throws(() => artifact({ tape: { current: input.tape.current, previous: previousBlank } }), TypeError);
+  }
+
+  const rendered = renderArtifact(artifact());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-malformed-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    const lines = rendered.markdown.split('\n');
+    const headerAt = lines.findIndex((line) => /^\| Instrument \| Previous \| Current \|/.test(line));
+    const rowAt = lines.findIndex((line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'));
+    const replaceRow = (mutate) => {
+      const cells = lines[rowAt].split('|').slice(1, -1).map((cell) => cell.trim());
+      mutate(cells);
+      const next = [...lines];
+      next[rowAt] = `| ${cells.join(' | ')} |`;
+      return next.join('\n');
+    };
+    const cases = [
+      ['bogus instrument', (cells) => { cells[0] = 'Bogus Index'; }],
+      ['previous blank source', (cells) => { cells[1] = '5090 — , published 2026-12-04 15:00, as of 2026-12-04 16:00'; }],
+      ['previous bad times', (cells) => { cells[1] = '5090 — Example Market Data, published banana, as of xyz'; }],
+    ];
+    for (const [label, mutate] of cases) {
+      const result = check(replaceRow(mutate));
+      assert.equal(result.status, 1, `${label} fails the weekly gate`);
+      assert.match(result.stdout, /weekly-comparison/, `${label} reports a weekly comparison rule`);
+    }
+    assert.equal(check(rendered.markdown).status, 0, 'the valid weekly passes');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1440,24 +1440,23 @@ test('conflict and corroboration labels are escaped and bounded (D6)', () => {
 test('long timestamps in daily tape rows and items render bounded, while valid timestamps render as before (D7)', () => {
   const longPublished = '2026-12-09T15:00:00+08:00 ' + 'x'.repeat(5000);
   const longAsOf = '2026-12-09T15:00:00+08:00 ' + 'y'.repeat(5000);
-  const rendered = renderArtifact(
-    makeArtifact({
-      marketSummary: tapeSummaryRows({
-        'S&P 500': {
-          status: 'open',
-          value: 5123.45,
-          publicationTime: longPublished,
-          asOf: longAsOf,
-        },
-      }),
-      items: [
-        urlItem('https://example.com/a', {
-          publicationTime: longPublished,
-          asOf: longAsOf,
-        }),
-      ],
-    }),
-  );
+  const base = makeArtifact({
+    items: [urlItem('https://example.com/a')],
+  });
+  const mutated = {
+    ...base,
+    marketSummary: base.marketSummary.map((row) =>
+      row.instrument === 'S&P 500'
+        ? { ...row, publicationTime: longPublished, asOf: longAsOf }
+        : row,
+    ),
+    items: base.items.map((item) => ({
+      ...item,
+      publicationTime: longPublished,
+      asOf: longAsOf,
+    })),
+  };
+  const rendered = renderArtifact(mutated);
 
   for (const [label, text] of [
     ['Markdown', rendered.markdown],
@@ -1630,4 +1629,21 @@ test('flat and out-of-range item contexts render at/above/below, and a zero norm
   );
   assert.match(byName['Normal-range ratio / moved (derived)'], /not moved/);
   assert.match(byName['Normal-range bar (series, source, as of)'], /^0\b/);
+});
+
+test('a 40-character repeated label is preserved while over-limit floods are bounded (ADV2-9)', () => {
+  const forty = 'A'.repeat(40);
+  const fortyRendered = renderArtifact(
+    makeArtifact({ marketSummary: tapeSummaryRows({ 'S&P 500': { source: forty } }) }),
+  );
+  const fortyRow = fortyRendered.markdown.split('\n').find((line) => line.startsWith('| S&P 500 |'));
+  assert.ok(fortyRow.includes(forty), 'a 40-char label within the cap is preserved unchanged');
+
+  const flood = 'B'.repeat(200);
+  const floodRendered = renderArtifact(
+    makeArtifact({ marketSummary: tapeSummaryRows({ 'S&P 500': { source: flood } }) }),
+  );
+  const floodRow = floodRendered.markdown.split('\n').find((line) => line.startsWith('| S&P 500 |'));
+  assert.ok(!floodRow.includes('B'.repeat(64)), 'an over-limit repeated run is bounded');
+  assert.ok(floodRow.includes('BBBB'), 'a short prefix stays visible');
 });

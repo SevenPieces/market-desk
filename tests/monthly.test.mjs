@@ -963,3 +963,38 @@ test('the monthly builder requires a valid recordedAt timestamp (ADV-11)', () =>
     );
   }
 });
+
+test('long monthly proxy, regime and comparison labels render bounded cells (ADV2-6)', () => {
+  const long = (ch) => ch.repeat(2000);
+  const series = long('A');
+  const regimeSource = long('R');
+  const instrument = long('I');
+  const content = artifact({
+    proxy: { indices: INDICES.map((index, position) => (position === 0 ? { ...index, name: series } : index)), moves: [] },
+    regime: {
+      policyStance: { current: 4.5, previous: 4.75, source: regimeSource, publicationTime: '2026-12-01T09:00:00+08:00', asOf: '2026-12-01T09:00:00+08:00' },
+      inflation: { current: 2.8, previous: 3.0, source: 'Example Statistics Office release', publicationTime: '2026-12-01T09:00:00+08:00', asOf: '2026-12-01T09:00:00+08:00' },
+      growth: { current: 2.1, previous: 1.9, source: 'Example Statistics Office release', publicationTime: '2026-12-01T09:00:00+08:00', asOf: '2026-12-01T09:00:00+08:00' },
+      credit: { current: 5.2, previous: 5.4, source: 'Example Central Bank release', publicationTime: '2026-12-01T09:00:00+08:00', asOf: '2026-12-01T09:00:00+08:00' },
+    },
+    tape: {
+      current: [{ instrument, value: 5123.45, driver: 'Asset prices', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' }],
+      previous: [{ instrument, value: 5090 }],
+    },
+  });
+  const rendered = renderArtifact(content);
+  for (const [label, text] of [
+    ['Markdown', rendered.markdown],
+    ['HTML', rendered.html],
+  ]) {
+    assert.ok(!text.includes('A'.repeat(64)), `${label}: the long proxy name is not echoed`);
+    assert.ok(!text.includes('R'.repeat(64)), `${label}: the long regime source is not echoed`);
+    assert.ok(!text.includes('I'.repeat(64)), `${label}: the long comparison instrument is not echoed`);
+    assert.ok(text.includes('AAAA'), `${label}: a short proxy prefix stays visible`);
+  }
+  for (const line of rendered.markdown.split('\n').filter((candidate) => candidate.startsWith('|'))) {
+    assert.ok(line.length <= 2000, `a table line is bounded (saw ${line.length} chars)`);
+  }
+  const valid = renderArtifact(artifact());
+  assert.ok(valid.markdown.includes('S&P 500'), 'a valid monthly still renders its short labels');
+});

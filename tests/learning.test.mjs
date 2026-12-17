@@ -1355,3 +1355,29 @@ test('a successful explanation of an unadmitted concept returns pending admissio
   assert.equal(incomplete.successful, false);
   assert.equal(incomplete.pendingAdmission, false);
 });
+
+test('reviewExplanation requires concepts for a concept item and reports pendingAdmissionAt (ADV2-4)', () => {
+  assert.throws(
+    () => LEARNING.reviewExplanation({ item: item({ conceptOrder: 4 }), attempt: attempt() }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'concepts omitted for a concept item throws');
+      return true;
+    },
+  );
+  const admitted = LEARNING.reviewExplanation({
+    item: item({ conceptOrder: 4 }),
+    attempt: attempt(),
+    concepts: [{ order: 4, state: 'admitted' }],
+  });
+  assert.equal(admitted.successful, true);
+  assert.equal(admitted.pendingAdmission, false);
+
+  const pending = LEARNING.reviewExplanation({
+    item: item({ conceptOrder: 4 }),
+    attempt: attempt(),
+    concepts: [],
+  });
+  assert.equal(pending.pendingAdmission, true);
+  assert.equal(typeof pending.pendingAdmissionAt, 'string', 'pendingAdmissionAt is present');
+  assert.ok(Number.isFinite(Date.parse(pending.pendingAdmissionAt)), 'pendingAdmissionAt is a timestamp');
+});

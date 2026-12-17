@@ -126,40 +126,59 @@ function isBlankAttribution(cell) {
 /** A tape timestamp cell: ISO date-time or the display form (YYYY-MM-DD HH:MM). */
 function isTimestampCell(cell) {
   const text = String(cell ?? '').trim();
-  const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/.exec(
-    text,
+  if (text.length === 0) return false;
+  return isTimestamp(text);
+}
+
+function parsePriorCell(cell) {
+  const match = /^(.+?)\s+—\s+([^,]+),\s+published\s+(.+?),\s+as of\s+(.+?)$/.exec(
+    String(cell ?? '').trim(),
   );
   if (match === null) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const hour = Number(match[4]);
-  const minute = Number(match[5]);
-  const second = match[6] === undefined ? 0 : Number(match[6]);
-  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return false;
-  const probe = new Date(Date.UTC(year, month - 1, day));
   return (
-    probe.getUTCFullYear() === year &&
-    probe.getUTCMonth() === month - 1 &&
-    probe.getUTCDate() === day
+    match[1].trim().length > 0 &&
+    match[2].trim().length > 0 &&
+    isTimestampCell(match[3]) &&
+    isTimestampCell(match[4])
   );
 }
 
+function parseBarCell(cell) {
+  const match = /^(.+?)\s+—\s+(.+?)\s+—\s+([^,]+),\s+published\s+(.+?),\s+as of\s+(.+?)$/.exec(
+    String(cell ?? '').trim(),
+  );
+  if (match === null) return false;
+  return (
+    match[1].trim().length > 0 &&
+    match[2].trim().length > 0 &&
+    match[3].trim().length > 0 &&
+    isTimestampCell(match[4]) &&
+    isTimestampCell(match[5])
+  );
+}
+
+function parsePreviousCell(cell) {
+  return parsePriorCell(cell);
+}
+
 function isValidItemContextLine(line) {
-  if (!/^- Context \(derived\):/.test(line.trim())) return false;
-  if (!/\bas of\b/i.test(line) || !/\bpublished\b/i.test(line)) return false;
-  if (!/—\s*[^,\s]/.test(line)) return false; // source after the em dash
-  if (
-    !/(?:\bposition\b|\babove\b|\bbelow\b|\bat the range\b|\bflat\b|\blast changed\s+\d{4}-\d{2}-\d{2}\b)/i.test(
-      line,
-    )
-  ) {
-    return false;
-  }
-  // A level follows the label: at least two tokens before the first semicolon.
-  const body = line.trim().replace(/^-\s*Context \(derived\):\s*/, '');
-  const head = body.split(';')[0].trim();
-  return head.split(/\s+/).length >= 2;
+  const trimmed = line.trim();
+  if (!/^- Context \(derived\):/.test(trimmed)) return false;
+  const body = trimmed.replace(/^-\s*Context \(derived\):\s*/, '');
+  const tail = /^(.*?)\s+—\s+([^,]+?),\s+as of\s+(.+?)\s+\(published\s+(.+?)\)\.?$/.exec(body);
+  if (tail === null) return false;
+  const [, head, source, asOf, published] = tail;
+  if (source.trim().length === 0) return false;
+  if (!isTimestampCell(asOf) || !isTimestampCell(published)) return false;
+  // Structural markers, not a split at the first semicolon: a label may
+  // legitimately contain ';' (e.g. "US; cash 4.50").
+  const structured = /^.+?\s+[^;\s]+;\s+(?:(?:60-day|52-week)\s+range\s+[^–,\s]+\s*–\s*[^,\s]+,\s*.+|last changed\s+\d{4}-\d{2}-\d{2})$/i.exec(
+    head.trim(),
+  );
+  if (structured === null) return false;
+  return /(?:\bposition\s+[+-]?\d+(?:\.\d+)?%|(?:above|below) the (?:60-day|52-week) range \([+-]?\d+(?:\.\d+)?%\)|(?:at|above|below) the range \(flat (?:60-day|52-week)\)|\blast changed\s+\d{4}-\d{2}-\d{2}\b)/i.test(
+    head,
+  );
 }
 
 function isSignedChangeCell(cell) {
@@ -644,16 +663,25 @@ function checkDailyStructure(lines, cadence, sections) {
       if (changeAt >= 0 && !isSignedChangeCell(cells[changeAt] ?? '')) {
         problems.push(`daily-tape-context (${name || 'row'}:change)`);
       }
-      if (ratioAt >= 0 && !/(?:not moved|\bmoved\b)/i.test(cells[ratioAt] ?? '')) {
-        problems.push(`daily-tape-context (${name || 'row'}:ratio)`);
+      const priorCell = priorAt >= 0 ? (cells[priorAt] ?? '') : '';
+      const barCell = barAt >= 0 ? (cells[barAt] ?? '') : '';
+      if (priorAt >= 0 && !parsePriorCell(priorCell)) {
+        problems.push(`daily-tape-context (${name || 'row'}:prior)`);
       }
-      for (const [index, label] of [
-        [priorAt, 'prior'],
-        [barAt, 'bar'],
-      ]) {
-        if (index >= 0 && !hasAttributedCells(cells[index] ?? '')) {
-          problems.push(`daily-tape-context (${name || 'row'}:${label})`);
-        }
+      if (barAt >= 0 && !parseBarCell(barCell)) {
+        problems.push(`daily-tape-context (${name || 'row'}:bar)`);
+      }
+      if (ratioAt >= 0) {
+        const ratioCell = String(cells[ratioAt] ?? '').trim();
+        const rangeMatch = /^([+-]?\d+(?:\.\d+)?)\s+—/.exec(String(barCell).trim());
+        const barRange = rangeMatch === null ? null : Number(rangeMatch[1]);
+        const ratioValid =
+          barRange !== null && barRange > 0
+            ? /^\d+(?:\.\d+)?\s+—\s+(?:not moved|moved)$/i.test(ratioCell)
+            : barRange === 0
+              ? /^[—–-]+\s+—\s+(?:not moved|moved)$/i.test(ratioCell)
+              : /(?:not moved|\bmoved\b)/i.test(ratioCell);
+        if (!ratioValid) problems.push(`daily-tape-context (${name || 'row'}:ratio)`);
       }
     }
     if (
@@ -794,7 +822,8 @@ function checkWeeklyComparison(cadence, sections) {
   const problems = [];
   if (cadence !== 'weekly') return problems;
   const section = sections.get('Week-over-week comparison') ?? '';
-  const table = tableBlocks(section.split('\n')).find(
+  const sectionLines = section.split('\n');
+  const table = tableBlocks(sectionLines).find(
     (block) => block.length >= 2 && headerIndex(cellsOf(block[0]), 'instrument') >= 0,
   );
   if (table === undefined) {
@@ -805,6 +834,8 @@ function checkWeeklyComparison(cadence, sections) {
   const missing = [];
   if (!header.some((cell) => /\bseries\b/i.test(cell))) missing.push('Series');
   if (!header.some((cell) => /\bnormal-range\s+bar\b/i.test(cell))) missing.push('Normal-range bar');
+  if (!header.some((cell) => /^covered-day changes$/i.test(cell))) missing.push('Covered-day changes');
+  if (!header.some((cell) => /^held out$/i.test(cell))) missing.push('Held out');
   if (missing.length > 0) {
     problems.push(`weekly-comparison-header (missing ${missing.join(', ')})`);
     return problems;
@@ -814,26 +845,28 @@ function checkWeeklyComparison(cadence, sections) {
   const previousAt = header.findIndex((cell) => /^previous\b/i.test(cell));
   const publishedAt = header.findIndex((cell) => /^published\b/i.test(cell));
   const asOfAt = header.findIndex((cell) => /^as of\b/i.test(cell));
+  const coveredAt = header.findIndex((cell) => /^covered-day changes$/i.test(cell));
+  const heldOutAt = header.findIndex((cell) => /^held out$/i.test(cell));
+  const yesRows = [];
   for (const line of table.slice(2)) {
     const cells = cellsOf(line);
     const name = (cells[0] ?? '').trim() || 'row';
     let rowProblem = false;
+    if (!TAPE_INSTRUMENTS.includes(name)) rowProblem = true;
     if (seriesAt < 0 || isBlankAttribution(cells[seriesAt] ?? '')) rowProblem = true;
     const barCell = barAt >= 0 ? (cells[barAt] ?? '') : '';
-    if (!/\bpublished\b/i.test(barCell) || !/\bas of\b/i.test(barCell) || !barCell.includes('—')) {
-      rowProblem = true;
-    }
+    if (!parseBarCell(barCell)) rowProblem = true;
     const previousCell = previousAt >= 0 ? (cells[previousAt] ?? '').trim() : '';
-    if (
-      previousAt >= 0 &&
-      !isBlankAttribution(previousCell) &&
-      /^[+-]?\d/.test(previousCell) &&
-      (!/\bpublished\b/i.test(previousCell) ||
-        !/\bas of\b/i.test(previousCell) ||
-        !previousCell.includes('—'))
-    ) {
-      rowProblem = true;
+    if (previousAt >= 0 && !isBlankAttribution(previousCell)) {
+      if (/^[+-]?\d/.test(previousCell) || previousCell.includes('—')) {
+        if (!parsePreviousCell(previousCell)) rowProblem = true;
+      }
     }
+    const coveredCell = coveredAt >= 0 ? (cells[coveredAt] ?? '').trim() : '';
+    if (coveredCell.length === 0) rowProblem = true;
+    const heldOutCell = heldOutAt >= 0 ? (cells[heldOutAt] ?? '').trim() : '';
+    if (!/^(?:yes|no)$/i.test(heldOutCell)) rowProblem = true;
+    else if (/^yes$/i.test(heldOutCell)) yesRows.push(name);
     if (rowProblem) problems.push(`weekly-comparison-row (${name})`);
     for (const [index, label] of [
       [publishedAt, 'published'],
@@ -844,6 +877,16 @@ function checkWeeklyComparison(cadence, sections) {
       if (isBlankAttribution(value) || !isTimestampCell(value)) {
         problems.push(`weekly-comparison-row (${label})`);
       }
+    }
+  }
+  const heldOutLine = sectionLines.find((line) => /^Held out \(ambiguous\):/i.test(line.trim()));
+  if (heldOutLine === undefined) {
+    problems.push('weekly-comparison-held-out');
+  } else if (yesRows.length === 0) {
+    if (!/\bnone\b/i.test(heldOutLine)) problems.push('weekly-comparison-held-out');
+  } else {
+    for (const instrument of yesRows) {
+      if (!heldOutLine.includes(instrument)) problems.push('weekly-comparison-held-out');
     }
   }
   return problems;

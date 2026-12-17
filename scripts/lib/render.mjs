@@ -215,7 +215,7 @@ function markdownTable(headers, rows) {
   lines.push(
     `| ${headers
       .map((header) =>
-        String(header ?? '')
+        boundedLabel(String(header ?? ''), 120)
           .replace(/\r\n|\r|\n/g, ' ')
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
@@ -230,7 +230,7 @@ function markdownTable(headers, rows) {
 }
 
 function htmlTable(headers, rows) {
-  const head = headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('');
+  const head = headers.map((header) => `<th>${escapeHtml(boundedLabel(String(header ?? ''), 120))}</th>`).join('');
   const body = rows
     .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`)
     .join('');
@@ -420,8 +420,10 @@ function buildDailyTapeRow(row, index) {
 
 /** Bound a run-supplied label in a conflict/corroboration line so it cannot flood the artifact. */
 function boundedLabel(value, limit = 40) {
-  const text = String(value ?? '').replace(/(.)\1{31,}/g, (match, ch) => `${ch.repeat(16)}...`);
-  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
+  const text = String(value ?? '');
+  if (text.length <= limit) return text;
+  const collapsed = text.replace(/(.)\1{31,}/g, (match, ch) => `${ch.repeat(16)}...`);
+  return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit)}...`;
 }
 
 function conflictMarkdownLines(tapeDisplay) {
@@ -754,7 +756,7 @@ function expectationLine(entry) {
     expectedText === '' || expectedText === '—'
       ? '; expected: no expectation was stated'
       : `; expected: ${inlineText(expectedText)}`;
-  return `- ${label} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${labelText(showValue(entry.asOf))}; recorded: ${labelText(showValue(entry.recordedAt))}${expectedPart}; scored: no.`;
+  return `- ${label} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${weeklyTimeText(entry.asOf)}; recorded: ${weeklyTimeText(entry.recordedAt)}${expectedPart}; scored: no.`;
 }
 
 function monthlyRegimeLines(section) {
@@ -764,13 +766,13 @@ function monthlyRegimeLines(section) {
     markdownTable(
       ['Dimension', 'Current', 'Previous', 'Change', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.entries.map((entry) => [
-        labelCell(entry.dimension),
-        labelCell(showValue(entry.current)),
-        labelCell(showValue(entry.previous)),
-        labelCell(showValue(entry.change)),
-        labelCell(showValue(entry.source)),
-        labelCell(showTime(entry.publicationTime)),
-        labelCell(showTime(entry.asOf)),
+        labelCell(weeklyText(entry.dimension)),
+        labelCell(weeklyText(entry.current)),
+        labelCell(weeklyText(entry.previous)),
+        labelCell(weeklyText(entry.change)),
+        labelCell(weeklyText(entry.source)),
+        labelCell(weeklyTimeText(entry.publicationTime)),
+        labelCell(weeklyTimeText(entry.asOf)),
       ]),
     ),
   ];
@@ -788,14 +790,14 @@ function monthlyTrendLines(section) {
           markdownTable(
           ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
           view.series.map((entry) => [
-            labelCell(entry.series),
-            labelCell(showValue(entry.direction)),
-            labelCell(entry.regimeLabel),
+            labelCell(weeklyText(entry.series)),
+            labelCell(weeklyText(entry.direction)),
+            labelCell(weeklyText(entry.regimeLabel)),
             trusted(entry.shifted ? 'yes' : 'no'),
             trusted(baseRateCell(entry.baseRate)),
-            labelCell(showValue(view.attribution?.source)),
-            labelCell(showTime(view.attribution?.publicationTime)),
-            labelCell(showTime(view.attribution?.asOf)),
+            labelCell(weeklyText(view.attribution?.source)),
+            labelCell(weeklyTimeText(view.attribution?.publicationTime)),
+            labelCell(weeklyTimeText(view.attribution?.asOf)),
           ]),
           ),
         );
@@ -804,7 +806,7 @@ function monthlyTrendLines(section) {
       const [entry] = view.series;
       lines.push(
         `- Item count this month: ${inlineText(showValue(entry.count))}; direction: ${inlineText(showValue(entry.direction))}.`,
-        `- Regime label: ${inlineText(entry.regimeLabel)}; previous: ${inlineText(entry.previousLabel)}; shifted: ${entry.shifted ? 'yes' : 'no'}.`,
+        `- Regime label: ${inlineText(weeklyText(entry.regimeLabel))}; previous: ${inlineText(weeklyText(entry.previousLabel))}; shifted: ${entry.shifted ? 'yes' : 'no'}.`,
         `- Base rate: ${inlineText(entry.baseRate.statement)}`,
       );
     }
@@ -830,19 +832,19 @@ function monthlyComparisonLines(section) {
     markdownTable(
       ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.rows.map((row) => [
-        labelCell(row.instrument),
-        labelCell(showValue(row.previousValue)),
-        labelCell(showValue(row.currentValue)),
-        labelCell(showValue(row.change)),
-        labelCell(showValue(row.direction)),
-        showValue(row.driver),
-        labelCell(showValue(row.source)),
-        labelCell(showTime(row.publicationTime)),
-        labelCell(showTime(row.asOf)),
+        labelCell(weeklyText(row.instrument)),
+        labelCell(weeklyText(row.previousValue)),
+        labelCell(weeklyText(row.currentValue)),
+        labelCell(weeklyText(row.change)),
+        labelCell(weeklyText(row.direction)),
+        labelCell(weeklyText(row.driver)),
+        labelCell(weeklyText(row.source)),
+        labelCell(weeklyTimeText(row.publicationTime)),
+        labelCell(weeklyTimeText(row.asOf)),
       ]),
     ),
     '',
-    `Drivers: ${section.drivers.length === 0 ? 'none recorded' : section.drivers.map(inlineText).join('; ')}.`,
+    `Drivers: ${section.drivers.length === 0 ? 'none recorded' : section.drivers.map((driver) => inlineText(weeklyText(driver))).join('; ')}.`,
   ];
 }
 
@@ -881,10 +883,10 @@ function monthlyProxyLines(section) {
     markdownTable(
       ['Index', 'What moved', 'Driver', 'Transmission'],
       section.rows.map((row) => [
-        labelCell(row.index),
-        row.whatMoved,
-        showValue(row.driver),
-        showValue(row.transmission),
+        labelCell(weeklyText(row.index)),
+        labelCell(weeklyText(row.whatMoved)),
+        labelCell(weeklyText(row.driver)),
+        labelCell(weeklyText(row.transmission)),
       ]),
     ),
   ];
@@ -896,8 +898,8 @@ function monthlyTransmissionLines(section) {
     markdownTable(
       ['Mechanism', ...indices],
       section.mechanisms.map((entry) => [
-        entry.mechanism,
-        ...entry.transmissions.map((transmission) => transmission.transmission),
+        labelCell(weeklyText(entry.mechanism)),
+        ...entry.transmissions.map((transmission) => labelCell(weeklyText(transmission.transmission))),
       ]),
     ),
   ];
@@ -911,7 +913,7 @@ function monthlyPracticeLines(section) {
 
 function monthlyRevisionLines(section) {
   return [
-    `The reader wrote this model revision on ${labelText(showTime(section.asOf))}; it is stored as the ${inlineText(section.record.kind)} record, in state ${inlineText(section.record.state)}.`,
+    `The reader wrote this model revision on ${weeklyTimeText(section.asOf)}; it is stored as the ${inlineText(section.record.kind)} record, in state ${inlineText(section.record.state)}.`,
     '',
     `> ${blockText(section.text).split('\n').join('\n> ')}`,
   ];
@@ -984,13 +986,13 @@ function renderMonthlyArtifact(artifact) {
   const regimeHtml = `<p>Covered month: ${escapeHtml(regimeSection.month)}; compared with ${escapeHtml(regimeSection.previousMonth)}.</p>${htmlTable(
     ['Dimension', 'Current', 'Previous', 'Change', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     regimeSection.entries.map((entry) => [
-      entry.dimension,
-      showValue(entry.current),
-      showValue(entry.previous),
-      showValue(entry.change),
-      showValue(entry.source),
-      showTime(entry.publicationTime),
-      showTime(entry.asOf),
+      weeklyText(entry.dimension),
+      weeklyText(entry.current),
+      weeklyText(entry.previous),
+      weeklyText(entry.change),
+      weeklyText(entry.source),
+      weeklyTimeText(entry.publicationTime),
+      weeklyTimeText(entry.asOf),
     ]),
   )}`;
 
@@ -1006,14 +1008,14 @@ function renderMonthlyArtifact(artifact) {
           htmlTable(
             ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
             view.series.map((entry) => [
-              entry.series,
-              showValue(entry.direction),
-              entry.regimeLabel,
+              weeklyText(entry.series),
+              weeklyText(entry.direction),
+              weeklyText(entry.regimeLabel),
               entry.shifted ? 'yes' : 'no',
               baseRateCell(entry.baseRate),
-              showValue(view.attribution?.source),
-              showTime(view.attribution?.publicationTime),
-              showTime(view.attribution?.asOf),
+              weeklyText(view.attribution?.source),
+              weeklyTimeText(view.attribution?.publicationTime),
+              weeklyTimeText(view.attribution?.asOf),
             ]),
           ),
           );
@@ -1022,7 +1024,7 @@ function renderMonthlyArtifact(artifact) {
         const [entry] = view.series;
         parts.push(
           `<p>Item count this month: ${escapeHtml(showValue(entry.count))}; direction: ${escapeHtml(showValue(entry.direction))}.</p>`,
-          `<p>Regime label: ${escapeHtml(entry.regimeLabel)}; previous: ${escapeHtml(entry.previousLabel)}; shifted: ${entry.shifted ? 'yes' : 'no'}.</p>`,
+          `<p>Regime label: ${escapeHtml(weeklyText(entry.regimeLabel))}; previous: ${escapeHtml(weeklyText(entry.previousLabel))}; shifted: ${entry.shifted ? 'yes' : 'no'}.</p>`,
           `<p>Base rate: ${escapeHtml(entry.baseRate.statement)}</p>`,
         );
       }
@@ -1047,18 +1049,20 @@ function renderMonthlyArtifact(artifact) {
   const comparisonHtml = `<p>Covered month: ${escapeHtml(comparisonSection.month)}; previous month: ${escapeHtml(comparisonSection.previousMonth)}.</p>${htmlTable(
     ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     comparisonSection.rows.map((row) => [
-      row.instrument,
-      showValue(row.previousValue),
-      showValue(row.currentValue),
-      showValue(row.change),
-      showValue(row.direction),
-      showValue(row.driver),
-      showValue(row.source),
-      showTime(row.publicationTime),
-      showTime(row.asOf),
+      weeklyText(row.instrument),
+      weeklyText(row.previousValue),
+      weeklyText(row.currentValue),
+      weeklyText(row.change),
+      weeklyText(row.direction),
+      weeklyText(row.driver),
+      weeklyText(row.source),
+      weeklyTimeText(row.publicationTime),
+      weeklyTimeText(row.asOf),
     ]),
   )}<p>Drivers: ${escapeHtml(
-    comparisonSection.drivers.length === 0 ? 'none recorded' : comparisonSection.drivers.join('; '),
+    comparisonSection.drivers.length === 0
+      ? 'none recorded'
+      : comparisonSection.drivers.map((driver) => weeklyText(driver)).join('; '),
   )}.</p>`;
 
   const learningSection = sections['Learning progress'];
@@ -1082,10 +1086,10 @@ function renderMonthlyArtifact(artifact) {
   const proxyHtml = htmlTable(
     ['Index', 'What moved', 'Driver', 'Transmission'],
     proxySection.rows.map((row) => [
-      row.index,
-      row.whatMoved,
-      showValue(row.driver),
-      showValue(row.transmission),
+      weeklyText(row.index),
+      weeklyText(row.whatMoved),
+      weeklyText(row.driver),
+      weeklyText(row.transmission),
     ]),
   );
 
@@ -1097,8 +1101,8 @@ function renderMonthlyArtifact(artifact) {
   const transmissionHtml = htmlTable(
     ['Mechanism', ...transmissionIndices],
     transmissionSection.mechanisms.map((entry) => [
-      entry.mechanism,
-      ...entry.transmissions.map((transmission) => transmission.transmission),
+      weeklyText(entry.mechanism),
+      ...entry.transmissions.map((transmission) => weeklyText(transmission.transmission)),
     ]),
   );
 
@@ -1109,9 +1113,9 @@ function renderMonthlyArtifact(artifact) {
 
   const revisionSection = sections['Model revision'];
   const revisionHtml = `<p>The reader wrote this model revision on ${escapeHtml(
-    showTime(revisionSection.asOf),
+    weeklyTimeText(revisionSection.asOf),
   )}; it is stored as the ${escapeHtml(revisionSection.record.kind)} record, in state ${escapeHtml(revisionSection.record.state)}.</p><blockquote>${escapeHtml(
-    revisionSection.text,
+    weeklyText(revisionSection.text, 120),
   )}</blockquote>`;
 
   const sectionHtml = {
@@ -1230,7 +1234,7 @@ function weeklyClaimsLines(section) {
   } else {
     for (const entry of section.entries) {
       lines.push(
-        `- ${inlineText(entry.claimId)} — ${inlineText(showValue(entry.proposition))} — outcome: ${outcomeWord(entry.outcome)} — lesson: ${inlineText(entry.lessonEmpty ? 'none recorded' : entry.lesson)}`,
+        `- ${inlineText(weeklyText(entry.claimId))} — ${inlineText(weeklyText(entry.proposition))} — outcome: ${outcomeWord(entry.outcome)} — lesson: ${inlineText(weeklyText(entry.lessonEmpty ? 'none recorded' : entry.lesson))}`,
       );
     }
   }
@@ -1314,6 +1318,21 @@ function weeklyTimeText(value) {
   return boundedLabel(showTime(value), 40);
 }
 
+function weeklyCoveredDayCell(row) {
+  const changes = Array.isArray(row.dailyChanges) ? row.dailyChanges : [];
+  const dates = Array.isArray(row.dailyChangeDates) ? row.dailyChangeDates : [];
+  if (changes.length === 0) return '—';
+  const parts = changes.map((change, index) => {
+    const signed = !Number.isFinite(change)
+      ? showValue(change)
+      : change === 0
+        ? '0'
+        : `${change > 0 ? '+' : ''}${change}`;
+    return `${dates[index] ?? '—'} ${signed}`;
+  });
+  return boundedLabel(parts.join('; '), 120);
+}
+
 function weeklyComparisonBarText(row) {
   return `${weeklyText(row.normalRange, 40)} — ${weeklyText(row.series)} — ${weeklyText(row.normalRangeSource)}, published ${weeklyTimeText(row.normalRangePublicationTime)}, as of ${weeklyTimeText(row.normalRangeAsOf)}`;
 }
@@ -1339,12 +1358,14 @@ function weeklyComparisonLines(section) {
     `Covered week: ${inlineText(showValue(section.week?.start))} to ${inlineText(showValue(section.week?.end))}; previous week: ${inlineText(showValue(section.previousWeek?.start))} to ${inlineText(showValue(section.previousWeek?.end))}.`,
     '',
     markdownTable(
-      ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
+      ['Instrument', 'Previous', 'Current', 'Change', 'Covered-day changes', 'Held out', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.rows.map((row) => [
         labelCell(weeklyText(row.instrument)),
         labelCell(weeklyPreviousCellText(row)),
         labelCell(weeklyText(row.currentValue)),
         labelCell(weeklyText(row.change)),
+        labelCell(weeklyCoveredDayCell(row)),
+        labelCell(row.ambiguous ? 'yes' : 'no'),
         labelCell(weeklyText(row.direction)),
         labelCell(weeklyText(row.series)),
         labelCell(weeklyComparisonBarText(row)),
@@ -1356,6 +1377,7 @@ function weeklyComparisonLines(section) {
     ),
     '',
     `Moved beyond normal range: ${movedText}.`,
+    `Held out (ambiguous): ${section.heldOut.length === 0 ? 'none' : section.heldOut.map((name) => inlineText(weeklyText(name))).join('; ')}.`,
     `Drivers: ${section.drivers.length === 0 ? 'none recorded' : section.drivers.map((driver) => inlineText(weeklyText(driver))).join('; ')}.`,
   ];
 }
@@ -1420,7 +1442,7 @@ function weeklyClaimsHtml(section) {
   return `${intro}<ul>${section.entries
     .map(
       (entry) =>
-        `<li>${escapeHtml(entry.claimId)} — ${escapeHtml(showValue(entry.proposition))} — outcome: ${escapeHtml(outcomeWord(entry.outcome))} — lesson: ${escapeHtml(entry.lessonEmpty ? 'none recorded' : entry.lesson)}</li>`,
+        `<li>${escapeHtml(weeklyText(entry.claimId))} — ${escapeHtml(weeklyText(entry.proposition))} — outcome: ${escapeHtml(outcomeWord(entry.outcome))} — lesson: ${escapeHtml(weeklyText(entry.lessonEmpty ? 'none recorded' : entry.lesson))}</li>`,
     )
     .join('')}</ul>`;
 }
@@ -1488,12 +1510,14 @@ function weeklyComparisonHtml(section) {
       ? 'none'
       : `${section.moved.map((name) => weeklyText(name)).join('; ')} (${section.movedCount} of ${section.rows.length})`;
   return `<p>Covered week: ${escapeHtml(showValue(section.week?.start))} to ${escapeHtml(showValue(section.week?.end))}; previous week: ${escapeHtml(showValue(section.previousWeek?.start))} to ${escapeHtml(showValue(section.previousWeek?.end))}.</p>${htmlTable(
-    ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
+    ['Instrument', 'Previous', 'Current', 'Change', 'Covered-day changes', 'Held out', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     section.rows.map((row) => [
       weeklyText(row.instrument),
       weeklyPreviousCellText(row),
       weeklyText(row.currentValue),
       weeklyText(row.change),
+      weeklyCoveredDayCell(row),
+      row.ambiguous ? 'yes' : 'no',
       weeklyText(row.direction),
       weeklyText(row.series),
       weeklyComparisonBarText(row),
@@ -1502,7 +1526,7 @@ function weeklyComparisonHtml(section) {
       weeklyTimeText(row.publicationTime),
       weeklyTimeText(row.asOf),
     ]),
-  )}<p>Moved beyond normal range: ${escapeHtml(movedText)}.</p><p>Drivers: ${escapeHtml(
+  )}<p>Moved beyond normal range: ${escapeHtml(movedText)}.</p><p>Held out (ambiguous): ${escapeHtml(section.heldOut.length === 0 ? 'none' : section.heldOut.map((name) => weeklyText(name)).join('; '))}.</p><p>Drivers: ${escapeHtml(
     section.drivers.length === 0
       ? 'none recorded'
       : section.drivers.map((driver) => weeklyText(driver)).join('; '),
@@ -1640,14 +1664,14 @@ ${correctionsHtml(artifact.corrections)}
 }
 
 function yearlyDiffLines(section) {
-  const addedText = section.added.length === 0 ? 'none' : section.added.map((entry) => inlineText(entry.id)).join('; ');
+  const addedText = section.added.length === 0 ? 'none' : section.added.map((entry) => inlineText(weeklyText(entry.id))).join('; ');
   const removedText =
-    section.removed.length === 0 ? 'none' : section.removed.map((entry) => inlineText(entry.id)).join('; ');
+    section.removed.length === 0 ? 'none' : section.removed.map((entry) => inlineText(weeklyText(entry.id))).join('; ');
   const changedText =
-    section.changed.length === 0 ? 'none' : section.changed.map((entry) => inlineText(entry.id)).join('; ');
-  const unchangedText = section.unchanged.length === 0 ? 'none' : section.unchanged.map(inlineText).join('; ');
+    section.changed.length === 0 ? 'none' : section.changed.map((entry) => inlineText(weeklyText(entry.id))).join('; ');
+  const unchangedText = section.unchanged.length === 0 ? 'none' : section.unchanged.map((entry) => inlineText(weeklyText(entry))).join('; ');
   const lines = [
-    `From ${inlineText(showValue(section.fromVersion))} to ${inlineText(showValue(section.toVersion))}.`,
+    `From ${inlineText(weeklyText(section.fromVersion))} to ${inlineText(weeklyText(section.toVersion))}.`,
     '',
     `Added (${section.counts.added}): ${addedText}.`,
     `Removed (${section.counts.removed}): ${removedText}.`,
@@ -1660,9 +1684,9 @@ function yearlyDiffLines(section) {
       markdownTable(
         ['Entry', 'Previous', 'Current'],
         section.changed.map((entry) => [
-          entry.id,
-          showValue(entry.before.connection),
-          showValue(entry.after.connection),
+          labelCell(weeklyText(entry.id)),
+          labelCell(weeklyText(entry.before.connection)),
+          labelCell(weeklyText(entry.after.connection)),
         ]),
       ),
     );
@@ -1671,11 +1695,11 @@ function yearlyDiffLines(section) {
 }
 
 function systemExpectationLine(entry) {
-  return `System expectation — holder: the system; basis: ${inlineText(showValue(entry.basis))}; as of: ${labelText(showValue(entry.asOf))}; recorded: ${labelText(showValue(entry.recorded))}; expected: ${inlineText(showValue(entry.expected))}; outcome: ${inlineText(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: no.`;
+  return `System expectation — holder: the system; basis: ${inlineText(weeklyText(entry.basis))}; as of: ${weeklyTimeText(entry.asOf)}; recorded: ${weeklyTimeText(entry.recorded)}; expected: ${inlineText(weeklyText(entry.expected))}; outcome: ${inlineText(weeklyText(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: no.`;
 }
 
 function readerExpectationLine(entry) {
-  return `Reader expectation — holder: the reader; basis: ${inlineText(showValue(entry.basis))}; as of: ${labelText(showValue(entry.asOf))}; recorded: ${labelText(showValue(entry.recorded))}; expected: ${inlineText(showValue(entry.proposition))}; confidence: ${inlineText(showValue(entry.confidence))}; outcome: ${inlineText(outcomeWord(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: yes.`;
+  return `Reader expectation — holder: the reader; basis: ${inlineText(weeklyText(entry.basis))}; as of: ${weeklyTimeText(entry.asOf)}; recorded: ${weeklyTimeText(entry.recorded)}; expected: ${inlineText(weeklyText(entry.proposition))}; confidence: ${inlineText(weeklyText(entry.confidence))}; outcome: ${inlineText(weeklyText(outcomeWord(entry.outcome)))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: yes.`;
 }
 
 function expectationComparable(entry) {
@@ -1710,17 +1734,17 @@ function yearlySpineLines(section) {
   return [
     inlineText(section.statement),
     '',
-    ...section.mechanisms.map((mechanism, index) => `${index + 1}. ${inlineText(mechanism)}`),
+    ...section.mechanisms.map((mechanism, index) => `${index + 1}. ${inlineText(weeklyText(mechanism))}`),
   ];
 }
 
 function yearlyLetterLines(section) {
   return [
-    `To: ${inlineText(section.to)}. Written by: ${inlineText(section.writtenBy)}.`,
+    `To: ${inlineText(weeklyText(section.to))}. Written by: ${inlineText(weeklyText(section.writtenBy))}.`,
     '',
     `> ${blockText(section.text).split('\n').join('\n> ')}`,
     '',
-    `Next year's focus: ${inlineText(section.nextYearFocus)}`,
+    `Next year's focus: ${inlineText(weeklyText(section.nextYearFocus))}`,
   ];
 }
 
@@ -1734,8 +1758,8 @@ function yearlySectionLines(heading, section, artifact) {
       if (version && version.record) {
         lines.push(
           '',
-          `Recorded as ${inlineText(version.record.kind)} ${inlineText(version.record.id)} in state ${inlineText(version.record.state)}; version ${inlineText(version.version)} succeeds ${inlineText(version.previousVersion)}.`,
-          `What changed, in the reader's words: ${inlineText(showValue(version.whatChanged))}`,
+          `Recorded as ${inlineText(version.record.kind)} ${inlineText(weeklyText(version.record.id))} in state ${inlineText(version.record.state)}; version ${inlineText(weeklyText(version.version))} succeeds ${inlineText(weeklyText(version.previousVersion))}.`,
+          `What changed, in the reader's words: ${inlineText(weeklyText(version.whatChanged))}`,
         );
       }
       return lines;
@@ -1754,16 +1778,16 @@ function yearlySectionLines(heading, section, artifact) {
 function yearlyDiffHtml(section, artifact) {
   const parts = [
     `<p>From ${escapeHtml(showValue(section.fromVersion))} to ${escapeHtml(showValue(section.toVersion))}.</p>`,
-    `<ul><li>Added (${escapeHtml(showValue(section.counts.added))}): ${escapeHtml(section.added.length === 0 ? 'none' : section.added.map((entry) => entry.id).join('; '))}.</li><li>Removed (${escapeHtml(showValue(section.counts.removed))}): ${escapeHtml(section.removed.length === 0 ? 'none' : section.removed.map((entry) => entry.id).join('; '))}.</li><li>Changed (${escapeHtml(showValue(section.counts.changed))}): ${escapeHtml(section.changed.length === 0 ? 'none' : section.changed.map((entry) => entry.id).join('; '))}.</li><li>Unchanged (${escapeHtml(showValue(section.counts.unchanged))}): ${escapeHtml(section.unchanged.length === 0 ? 'none' : section.unchanged.join('; '))}.</li></ul>`,
+    `<ul><li>Added (${escapeHtml(showValue(section.counts.added))}): ${escapeHtml(section.added.length === 0 ? 'none' : section.added.map((entry) => weeklyText(entry.id)).join('; '))}.</li><li>Removed (${escapeHtml(showValue(section.counts.removed))}): ${escapeHtml(section.removed.length === 0 ? 'none' : section.removed.map((entry) => weeklyText(entry.id)).join('; '))}.</li><li>Changed (${escapeHtml(showValue(section.counts.changed))}): ${escapeHtml(section.changed.length === 0 ? 'none' : section.changed.map((entry) => weeklyText(entry.id)).join('; '))}.</li><li>Unchanged (${escapeHtml(showValue(section.counts.unchanged))}): ${escapeHtml(section.unchanged.length === 0 ? 'none' : section.unchanged.map((entry) => weeklyText(entry)).join('; '))}.</li></ul>`,
   ];
   if (section.changed.length > 0) {
     parts.push(
       htmlTable(
         ['Entry', 'Previous', 'Current'],
         section.changed.map((entry) => [
-          entry.id,
-          showValue(entry.before.connection),
-          showValue(entry.after.connection),
+          weeklyText(entry.id),
+          weeklyText(entry.before.connection),
+          weeklyText(entry.after.connection),
         ]),
       ),
     );
@@ -1771,8 +1795,8 @@ function yearlyDiffHtml(section, artifact) {
   const version = artifact.frameworkVersion;
   if (version && version.record) {
     parts.push(
-      `<p>Recorded as ${escapeHtml(version.record.kind)} ${escapeHtml(version.record.id)} in state ${escapeHtml(version.record.state)}; version ${escapeHtml(showValue(version.version))} succeeds ${escapeHtml(showValue(version.previousVersion))}.</p>`,
-      `<p><strong>What changed, in the reader's words:</strong> ${escapeHtml(showValue(version.whatChanged))}</p>`,
+      `<p>Recorded as ${escapeHtml(version.record.kind)} ${escapeHtml(weeklyText(version.record.id))} in state ${escapeHtml(version.record.state)}; version ${escapeHtml(weeklyText(version.version))} succeeds ${escapeHtml(weeklyText(version.previousVersion))}.</p>`,
+      `<p><strong>What changed, in the reader's words:</strong> ${escapeHtml(weeklyText(version.whatChanged))}</p>`,
     );
   }
   return parts.join('\n');
@@ -1800,14 +1824,14 @@ function yearlyCalibrationHtml(section) {
 
 function yearlySpineHtml(section) {
   return `<p>${escapeHtml(section.statement)}</p><ol>${section.mechanisms
-    .map((mechanism) => `<li>${escapeHtml(mechanism)}</li>`)
+    .map((mechanism) => `<li>${escapeHtml(weeklyText(mechanism))}</li>`)
     .join('')}</ol>`;
 }
 
 function yearlyLetterHtml(section) {
-  return `<p>To: ${escapeHtml(section.to)}. Written by: ${escapeHtml(section.writtenBy)}.</p><blockquote>${escapeHtml(
+  return `<p>To: ${escapeHtml(weeklyText(section.to))}. Written by: ${escapeHtml(weeklyText(section.writtenBy))}.</p><blockquote>${escapeHtml(
     section.text,
-  )}</blockquote><p><strong>Next year's focus:</strong> ${escapeHtml(section.nextYearFocus)}</p>`;
+  )}</blockquote><p><strong>Next year's focus:</strong> ${escapeHtml(weeklyText(section.nextYearFocus))}</p>`;
 }
 
 function yearlySectionHtml(heading, section, artifact) {
@@ -1949,10 +1973,10 @@ function quarterlyCalibrationLines(section) {
     markdownTable(
       ['Band', 'Count', 'Hit rate', 'Proper score'],
       section.bands.map((band) => [
-        band.label,
-        showValue(band.count),
-        quarterlyRateText(band),
-        quarterlyScoreText(band),
+        labelCell(weeklyText(band.label)),
+        labelCell(weeklyText(band.count)),
+        labelCell(weeklyText(quarterlyRateText(band))),
+        labelCell(weeklyText(quarterlyScoreText(band))),
       ]),
     ),
   ];
@@ -1967,7 +1991,7 @@ function quarterlyClaimsLines(entries) {
   lines.push('');
   for (const entry of entries) {
     lines.push(
-      `- ${inlineText(entry.claimId)} — ${inlineText(showValue(entry.proposition))} — outcome: ${outcomeWord(entry.outcome)} — lesson: ${inlineText(entry.lessonEmpty ? 'none recorded' : entry.lesson)}`,
+      `- ${inlineText(weeklyText(entry.claimId))} — ${inlineText(weeklyText(entry.proposition))} — outcome: ${outcomeWord(entry.outcome)} — lesson: ${inlineText(weeklyText(entry.lessonEmpty ? 'none recorded' : entry.lesson))}`,
     );
   }
   return lines;
@@ -1979,7 +2003,7 @@ function quarterlyAuditLines(entries) {
   lines.push('');
   for (const entry of entries) {
     lines.push(
-      `- ${inlineText(entry.claimId)} — channel named: ${entry.channelNamed ? 'yes' : 'no'}; falsifier consistent: ${entry.falsifierConsistent ? 'yes' : 'no'}; adequate: ${entry.adequate ? 'yes' : 'no'}; paid: ${entry.paid ? 'yes' : 'no'}.`,
+      `- ${inlineText(weeklyText(entry.claimId))} — channel named: ${entry.channelNamed ? 'yes' : 'no'}; falsifier consistent: ${entry.falsifierConsistent ? 'yes' : 'no'}; adequate: ${entry.adequate ? 'yes' : 'no'}; paid: ${entry.paid ? 'yes' : 'no'}.`,
     );
   }
   return lines;
@@ -2000,7 +2024,7 @@ function quarterlySubscriptionLines(section) {
   } else {
     for (const entry of section.entries) {
       lines.push(
-        `- ${inlineText(showValue(entry.name))} — requirement: ${inlineText(entry.requirement || 'not recorded')} — monthly spend: ${inlineText(showValue(entry.monthlyUsd))} USD — keep: ${entry.keep ? 'yes' : 'no'}.`,
+        `- ${inlineText(weeklyText(entry.name))} — requirement: ${inlineText(weeklyText(entry.requirement || 'not recorded'))} — monthly spend: ${inlineText(weeklyText(entry.monthlyUsd))} USD — keep: ${entry.keep ? 'yes' : 'no'}.`,
       );
     }
   }
@@ -2011,7 +2035,7 @@ function quarterlySubscriptionLines(section) {
   );
   if (section.missingRequirement.length > 0) {
     lines.push(
-      `Not kept for want of a named requirement: ${section.missingRequirement.map(inlineText).join('; ')}.`,
+      `Not kept for want of a named requirement: ${section.missingRequirement.map((name) => inlineText(weeklyText(name))).join('; ')}.`,
     );
   }
   return lines;
@@ -2065,7 +2089,7 @@ function quarterlyExpectationLines(section) {
       continue;
     }
     lines.push(
-      `- ${quarterlyExpectationLabel(entry.holder)} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${labelText(showTime(entry.asOf))}; recorded: ${labelText(showTime(entry.recordedAt))}; expected: ${inlineText(showValue(entry.expected))}; outcome: ${inlineText(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.`,
+      `- ${quarterlyExpectationLabel(entry.holder)} — holder: ${inlineText(weeklyText(entry.holder))}; basis: ${inlineText(weeklyText(entry.basis))}; as of: ${weeklyTimeText(entry.asOf)}; recorded: ${weeklyTimeText(entry.recordedAt)}; expected: ${inlineText(weeklyText(entry.expected))}; outcome: ${inlineText(weeklyText(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.`,
     );
   }
   return lines;
@@ -2099,10 +2123,10 @@ function quarterlyCalibrationHtml(section) {
   return `<p>Proper scoring rule: Brier (the squared error of each forecast).</p><p>Resolved claims scored: ${escapeHtml(showValue(section.totalResolved))}.</p>${htmlTable(
     ['Band', 'Count', 'Hit rate', 'Proper score'],
     section.bands.map((band) => [
-      band.label,
-      showValue(band.count),
-      quarterlyRateText(band),
-      quarterlyScoreText(band),
+      weeklyText(band.label),
+      weeklyText(band.count),
+      weeklyText(quarterlyRateText(band)),
+      weeklyText(quarterlyScoreText(band)),
     ]),
   )}${excluded.length > 0 ? `<p>Excluded from scoring: ${escapeHtml(excluded)}.</p>` : ''}`;
 }
@@ -2113,7 +2137,7 @@ function quarterlyClaimsHtml(entries) {
   return `${intro}<ul>${entries
     .map(
       (entry) =>
-        `<li>${escapeHtml(entry.claimId)} — ${escapeHtml(showValue(entry.proposition))} — outcome: ${escapeHtml(outcomeWord(entry.outcome))} — lesson: ${escapeHtml(entry.lessonEmpty ? 'none recorded' : entry.lesson)}</li>`,
+        `<li>${escapeHtml(weeklyText(entry.claimId))} — ${escapeHtml(weeklyText(entry.proposition))} — outcome: ${escapeHtml(outcomeWord(entry.outcome))} — lesson: ${escapeHtml(weeklyText(entry.lessonEmpty ? 'none recorded' : entry.lesson))}</li>`,
     )
     .join('')}</ul>`;
 }
@@ -2124,7 +2148,7 @@ function quarterlyAuditHtml(entries) {
   return `${intro}<ul>${entries
     .map(
       (entry) =>
-        `<li>${escapeHtml(entry.claimId)} — channel named: ${entry.channelNamed ? 'yes' : 'no'}; falsifier consistent: ${entry.falsifierConsistent ? 'yes' : 'no'}; adequate: ${entry.adequate ? 'yes' : 'no'}; paid: ${entry.paid ? 'yes' : 'no'}.</li>`,
+        `<li>${escapeHtml(weeklyText(entry.claimId))} — channel named: ${entry.channelNamed ? 'yes' : 'no'}; falsifier consistent: ${entry.falsifierConsistent ? 'yes' : 'no'}; adequate: ${entry.adequate ? 'yes' : 'no'}; paid: ${entry.paid ? 'yes' : 'no'}.</li>`,
     )
     .join('')}</ul>`;
 }
@@ -2140,12 +2164,12 @@ function quarterlySubscriptionHtml(section) {
       : section.entries
           .map(
             (entry) =>
-              `<li>${escapeHtml(showValue(entry.name))} — requirement: ${escapeHtml(entry.requirement || 'not recorded')} — monthly spend: ${escapeHtml(showValue(entry.monthlyUsd))} USD — keep: ${entry.keep ? 'yes' : 'no'}.</li>`,
+              `<li>${escapeHtml(weeklyText(entry.name))} — requirement: ${escapeHtml(weeklyText(entry.requirement || 'not recorded'))} — monthly spend: ${escapeHtml(weeklyText(entry.monthlyUsd))} USD — keep: ${entry.keep ? 'yes' : 'no'}.</li>`,
           )
           .join('');
   const missing =
     section.missingRequirement.length > 0
-      ? `<p>Not kept for want of a named requirement: ${escapeHtml(section.missingRequirement.join('; '))}.</p>`
+      ? `<p>Not kept for want of a named requirement: ${escapeHtml(section.missingRequirement.map((name) => weeklyText(name)).join('; '))}.</p>`
       : '';
   return `<ul>${items}</ul><p>Total monthly spend: ${escapeHtml(showValue(section.totalMonthlyUsd))} USD.</p><p>${escapeHtml(section.ceilingStatement)}</p>${missing}`;
 }
@@ -2178,7 +2202,7 @@ function quarterlyExpectationHtml(section) {
       ) {
         return `<li>Not compared — ${escapeHtml(quarterlyExpectationLabel(entry.holder))}: no recorded outcome or complete attribution, so no match is stated.</li>`;
       }
-      return `<li>${escapeHtml(quarterlyExpectationLabel(entry.holder))} — holder: ${escapeHtml(showValue(entry.holder))}; basis: ${escapeHtml(showValue(entry.basis))}; as of: ${escapeHtml(showTime(entry.asOf))}; recorded: ${escapeHtml(showTime(entry.recordedAt))}; expected: ${escapeHtml(showValue(entry.expected))}; outcome: ${escapeHtml(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.</li>`;
+      return `<li>${escapeHtml(quarterlyExpectationLabel(entry.holder))} — holder: ${escapeHtml(weeklyText(entry.holder))}; basis: ${escapeHtml(weeklyText(entry.basis))}; as of: ${escapeHtml(weeklyTimeText(entry.asOf))}; recorded: ${escapeHtml(weeklyTimeText(entry.recordedAt))}; expected: ${escapeHtml(weeklyText(entry.expected))}; outcome: ${escapeHtml(weeklyText(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.</li>`;
     })
     .join('');
   return `${intro}<ul>${items}</ul>`;

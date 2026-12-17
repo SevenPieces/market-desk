@@ -193,8 +193,9 @@ export function reviewExplanation({
   item,
   attempt,
   read = false,
-  concepts = [],
+  concepts,
   conceptOrder = null,
+  at = null,
 }) {
   const chain = item?.chain ?? [];
   const moves = item?.moves ?? [];
@@ -274,17 +275,22 @@ export function reviewExplanation({
         ? 'contradicted'
         : 'successful';
 
-  if (concepts !== undefined && !Array.isArray(concepts)) {
+  const pendingConcept = conceptOrder ?? item?.conceptOrder ?? null;
+  if (pendingConcept !== null && pendingConcept !== undefined) {
+    if (!Array.isArray(concepts)) {
+      throw new TypeError('reviewExplanation requires concepts when the item carries a concept order');
+    }
+  } else if (concepts !== undefined && !Array.isArray(concepts)) {
     throw new TypeError('reviewExplanation requires concepts to be an array of concept states');
   }
+  const conceptStates = Array.isArray(concepts) ? concepts : [];
   // A successful explanation of an unadmitted concept is pending admission: it
   // demonstrates only once the concept is admitted and queues no retry yet; the
-  // run records the pendingAdmission field on the item record (ADV-10).
-  const pendingConcept = conceptOrder ?? item?.conceptOrder ?? null;
+  // run records the pendingAdmission field on the item record (ADV-10/ADV2-4).
   const unadmitted =
     pendingConcept !== null &&
     pendingConcept !== undefined &&
-    !isAdmittedConcept(Array.isArray(concepts) ? concepts : [], pendingConcept);
+    !isAdmittedConcept(conceptStates, pendingConcept);
   const pendingAdmission = successful && unadmitted;
   return {
     itemId,
@@ -303,6 +309,9 @@ export function reviewExplanation({
     reTeachQueued: verdict === 'incomplete',
     pendingAdmission,
     pendingAdmissionConcept: pendingAdmission ? pendingConcept : null,
+    pendingAdmissionAt: pendingAdmission
+      ? (at ?? attempt?.at ?? item?.period?.end ?? null)
+      : null,
   };
 }
 

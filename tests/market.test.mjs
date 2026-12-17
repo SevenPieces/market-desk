@@ -681,3 +681,56 @@ test('market validation errors stay bounded for long caller values (bounded erro
     },
   );
 });
+
+test('a non-material conflict cannot be marked ambiguous (ADV2-2)', () => {
+  const base = referenceRow({ value: 5123.45, normalRange: 20 });
+  const reading = (value) => ({
+    value,
+    source: 'Other Wire',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+  });
+  assert.throws(
+    () => tapeRow({ ...base, conflict: { ambiguous: true, readings: [reading(5124)] } }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a non-material conflict marked ambiguous is refused');
+      assert.match(String(error.message), /S&P 500/);
+      return true;
+    },
+  );
+  const corroborated = tapeRow({ ...base, conflict: { ambiguous: false, readings: [reading(5124)] } });
+  assert.equal(corroborated.ambiguous, false);
+});
+
+test('tape rows reject invalid reference-context timestamps and blank sources (ADV2-8)', () => {
+  const at = '2026-12-09T15:00:00+08:00';
+  const cases = [
+    ['prior publication banana', { priorClose: { value: 5090, source: 'Example Market Data', publicationTime: 'banana', asOf: at, series: 'Example Market Data S&P 500 daily closes' } }],
+    ['prior impossible as-of', { priorClose: { value: 5090, source: 'Example Market Data', publicationTime: '2026-12-08T14:00:00+08:00', asOf: '2026-02-30 09:00', series: 'Example Market Data S&P 500 daily closes' } }],
+    ['prior blank source', { priorClose: { value: 5090, source: '', publicationTime: '2026-12-08T14:00:00+08:00', asOf: at, series: 'Example Market Data S&P 500 daily closes' } }],
+    ['bar publication invalid', { normalRangePublicationTime: 'not-a-time' }],
+    ['bar blank source', { normalRangeSource: '' }],
+    ['quote publication invalid', { publicationTime: 'not-a-time' }],
+  ];
+  for (const [label, overrides] of cases) {
+    assert.throws(
+      () => tapeRow(referenceRow(overrides)),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        assert.match(String(error.message), /S&P 500/, `${label}: names the instrument`);
+        return true;
+      },
+    );
+  }
+  const longBadTime = 'not-a-time ' + 'x'.repeat(5000);
+  assert.throws(
+    () => tapeRow(referenceRow({ publicationTime: longBadTime })),
+    (error) => {
+      assert.ok(error instanceof TypeError);
+      const message = String(error.message);
+      assert.ok(message.length <= 200, `long invalid timestamp message is bounded (saw ${message.length})`);
+      assert.ok(!/x{64,}/.test(message), 'the long timestamp payload is not echoed');
+      return true;
+    },
+  );
+});
