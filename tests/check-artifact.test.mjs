@@ -1980,3 +1980,90 @@ test('the daily gate refuses phrase-token sources in tape and figure cells while
     assertAccepted(runCheck(sample.replace(figureLine, figureLine.replace('Example Market Data', good))), `figure source ${JSON.stringify(good)} passes`);
   }
 });
+
+test('the daily gate does not let decoy figure-table columns hide a placeholder or blank real column (decoy columns)', () => {
+  const sample = dailySample();
+  const figureHeader = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const figureSep = '|---|---|---|---|---|';
+  const figureRow = '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  const block = `${figureHeader}\n${figureSep}\n${figureRow}`;
+  assert.ok(sample.includes(block), 'the figure table block exists');
+  const replaceFigure = (header, row, sepCount = null) => {
+    const cols = header.split('|').length - 2;
+    const sep = `|${'---|'.repeat(sepCount ?? cols)}`;
+    return sample.replace(block, `${header}\n${sep}\n${row}`);
+  };
+
+  // Valid table passes.
+  assertAccepted(runCheck(sample), 'the valid Source/Published/As of figure table passes');
+
+  // Decoy 'Source URL' column (valid) beside a real 'Source' column holding N/A fails.
+  const decoySource = replaceFigure(
+    '| Figure | Value | Source | Source URL | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | N/A | https://example.com/data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+  );
+  const decoySourceResult = runCheck(decoySource);
+  assert.equal(decoySourceResult.status, 1, 'a real Source column with N/A beside a decoy Source URL fails');
+  assert.match(decoySourceResult.stdout, /bare-figure/);
+
+  // Decoy 'Published note' beside a blank real Published column fails.
+  const decoyPublished = replaceFigure(
+    '| Figure | Value | Source | Published note | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | Example Market Data | some note |  | 2026-12-09 15:00 |',
+  );
+  const decoyPubResult = runCheck(decoyPublished);
+  assert.equal(decoyPubResult.status, 1, 'a blank real Published column fails despite a decoy note');
+  assert.match(decoyPubResult.stdout, /bare-figure|attribution|published/i);
+
+  // Decoy 'As of note' beside a blank real As of column fails.
+  const decoyAsOf = replaceFigure(
+    '| Figure | Value | Source | Published (Asia/Shanghai) | As of note | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | some note |  |',
+  );
+  const decoyAsOfResult = runCheck(decoyAsOf);
+  assert.equal(decoyAsOfResult.status, 1, 'a blank real As of column fails despite a decoy note');
+  assert.match(decoyAsOfResult.stdout, /bare-figure|attribution|as of/i);
+
+  // Decoy 'Status note' beside a real Source column holding N/A fails.
+  const decoyStatus = replaceFigure(
+    '| Figure | Value | Status note | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | ok | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+  );
+  const decoyStatusResult = runCheck(decoyStatus);
+  assert.equal(decoyStatusResult.status, 1, 'an N/A real Source column fails despite a decoy Status note');
+  assert.match(decoyStatusResult.stdout, /bare-figure|source/i);
+});
+
+test('range Context heads reject punctuation-glued label tokens while valid range heads and punctuated sources pass (range heads)', () => {
+  const sample = dailySample();
+  const contextLine = /^- Context \(derived\):.*$/m;
+  const withContext = (line) => sample.replace(contextLine, line);
+  const rangeLine = (labelLevel, source = 'Example Market Data') =>
+    `- Context (derived): ${labelLevel}; 60-day range 4900–5200, position 74.5% — ${source}, as of 2026-12-09 15:00 (published 2026-12-09 15:00).`;
+
+  for (const [label, labelLevel] of [
+    ['US ) cash 150', 'US ) cash 150'],
+    ['US ( cash', 'US ( cash'],
+    ['US . cash', 'US . cash'],
+    ['US ; cash', 'US ; cash'],
+  ]) {
+    const result = runCheck(withContext(rangeLine(labelLevel)));
+    assert.equal(result.status, 1, `range head "${label}" fails the gate`);
+    assert.match(result.stdout, /daily-item-context/);
+  }
+
+  for (const [label, labelLevel] of [
+    ['US 10', 'US 10'],
+    ['US — cash 4.5', 'US — cash 4.5'],
+    ['gold 2650', 'gold 2650'],
+  ]) {
+    assertAccepted(runCheck(withContext(rangeLine(labelLevel))), `range head "${label}" passes`);
+  }
+
+  for (const source of ['Desk ) — primary note', 'Example ()']) {
+    assertAccepted(
+      runCheck(withContext(rangeLine('US 10', source))),
+      `punctuated source "${source}" is still accepted`,
+    );
+  }
+});

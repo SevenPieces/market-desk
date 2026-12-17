@@ -545,10 +545,10 @@ function checkFigures(lines) {
       const exact = header.findIndex((cell) => pattern.test(String(cell ?? '').trim()));
       return exact >= 0 ? exact : headerIndex(header, fallbackName);
     };
-    const statusAt = findColumn(/^status\b/i, 'status');
-    const sourceAt = findColumn(/^source\b/i, 'source');
-    const publishedAt = findColumn(/^published\b/i, 'published');
-    const asOfAt = findColumn(/^as of\b/i, 'as of');
+    const statusAt = findColumn(/^status(?:\s*\([^)]*\))?$/i, 'status');
+    const sourceAt = findColumn(/^source(?:\s*\([^)]*\))?$/i, 'source');
+    const publishedAt = findColumn(/^published(?:\s*\([^)]*\))?$/i, 'published');
+    const asOfAt = findColumn(/^as of(?:\s*\([^)]*\))?$/i, 'as of');
     if (sourceAt < 0 || publishedAt < 0 || asOfAt < 0) {
       problems.push('bare-figure (missing-attribution-columns)');
       continue;

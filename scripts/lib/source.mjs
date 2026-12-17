@@ -151,7 +151,13 @@ export function containsPlaceholderToken(tokens, { allowNamedPrefix = false } = 
     // ("US — cash 4.50", "Desk ) — primary note"); leading/trailing dash
     // placeholders are refused.
     if (/^[—–-]+$/.test(token) && index > 0 && index < list.length - 1) continue;
-    if (/^[()[\]{}"'.,;:!?&/\\|]+$/.test(token) && list.length > 1) continue;
+    if (
+      allowNamedPrefix &&
+      /^[()[\]{}"'.,;:!?&/\\|]+$/.test(token) &&
+      list.length > 1
+    ) {
+      continue;
+    }
     return 'contains a placeholder';
   }
   return null;
