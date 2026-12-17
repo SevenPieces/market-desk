@@ -2119,3 +2119,21 @@ test('spaced-initial NA variants stay refused by createItem/createFigure while t
     );
   }
 });
+
+test('a rendered figure with a tiny value 1e-7 passes its own gate (ADV11-1)', () => {
+  const item = urlItem('https://example.com/a', {
+    figures: [
+      createFigure({
+        label: 'Tiny rate',
+        value: 1e-7,
+        unit: 'fraction',
+        source: 'Example Market Data',
+        publicationTime: '2026-12-09T15:00:00+08:00',
+        asOf: '2026-12-09T15:00:00+08:00',
+      }),
+    ],
+  });
+  const rendered = renderArtifact(makeArtifact({ items: [item] }));
+  assert.ok(rendered.markdown.includes('1e-7'), 'the rendered figure shows the value');
+  assert.equal(dailyGateAccepts(rendered.markdown), true, 'the rendered 1e-7 figure table passes the gate');
+});

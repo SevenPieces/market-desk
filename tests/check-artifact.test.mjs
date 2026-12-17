@@ -2837,3 +2837,87 @@ test('note-first-column figure tables and non-Figure narrative tables are distin
 
   assertAccepted(runCheck(sample), 'valid Figure tables pass');
 });
+
+test('figure Value accepts valid numeric forms and rejects placeholders (ADV11-1)', () => {
+  const sample = dailySample();
+  const block = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  const withValue = (value) =>
+    sample.replace(block, `| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | ${value} | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`);
+  for (const good of ['.5', '5.', '1e3', '1e-7', '1e+21', '-2.5', '+2.5']) {
+    assertAccepted(runCheck(withValue(good)), `figure Value "${good}" passes`);
+  }
+  for (const bad of ['1,000', '5%', 'NaN', 'Infinity', 'banana', '']) {
+    const result = runCheck(withValue(bad));
+    assert.equal(result.status, 1, `figure Value "${bad}" fails`);
+    assert.match(result.stdout, /bare-figure \(value\)/);
+  }
+});
+
+test('single keyword non-Figure columns require a Value column, while comparison/trend shapes are value-optional (ADV11-2, ADV11-3)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  for (const column of ['Current', 'Change (derived)', 'Previous', 'Base rate', 'Direction', 'Regime label']) {
+    for (const value of ['5123.45', 'banana']) {
+      const table = `| Instrument | ${column} | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | ${value} | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`;
+      const result = runCheck(append(table));
+      assert.equal(result.status, 1, `Instrument | ${column} (${value}) without Value fails`);
+      assert.match(result.stdout, /bare-figure \(missing-value-column\)/);
+    }
+  }
+  for (const [label, table] of [
+    ['Dimension | % Change', '| Dimension | % Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| Policy stance | 0.5 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Dimension | Changes', '| Dimension | Changes | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| Policy stance | 2 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Series | Regime', '| Series | Regime | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | neutral | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Series | Shifted', '| Series | Shifted | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | no | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Series | Regime | Shifted', '| Series | Regime | Shifted | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|\n| S&P 500 | neutral | no | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Series | Regime label | Base rate', '| Series | Regime label | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|\n| S&P 500 | neutral | 50% | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+  ]) {
+    assertAccepted(runCheck(append(table)), `${label} with attribution passes`);
+  }
+});
+
+test('parenthetical derived first-column tables are value-optional, while non-derived Statistic (note) needs attribution (ADV11-4)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  for (const first of ['Band (note)', 'Note (note)', 'Count (note)', 'Statistic (note)']) {
+    const table = `| ${first} | Value |\n|---|---|\n| Brier score | 0.12 |`;
+    assertAccepted(runCheck(append(table)), `${first} with a derived label passes without attribution`);
+  }
+  const nonDerived = append('| Statistic (note) | Value |\n|---|---|\n| S&P 500 | 5123.45 |');
+  const nonDerivedResult = runCheck(nonDerived);
+  assert.equal(nonDerivedResult.status, 1, 'Statistic (note) with a non-derived label fails');
+  assert.match(nonDerivedResult.stdout, /bare-figure \(missing-attribution-columns\)/);
+
+  for (const first of ['Band', 'Statistic']) {
+    assertAccepted(
+      runCheck(append(`| ${first} | Value |\n|---|---|\n| Brier score | 0.12 |`)),
+      `exact ${first} with a derived label passes`,
+    );
+  }
+});
+
+test('comparison cells are validated as numeric or narrative while no-attribution comparison tables still fail (ADV11-5)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const comparison = (current, previous = '4.75', change = '-0.25') =>
+    `| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| Policy stance | ${current} | ${previous} | ${change} | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`;
+  const banana = runCheck(append(comparison('banana')));
+  assert.equal(banana.status, 1, 'a banana Current comparison cell fails');
+  assert.match(banana.stdout, /bare-figure \(value\)/);
+  const allBanana = runCheck(append(comparison('banana', 'banana', 'banana')));
+  assert.equal(allBanana.status, 1, 'all-banana comparison cells fail');
+  assert.match(allBanana.stdout, /bare-figure \(value\)/);
+  const valid = runCheck(append(comparison('4.5')));
+  assertAccepted(valid, 'a numeric attributed comparison table passes');
+
+  const narrative = runCheck(
+    append('| Series | Direction | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|\n| S&P 500 | up | The base rate cannot be computed | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'),
+  );
+  assertAccepted(narrative, 'a narrative Base rate "cannot be computed" passes');
+
+  const noAttribution = runCheck(
+    append('| Dimension | Current | Previous | Change |\n|---|---|---|---|\n| Policy stance | 4.5 | 4.75 | -0.25 |'),
+  );
+  assert.equal(noAttribution.status, 1, 'a numeric comparison table without attribution still fails');
+  assert.match(noAttribution.stdout, /bare-figure \(missing-attribution-columns\)/);
+});

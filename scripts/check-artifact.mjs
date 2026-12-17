@@ -124,7 +124,7 @@ function isBlankAttribution(cell) {
   return cell === '' || /^[—–-]+$/.test(cell.trim());
 }
 
-const NUMERIC_TEXT = /^[+-]?\d+(?:\.\d+)?$/;
+const NUMERIC_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 function isNumericText(text) {
   return NUMERIC_TEXT.test(String(text ?? '').trim());
@@ -510,14 +510,16 @@ function checkCorrections(correctionDue, sections) {
  */
 function isFigureTable(header, rows = []) {
   const columns = header.map((cell) => String(cell ?? '').trim().toLowerCase());
-  const first = columns[0] ?? '';
+  // The first-column narrative/derived checks use the base name with any
+  // parenthetical suffix stripped (e.g. "Index (note)", "Band (note)").
+  const first = (columns[0] ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim();
   // The monthly proxy "what moved / driver / transmission" table is a narrative
   // table, not a quoted-figure table, even when a "what moved" cell happens to
   // be just a number (D-1).
   if (first === 'index' && columns[1] === 'what moved') return false;
   // Figure tables are anchored on the measure column (exact or parenthetical
   // suffix, e.g. "Figure (note)", "Series (note)", "Instrument (note)").
-  if (/^(?:instrument|series|dimension|measure|figure|metric|index|reading)(?:\s*\([^)]*\))?$/i.test(first)) {
+  if (['instrument', 'series', 'dimension', 'measure', 'figure', 'metric', 'index', 'reading'].includes(first)) {
     return true;
   }
   // A derived-statistics table (band counts, notes, a Brier score) needs no
@@ -610,22 +612,29 @@ function checkFigures(lines) {
     // Supplementary no-figure/no-numeric tables (Instrument/Status, Note/Value
     // text tables) are not figure tables.
     if (!hasAnyFigureColumn && !hasNumericCell && !hasFigureHeader) continue;
-    // Comparison tables (weekly/monthly tape comparisons, with Previous/Current/
-    // Change columns) and trend/regime narrative tables (Series/Direction/
-    // Regime label/Base rate) keep attribution checks but do not require a
-    // Value column.
-    const isComparisonTable = headerCells.some((cell) =>
-      /^(?:previous|current|change)(?:\b|\s|$)/i.test(cell),
-    );
-    const isTrendTable =
-      headerCells.some((cell) =>
-        /^(?:direction|regime label|base rate)(?:\b|\s|$)/i.test(cell),
-      ) ||
-      (String(headerCells[0] ?? '').trim().toLowerCase() === 'series' &&
-        headerCells.some((cell) => /^direction(?:\b|\s|$)/i.test(cell)));
-    // Only non-Figure-headed narrative/comparison tables are value-optional;
-    // a table with an explicit Figure header always requires a Value column.
-    const valueOptionalTable = !hasFigureHeader && (isComparisonTable || isTrendTable);
+    // Comparison columns (Previous/Current/Change/Changes/% Change) and trend
+    // columns (Direction/Regime/Regime label/Base rate/Shifted) classify
+    // value-optional narrative tables. A Figure-headed table always requires a
+    // Value/Amount column; only non-Figure Series/Dimension comparison/trend
+    // shapes (or >=2 comparison columns anywhere) are value-optional.
+    const comparisonPattern = /^(?:%?\s*changes?|previous|current)(?:\b|\s|\(|%|$)/i;
+    const trendPattern = /^(?:directions?|regimes?|regime labels?|base rates?|shifted)(?:\b|\s|\(|$)/i;
+    const comparisonColumns = [];
+    headerCells.forEach((cell, index) => {
+      if (comparisonPattern.test(cell.trim())) comparisonColumns.push(index);
+    });
+    const comparisonCount = comparisonColumns.length;
+    const trendCount = headerCells.filter((cell) => trendPattern.test(cell.trim())).length;
+    const firstBase = String(headerCells[0] ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s*\([^)]*\)\s*$/, '')
+      .trim();
+    const firstIsSeriesDimension = firstBase === 'series' || firstBase === 'dimension';
+    const hasComparisonShape =
+      comparisonCount >= 2 || (firstIsSeriesDimension && comparisonCount >= 1);
+    const hasTrendShape = firstIsSeriesDimension && trendCount >= 1;
+    const valueOptionalTable = !hasFigureHeader && (hasComparisonShape || hasTrendShape);
     if (!hasValueColumn) {
       if ((hasFigureHeader || hasOtherFigureColumns) && !valueOptionalTable) {
         problems.push('bare-figure (missing-value-column)');
@@ -704,6 +713,22 @@ function checkFigures(lines) {
       let sourceBad = false;
       let publishedBad = false;
       let asOfBad = false;
+      if (valueOptionalTable && hasComparisonShape && !hasFigureHeader) {
+        for (const index of comparisonColumns) {
+          const trimmed = cellText(index);
+          const header = headerCells[index] ?? '';
+          const dashBlank = trimmed === '' || /^[—–-]+$/.test(trimmed);
+          const percentNumeric =
+            trimmed.endsWith('%') && isNumericText(trimmed.slice(0, -1).trim());
+          const numeric = isNumericText(trimmed) || percentNumeric;
+          if (dashBlank || numeric) continue;
+          if (/^current(?:\b|\s|\(|%|$)/i.test(header) && trimmed.toLowerCase() === 'unavailable') {
+            continue;
+          }
+          if (/^previous(?:\b|\s|\(|%|$)/i.test(header) && parsePreviousCell(trimmed)) continue;
+          valueBad = true;
+        }
+      }
       for (const index of valueColumns) {
         const trimmed = cellText(index);
         const validValue = isNumericText(trimmed) || /^[—–-]+$/.test(trimmed);
