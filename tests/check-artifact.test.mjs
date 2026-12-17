@@ -1509,12 +1509,27 @@ test('the daily gate rejects placeholder sources in the tape row, item figures a
     'a plain valid outlet with a URL passes',
   );
 
+  for (const [label, outlet] of [
+    ['N/A Corp outlet', '- Source: N/A Corp — https://ok.example/1'],
+    ['research outlet', '- Source: Example Wire (research) — https://ok.example/1'],
+    ['no-URL outlet line', '- Source: Example Wire'],
+  ]) {
+    assertAccepted(
+      runCheck(sample.replace('- Source: Example Wire — https://example.com/a', outlet)),
+      `${label}: passes the gate`,
+    );
+  }
+
   // Empty outlet with the template/delimiter space(s) around the dash fails.
   for (const [label, sourceLine, corroborationLine] of [
     ['empty outlet template space', '- Source:  — https://ok.example/1', null],
     ['empty outlet multiple spaces', '- Source:   — https://ok.example/1', null],
+    ['empty outlet single space', '- Source: — https://ok.example/1', null],
+    ['empty outlet tab separator', '- Source:\t— https://ok.example/1', null],
     ['empty corroboration template space', null, '- Corroboration:  — https://ok.example/2'],
     ['empty corroboration multiple spaces', null, '- Corroboration:   — https://ok.example/2'],
+    ['empty corroboration single space', null, '- Corroboration: — https://ok.example/2'],
+    ['empty corroboration second segment', null, '- Corroboration: Example Wire — https://ok.example/1; — https://ok.example/2'],
   ]) {
     let mutated = sample;
     if (sourceLine !== null) {

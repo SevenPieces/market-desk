@@ -955,8 +955,9 @@ function checkDailyStructure(lines, cadence, sections) {
           ? outletMatch[2].split('; ')
           : [outletMatch[2]];
       for (const segment of segments) {
-        const outlet = segment.split(' — ')[0].trim();
-        if (isPlaceholderSource(outlet)) {
+        const trimmedSegment = segment.trim();
+        const outlet = trimmedSegment.split(' — ')[0].trim();
+        if (/^[—–\-]+(?:\s|$)/.test(trimmedSegment) || isPlaceholderSource(outlet)) {
           problems.push('daily-item-source');
           break;
         }
