@@ -2921,3 +2921,96 @@ test('comparison cells are validated as numeric or narrative while no-attributio
   assert.equal(noAttribution.status, 1, 'a numeric comparison table without attribution still fails');
   assert.match(noAttribution.stdout, /bare-figure \(missing-attribution-columns\)/);
 });
+
+test('nested parenthetical headers are classified by their base anchor name (nested parentheticals)', () => {
+  const sample = dailySample();
+  const block = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  const append = (table) => `${sample}\n${table}\n`;
+  const withTable = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+
+  const figureNested = runCheck(
+    withTable(
+      '| Figure (note) (x) | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| 4.2 | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ),
+  );
+  assert.equal(figureNested.status, 1, 'Figure (note) (x) with N/A source fails');
+  assert.match(figureNested.stdout, /missing-value-column|bare-figure \(source\)/);
+
+  assertAccepted(
+    runCheck(append('| Band (note) (x) | Value |\n|---|---|\n| Brier score | 0.12 |')),
+    'Band (note) (x) with a derived note passes',
+  );
+
+  const seriesNested = runCheck(
+    append('| Series (a) (b) | Direction | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|\n| S&P 500 | up | .5 | — | — | — |'),
+  );
+  assert.equal(seriesNested.status, 1, 'Series (a) (b) with dash attribution fails attribution checks');
+  assert.match(seriesNested.stdout, /bare-figure \(source\)|bare-figure \(published\)|bare-figure \(as of\)/);
+
+  const categoryValue = runCheck(
+    withTable(
+      '| Category | Value (note) (x) | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | abc | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ),
+  );
+  assert.equal(categoryValue.status, 1, 'Category | Value (note) (x) with abc and N/A source fails');
+  assert.match(categoryValue.stdout, /bare-figure \(value\)/);
+  assert.match(categoryValue.stdout, /bare-figure \(source\)/);
+
+  // Single-paren controls unchanged.
+  assertAccepted(
+    runCheck(append('| Band (note) | Value |\n|---|---|\n| Brier score | 0.12 |')),
+    'single-paren Band (note) with derived label still passes',
+  );
+  const singleSeries = runCheck(
+    append('| Series (note) | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 4.2 | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |'),
+  );
+  assert.equal(singleSeries.status, 1, 'single-paren Series (note) with N/A source still fails');
+  assert.match(singleSeries.stdout, /bare-figure \(source\)/);
+});
+
+test('numeric forms in value-optional tables and daily tape values are accepted while placeholders fail (numeric forms)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+
+  const comparison = runCheck(
+    append('| Dimension | Current | Previous | Change |\n|---|---|---|---|\n| Policy stance | .5 | 5. | 1e3 |'),
+  );
+  assert.equal(comparison.status, 1, 'numeric comparison without attribution fails');
+  assert.match(comparison.stdout, /bare-figure \(missing-attribution-columns\)/);
+
+  const reading = runCheck(append('| Instrument | Reading |\n|---|---|\n| S&P 500 | .5 |'));
+  assert.equal(reading.status, 1, 'unattributed numeric Instrument | Reading fails');
+  assert.match(reading.stdout, /bare-figure \(missing-attribution-columns\)/);
+
+  const seriesDash = runCheck(
+    append('| Series | Direction | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|\n| S&P 500 | up | .5 | — | — | — |'),
+  );
+  assert.equal(seriesDash.status, 1, 'Series | Direction with .5 and dash attribution fails attribution');
+  assert.match(seriesDash.stdout, /bare-figure \(source\)|bare-figure \(published\)|bare-figure \(as of\)/);
+  assert.doesNotMatch(seriesDash.stdout, /bare-figure \(value\)/);
+
+  // Daily tape value forms: valid numeric forms pass the value check; placeholders still fail.
+  const lines = sample.split('\n');
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const headers = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const valueAt = headers.indexOf('Value');
+  const setTapeValue = (value) => {
+    const cells = spLine.split('|').slice(1, -1).map((c) => c.trim());
+    cells[valueAt] = value;
+    return sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  };
+  for (const good of ['1e-7', '.5', '4.5']) {
+    const result = runCheck(setTapeValue(good));
+    assert.doesNotMatch(result.stdout, /daily-tape-value/, `tape value "${good}" passes the value check`);
+  }
+  for (const bad of ['NaN', 'Infinity', 'banana']) {
+    const result = runCheck(setTapeValue(bad));
+    assert.equal(result.status, 1, `tape value "${bad}" fails`);
+    assert.match(result.stdout, /daily-tape-value/);
+  }
+});

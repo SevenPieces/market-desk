@@ -116,8 +116,9 @@ function headerIndex(cells, name) {
 }
 
 function isNumericCell(cell) {
-  const value = cell.replace(/,/g, '').trim();
-  return /^-?\d+(?:\.\d+)?%?$/.test(value);
+  let value = String(cell ?? '').replace(/,/g, '').trim();
+  if (value.endsWith('%')) value = value.slice(0, -1).trim();
+  return NUMERIC_TEXT.test(value);
 }
 
 function isBlankAttribution(cell) {
@@ -512,7 +513,7 @@ function isFigureTable(header, rows = []) {
   const columns = header.map((cell) => String(cell ?? '').trim().toLowerCase());
   // The first-column narrative/derived checks use the base name with any
   // parenthetical suffix stripped (e.g. "Index (note)", "Band (note)").
-  const first = (columns[0] ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+  const first = (columns[0] ?? '').replace(/(?:\s*\([^)]*\)\s*)+$/, '').trim();
   // The monthly proxy "what moved / driver / transmission" table is a narrative
   // table, not a quoted-figure table, even when a "what moved" cell happens to
   // be just a number (D-1).
@@ -532,7 +533,7 @@ function isFigureTable(header, rows = []) {
     const labels = rows.map((line) => (cellsOf(line)[0] ?? '').trim()).filter(Boolean);
     return !labels.every((label) => derivedLabel.test(label));
   }
-  return header.some((cell) => /^(?:value|amount)(?:\s*\([^)]*\))?$/i.test(cell.trim()));
+  return header.some((cell) => /^(?:value|amount)(?:\s*\([^)]*\))*$/i.test(cell.trim()));
 }
 
 /** Every numeric figure row carries its source, publication and as-of cells. */
@@ -588,17 +589,17 @@ function checkFigures(lines) {
     // column is not a status column.
     const statusExact = exactColumn('status');
     const statusAt =
-      statusExact >= 0 ? statusExact : suffixColumn(/^status(?:\s*\([^)]*\))?$/i);
-    const sourceColumns = columnsFor('source', /^source(?:\s*\([^)]*\))?$/i);
-    const publishedColumns = columnsFor('published', /^published(?:\s*\([^)]*\))?$/i);
-    const asOfColumns = columnsFor('as of', /^as of(?:\s*\([^)]*\))?$/i);
-    const valueColumns = columnsFor('value', /^value(?:\s*\([^)]*\))?$/i);
-    const unitColumns = columnsFor('unit', /^unit(?:\s*\([^)]*\))?$/i);
+      statusExact >= 0 ? statusExact : suffixColumn(/^status(?:\s*\([^)]*\))*$/i);
+    const sourceColumns = columnsFor('source', /^source(?:\s*\([^)]*\))*$/i);
+    const publishedColumns = columnsFor('published', /^published(?:\s*\([^)]*\))*$/i);
+    const asOfColumns = columnsFor('as of', /^as of(?:\s*\([^)]*\))*$/i);
+    const valueColumns = columnsFor('value', /^value(?:\s*\([^)]*\))*$/i);
+    const unitColumns = columnsFor('unit', /^unit(?:\s*\([^)]*\))*$/i);
     const hasNumericCell = rows.some((line) =>
       cellsOf(line).some((cell) => isNumericCell(cell)),
     );
     const hasFigureHeader = headerCells.some((cell) =>
-      /^figure(?:\s*\([^)]*\))?$/i.test(cell),
+      /^figure(?:\s*\([^)]*\))*$/i.test(cell),
     );
     const hasValueColumn = valueColumns.length > 0;
     const hasAttribution =
@@ -628,7 +629,7 @@ function checkFigures(lines) {
     const firstBase = String(headerCells[0] ?? '')
       .trim()
       .toLowerCase()
-      .replace(/\s*\([^)]*\)\s*$/, '')
+      .replace(/(?:\s*\([^)]*\)\s*)+$/, '')
       .trim();
     const firstIsSeriesDimension = firstBase === 'series' || firstBase === 'dimension';
     const hasComparisonShape =
