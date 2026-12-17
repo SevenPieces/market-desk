@@ -1030,3 +1030,31 @@ test('monthly content renders in full while labels and ids stay bounded (ADV2-6 
   const valid = renderArtifact(artifact());
   assert.ok(valid.markdown.includes('S&P 500'));
 });
+
+test('monthly whatMoved and transmission content stays full while an embedded hostile index name is bounded (ADV3-2)', () => {
+  const whatMoved = 'W'.repeat(300);
+  const transmission = 'T'.repeat(300);
+  const content = artifact({
+    proxy: {
+      indices: INDICES,
+      moves: [{ index: 'S&P 500', whatMoved, driver: 'Asset prices', transmission }],
+    },
+  });
+  const rendered = renderArtifact(content);
+  for (const [label, text] of [['Markdown', rendered.markdown], ['HTML', rendered.html]]) {
+    assert.ok(text.includes(whatMoved), `${label}: the 300-char whatMoved renders in full`);
+    assert.ok(text.includes(transmission), `${label}: the 300-char transmission renders in full`);
+  }
+
+  const hostileName = 'H'.repeat(5000);
+  const hostile = artifact({
+    proxy: { indices: INDICES.map((index, position) => (position === 0 ? { ...index, name: hostileName } : index)), moves: [] },
+  });
+  const hostileRendered = renderArtifact(hostile);
+  for (const [label, text] of [['Markdown', hostileRendered.markdown], ['HTML', hostileRendered.html]]) {
+    assert.ok(!text.includes('H'.repeat(64)), `${label}: the hostile embedded index name is bounded`);
+    assert.match(text, /transmits into/, `${label}: the builder sentence stays`);
+  }
+  const valid = renderArtifact(artifact());
+  assert.ok(valid.markdown.includes('S&P 500'));
+});

@@ -1647,3 +1647,48 @@ test('a 40-character repeated label is preserved while over-limit floods are bou
   assert.ok(!floodRow.includes('B'.repeat(64)), 'an over-limit repeated run is bounded');
   assert.ok(floodRow.includes('BBBB'), 'a short prefix stays visible');
 });
+
+test('daily item and carry labels are bounded while content fields stay full (ADV3-3)', () => {
+  const label = (ch) => ch.repeat(2000);
+  const content = (ch) => ch.repeat(300);
+  const item = {
+    ...urlItem('https://example.com/a', {
+      headline: content('H'),
+      whatChanged: content('W'),
+      channel: content('C'),
+      reactingActors: content('R'),
+      affected: content('A'),
+      domain: label('Z'),
+      status: label('S'),
+      spineConcept: label('P'),
+      followsUp: label('F'),
+      primary: { outlet: label('O'), url: 'https://example.com/a' },
+      corroboration: [{ outlet: label('O'), url: 'https://example.com/b' }],
+      figures: [
+        {
+          label: 'S&P 500',
+          value: 5123.45,
+          unit: 'points',
+          source: label('G'),
+          publicationTime: '2026-12-09T15:00:00+08:00',
+          asOf: '2026-12-09T15:00:00+08:00',
+        },
+      ],
+    }),
+  };
+  const rendered = renderArtifact(
+    makeArtifact({
+      items: [item],
+      carry: { count: 1, items: [label('K')], deferred: 0 },
+    }),
+  );
+  for (const [name, text] of [['Markdown', rendered.markdown], ['HTML', rendered.html]]) {
+    for (const ch of ['Z', 'S', 'P', 'F', 'O', 'G', 'K']) {
+      assert.ok(!text.includes(ch.repeat(64)), `${name}: the ${ch} label is bounded`);
+    }
+    for (const [field, ch] of [['headline', 'H'], ['whatChanged', 'W'], ['channel', 'C'], ['reactingActors', 'R'], ['affected', 'A']]) {
+      assert.ok(text.includes(content(ch)), `${name}: ${field} content stays full`);
+    }
+    assert.ok(text.includes('ZZZZ'), `${name}: a short label prefix stays visible`);
+  }
+});

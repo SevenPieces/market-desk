@@ -1327,9 +1327,10 @@ test('learning helpers refuse a missing or non-array concepts list (ADV-10)', ()
 test('a successful explanation of an unadmitted concept returns pending admission (ADV-10)', () => {
   const unadmitted = LEARNING.reviewExplanation({
     item: item({ conceptOrder: 4 }),
-    attempt: attempt(),
+    attempt: attempt({ at: '2026-12-09T10:00:00+08:00' }),
     concepts: [],
   });
+  assert.equal(unadmitted.pendingAdmissionAt, '2026-12-09T10:00:00+08:00');
   assert.equal(unadmitted.successful, true);
   assert.equal(unadmitted.pendingAdmission, true, 'the success is recorded as pending admission');
   assert.equal(unadmitted.pendingAdmissionConcept, 4, 'the pending concept order is returned');
@@ -1374,10 +1375,42 @@ test('reviewExplanation requires concepts for a concept item and reports pending
 
   const pending = LEARNING.reviewExplanation({
     item: item({ conceptOrder: 4 }),
-    attempt: attempt(),
+    attempt: attempt({ at: '2026-12-09T10:00:00+08:00' }),
     concepts: [],
   });
   assert.equal(pending.pendingAdmission, true);
   assert.equal(typeof pending.pendingAdmissionAt, 'string', 'pendingAdmissionAt is present');
   assert.ok(Number.isFinite(Date.parse(pending.pendingAdmissionAt)), 'pendingAdmissionAt is a timestamp');
+});
+
+test('pending admission requires an explanation time and carries it (ADV3-7)', () => {
+  const noPeriod = item({ conceptOrder: 4, period: undefined });
+  const pending = LEARNING.reviewExplanation({
+    item: noPeriod,
+    attempt: attempt({ at: '2026-12-09T10:00:00+08:00' }),
+    concepts: [],
+  });
+  assert.equal(pending.pendingAdmission, true);
+  assert.equal(pending.pendingAdmissionAt, '2026-12-09T10:00:00+08:00');
+
+  const explicit = LEARNING.reviewExplanation({
+    item: noPeriod,
+    attempt: attempt(),
+    concepts: [],
+    at: '2026-12-09T11:00:00+08:00',
+  });
+  assert.equal(explicit.pendingAdmissionAt, '2026-12-09T11:00:00+08:00');
+
+  assert.throws(
+    () =>
+      LEARNING.reviewExplanation({
+        item: noPeriod,
+        attempt: attempt(),
+        concepts: [],
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a pending admission without an at time is refused');
+      return true;
+    },
+  );
 });

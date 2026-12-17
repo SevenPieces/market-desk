@@ -13,7 +13,7 @@
  * introduced.
  */
 import { RETRY_SPACING, SPINE } from './parameters.mjs';
-import { toMillis } from './time.mjs';
+import { isTimestamp, toMillis } from './time.mjs';
 
 const ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -292,6 +292,12 @@ export function reviewExplanation({
     pendingConcept !== undefined &&
     !isAdmittedConcept(conceptStates, pendingConcept);
   const pendingAdmission = successful && unadmitted;
+  const explanationAt = at ?? attempt?.at ?? null;
+  if (pendingAdmission && !isTimestamp(explanationAt)) {
+    throw new TypeError(
+      'pending admission requires a real explanation timestamp: pass at or attempt.at',
+    );
+  }
   return {
     itemId,
     itemState: uncompared ? (partlyRead ? 'read-unexplained' : 'unread') : 'explained',
@@ -309,9 +315,7 @@ export function reviewExplanation({
     reTeachQueued: verdict === 'incomplete',
     pendingAdmission,
     pendingAdmissionConcept: pendingAdmission ? pendingConcept : null,
-    pendingAdmissionAt: pendingAdmission
-      ? (at ?? attempt?.at ?? item?.period?.end ?? null)
-      : null,
+    pendingAdmissionAt: pendingAdmission ? explanationAt : null,
   };
 }
 

@@ -649,6 +649,21 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
   if (!isTimestamp(now)) {
     throw new TypeError('blockCadence requires a valid now timestamp');
   }
+  // The supplied run must own the live lock before a gap is written: a
+  // fabricated or stale run cannot block a cadence or disturb the lock.
+  const heldLockPath = desk.paths.lock;
+  const heldLock = fs.existsSync(heldLockPath) ? readLockRecord(heldLockPath) : null;
+  let ownsLock = false;
+  if (heldLock !== null) {
+    if (run.token !== undefined && run.token !== null) {
+      ownsLock = heldLock.token === run.token;
+    } else if (run.id !== null && run.id !== undefined) {
+      ownsLock = heldLock.runId === run.id;
+    }
+  }
+  if (!ownsLock) {
+    throw new TypeError('blockCadence requires the live run lock owned by the supplied run');
+  }
   const missing = READER_INPUT_BY_CADENCE[cadence];
   const path = recordsLogPath(desk);
   const fields = {

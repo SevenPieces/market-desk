@@ -348,6 +348,7 @@ function comparisonSection({ tape, week, previousWeek }) {
       seenDays.add(day);
     }
     const normalRange = typeof rawRange === 'number' && Number.isFinite(rawRange) ? rawRange : null;
+    let priorCloseValue = null;
     let conflict = null;
     if (row.conflict !== undefined && row.conflict !== null) {
       if (typeof row.conflict !== 'object' || Array.isArray(row.conflict)) {
@@ -378,17 +379,39 @@ function comparisonSection({ tape, week, previousWeek }) {
         }
         return { value: reading.value, source: reading.source, publicationTime: reading.publicationTime, asOf: reading.asOf };
       });
-      if (
-        !Number.isFinite(currentValue) ||
-        !Number.isFinite(previousValue) ||
-        normalRange === null
+      let dailyPriorClose = null;
+      if (typeof row.priorClose === 'number' && Number.isFinite(row.priorClose)) {
+        dailyPriorClose = row.priorClose;
+      } else if (
+        row.priorClose !== null &&
+        typeof row.priorClose === 'object' &&
+        typeof row.priorClose.value === 'number' &&
+        Number.isFinite(row.priorClose.value)
       ) {
+        if (
+          typeof row.priorClose.series === 'string' &&
+          typeof row.series === 'string' &&
+          row.priorClose.series !== row.series
+        ) {
+          throw new TypeError(
+            `${where}: priorClose.series must be the same named series as the quote`,
+          );
+        }
+        dailyPriorClose = row.priorClose.value;
+      }
+      if (dailyPriorClose === null) {
         throw new TypeError(
-          `${where}: conflict requires finite current and previous values and a normal range`,
+          `${where}: priorClose must be a finite number (the latest daily prior close from the same series)`,
+        );
+      }
+      priorCloseValue = dailyPriorClose;
+      if (!Number.isFinite(currentValue) || normalRange === null) {
+        throw new TypeError(
+          `${where}: conflict requires a finite current value and a normal range`,
         );
       }
       const movedFor = (value) => {
-        const delta = round(value - previousValue);
+        const delta = round(value - dailyPriorClose);
         return normalRange > 0 ? Math.abs(delta) > normalRange : Math.abs(delta) > 0;
       };
       const primaryMoved = movedFor(currentValue);
@@ -408,6 +431,10 @@ function comparisonSection({ tape, week, previousWeek }) {
       }
       ambiguous = material;
       conflict = { ambiguous: row.conflict.ambiguous, readings };
+    } else if (row.ambiguous === true) {
+      throw new TypeError(
+        `${where}: ambiguous must not be true without a material conflict`,
+      );
     }
     const moved =
       !ambiguous &&
@@ -437,6 +464,7 @@ function comparisonSection({ tape, week, previousWeek }) {
         typeof previousRow?.publicationTime === 'string' ? previousRow.publicationTime : null,
       previousAsOf: typeof previousRow?.asOf === 'string' ? previousRow.asOf : null,
       previousSeries: typeof previousRow?.series === 'string' ? previousRow.series : null,
+      priorClose: priorCloseValue,
       ambiguous,
       conflict,
       moved,

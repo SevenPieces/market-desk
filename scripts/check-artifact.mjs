@@ -123,6 +123,33 @@ function isBlankAttribution(cell) {
   return cell === '' || /^[—–-]+$/.test(cell.trim());
 }
 
+const NUMERIC_TEXT = /^[+-]?\d+(?:\.\d+)?$/;
+
+function isNumericText(text) {
+  return NUMERIC_TEXT.test(String(text ?? '').trim());
+}
+
+function isRealCalendarDate(day) {
+  const text = String(day ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  return isTimestamp(text);
+}
+
+/** A source/label placeholder such as '—', '-', 'n/a' or empty. */
+function isPlaceholderSource(value) {
+  const text = String(value ?? '').trim();
+  if (text.length === 0) return true;
+  if (/^[—–\-\s]+$/.test(text)) return true;
+  return /^(?:n\/?a|na|none|null|nil|unknown|tbd|todo|placeholder|not available|no source)$/i.test(text);
+}
+
+function parseSignedNumber(text) {
+  const trimmed = String(text ?? '').trim();
+  if (!isNumericText(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : null;
+}
+
 /** A tape timestamp cell: ISO date-time or the display form (YYYY-MM-DD HH:MM). */
 function isTimestampCell(cell) {
   const text = String(cell ?? '').trim();
@@ -158,7 +185,8 @@ function parsePriorCell(cell) {
   if (separator < 0) return false;
   const value = parts.prefix.slice(0, separator).trim();
   const source = parts.prefix.slice(separator + ATTRIBUTED_SEPARATOR.length).trim();
-  return value.length > 0 && source.length > 0;
+  if (!isNumericText(value) || isPlaceholderSource(source)) return false;
+  return true;
 }
 
 function parseBarCell(cell) {
@@ -171,7 +199,10 @@ function parseBarCell(cell) {
   const range = parts.prefix.slice(0, first).trim();
   const series = parts.prefix.slice(first + ATTRIBUTED_SEPARATOR.length, second).trim();
   const source = parts.prefix.slice(second + ATTRIBUTED_SEPARATOR.length).trim();
-  return range.length > 0 && series.length > 0 && source.length > 0;
+  const rangeNumber = parseSignedNumber(range);
+  if (rangeNumber === null || rangeNumber < 0) return false;
+  if (isPlaceholderSource(series) || isPlaceholderSource(source)) return false;
+  return true;
 }
 
 function parsePreviousCell(cell) {
@@ -185,22 +216,38 @@ function isStructuredContextHead(head) {
   const labelLevel = text.slice(0, separator).trim();
   const rest = text.slice(separator + 2).trim();
   if (labelLevel.length === 0) return false;
-  // The label may contain ';' (e.g. "US; cash 4.50"): require the final token
-  // to be the level so a bare label is still refused.
-  if (!/\s[^\s]+$/.test(labelLevel)) return false;
-  if (/^last changed \d{4}-\d{2}-\d{2}$/i.test(rest)) return true;
+  // A level token follows the label ("<label> <level>"): the label and the
+  // level must both be present, and the level cannot be a dash placeholder.
+  const levelMatch = /^(.*\S)\s+(\S+)$/.exec(labelLevel);
+  if (levelMatch === null) return false;
+  const label = levelMatch[1].trim();
+  const level = levelMatch[2].trim();
+  if (label.length === 0 || level.length === 0 || isPlaceholderSource(level)) return false;
+  if (!isNumericText(level)) return false;
+  // A single-token label plus a bare integer is how a level-less multi-token
+  // label ("S&P 500; range ...") looks; require either a decimal level or an
+  // alphabetic single-token label ("gold 2650").
+  if (
+    labelLevel.split(/\s+/).length === 2 &&
+    !level.includes('.') &&
+    !/^[A-Za-z]+$/.test(label)
+  ) {
+    return false;
+  }
+  const lastChanged = /^last changed (.+)$/i.exec(rest);
+  if (lastChanged !== null) return isRealCalendarDate(lastChanged[1].trim());
   const windowMatch = /^(60-day|52-week) range /i.exec(rest);
   if (windowMatch === null) return false;
   const afterWindow = rest.slice(windowMatch[0].length);
   const dashAt = afterWindow.indexOf('–');
   if (dashAt < 0) return false;
   const low = afterWindow.slice(0, dashAt).trim();
-  if (low.length === 0) return false;
+  if (parseSignedNumber(low) === null) return false;
   const afterDash = afterWindow.slice(dashAt + 1);
   const commaAt = afterDash.indexOf(', ');
   if (commaAt < 0) return false;
   const high = afterDash.slice(0, commaAt).trim();
-  if (high.length === 0) return false;
+  if (parseSignedNumber(high) === null) return false;
   const tail = afterDash.slice(commaAt + 2).trim();
   return (
     /^position [+-]?\d+(?:\.\d+)?%$/i.test(tail) ||
@@ -238,7 +285,7 @@ function isValidItemContextLine(line) {
     if (separator < 0) return false;
     const head = headSource.slice(0, separator).trim();
     const source = headSource.slice(separator + ATTRIBUTED_SEPARATOR.length).trim();
-    if (head.length > 0 && source.length > 0 && isStructuredContextHead(head)) return true;
+    if (head.length > 0 && !isPlaceholderSource(source) && isStructuredContextHead(head)) return true;
     from = separator + 1;
   }
   return false;
@@ -736,14 +783,33 @@ function checkDailyStructure(lines, cadence, sections) {
       }
       if (ratioAt >= 0) {
         const ratioCell = String(cells[ratioAt] ?? '').trim();
+        const ratioSeparator = ratioCell.indexOf(' — ');
+        const ratioPart = ratioSeparator < 0 ? '' : ratioCell.slice(0, ratioSeparator).trim();
+        const movedPart = ratioSeparator < 0 ? '' : ratioCell.slice(ratioSeparator + 3).trim();
         const rangeMatch = /^([+-]?\d+(?:\.\d+)?)\s+—/.exec(String(barCell).trim());
         const barRange = rangeMatch === null ? null : Number(rangeMatch[1]);
-        const ratioValid =
-          barRange !== null && barRange > 0
-            ? /^\d+(?:\.\d+)?\s+—\s+(?:not moved|moved)$/i.test(ratioCell)
-            : barRange === 0
-              ? /^[—–-]+\s+—\s+(?:not moved|moved)$/i.test(ratioCell)
-              : /(?:not moved|\bmoved\b)/i.test(ratioCell);
+        const changeNumber =
+          changeAt >= 0 ? parseSignedNumber(cells[changeAt] ?? '') : null;
+        let ratioValid = false;
+        if (
+          barRange !== null &&
+          Number.isFinite(barRange) &&
+          barRange >= 0 &&
+          changeNumber !== null &&
+          (movedPart === 'moved' || movedPart === 'not moved')
+        ) {
+          const absoluteChange = Math.abs(changeNumber);
+          const expectedMoved = barRange > 0 ? absoluteChange > barRange : absoluteChange > 0;
+          const movedMatches = (movedPart === 'moved') === expectedMoved;
+          if (barRange > 0) {
+            ratioValid =
+              movedMatches &&
+              /^\d+(?:\.\d+)?$/.test(ratioPart) &&
+              Math.abs(Number(ratioPart) - absoluteChange / barRange) <= 0.002;
+          } else {
+            ratioValid = movedMatches && /^[—–-]+$/.test(ratioPart);
+          }
+        }
         if (!ratioValid) problems.push(`daily-tape-context (${name || 'row'}:ratio)`);
       }
     }
@@ -851,7 +917,12 @@ function checkDailyStructure(lines, cadence, sections) {
     }
     if (kind === 'conflict') {
       const asOfCount = (trimmed.match(/\bas of\b/gi) ?? []).length;
-      if (!/\bvs\b/i.test(trimmed) || !/marked ambiguous/i.test(trimmed) || asOfCount < 2) {
+      if (
+        !/\bvs\b/i.test(trimmed) ||
+        !/marked ambiguous/i.test(trimmed) ||
+        !/held out[^.;]*until resolved/i.test(trimmed) ||
+        asOfCount < 2
+      ) {
         conflictProblem = true;
       }
     } else if (
@@ -926,7 +997,22 @@ function checkWeeklyComparison(cadence, sections) {
       }
     }
     const coveredCell = coveredAt >= 0 ? (cells[coveredAt] ?? '').trim() : '';
-    if (coveredCell.length === 0) rowProblem = true;
+    if (coveredCell.length === 0) {
+      rowProblem = true;
+    } else if (!/^[—–-]+$/.test(coveredCell)) {
+      const pairs = coveredCell.split('; ');
+      const pairsValid =
+        pairs.length > 0 &&
+        pairs.every((pair) => {
+          const match = /^(\d{4}-\d{2}-\d{2})\s+([+-]?\d+(?:\.\d+)?)$/.exec(pair.trim());
+          return (
+            match !== null &&
+            isRealCalendarDate(match[1]) &&
+            parseSignedNumber(match[2]) !== null
+          );
+        });
+      if (!pairsValid) rowProblem = true;
+    }
     const heldOutCell = heldOutAt >= 0 ? (cells[heldOutAt] ?? '').trim() : '';
     if (!/^(?:yes|no)$/i.test(heldOutCell)) rowProblem = true;
     else if (/^yes$/i.test(heldOutCell)) yesRows.push(name);
@@ -950,6 +1036,45 @@ function checkWeeklyComparison(cadence, sections) {
   } else {
     for (const instrument of yesRows) {
       if (!heldOutLine.includes(instrument)) problems.push('weekly-comparison-held-out');
+    }
+  }
+  // Weekly Conflict/Corroboration lines are validated like the daily ones:
+  // tape instrument, both sides, the ambiguity, and both as-of times.
+  let conflictProblem = false;
+  for (const line of sectionLines) {
+    const trimmed = line.trim();
+    const conflictMatch = /^-\s*(Conflict|Corroboration):/i.exec(trimmed);
+    if (conflictMatch === null) continue;
+    const kind = conflictMatch[1].toLowerCase();
+    const instrumentMatch = /^-\s*(?:Conflict|Corroboration):\s*(.*?)\s+—\s+/i.exec(trimmed);
+    if (instrumentMatch === null || !TAPE_INSTRUMENTS.includes(instrumentMatch[1].trim())) {
+      conflictProblem = true;
+      continue;
+    }
+    if (kind === 'conflict') {
+      const asOfCount = (trimmed.match(/\bas of\b/gi) ?? []).length;
+      if (
+        !/\bvs\b/i.test(trimmed) ||
+        !/marked ambiguous/i.test(trimmed) ||
+        !/held out[^.;]*until resolved/i.test(trimmed) ||
+        asOfCount < 2
+      ) {
+        conflictProblem = true;
+      }
+    } else if (
+      !/\bas of\b/i.test(trimmed) ||
+      !/the other reading does not change qualification/i.test(trimmed)
+    ) {
+      conflictProblem = true;
+    }
+  }
+  if (conflictProblem) problems.push('weekly-conflict');
+  // A gap quote is content but must not be a dash-only placeholder.
+  const gapsSection = sections.get('Explanation gaps') ?? '';
+  for (const line of gapsSection.split('\n')) {
+    const quoteMatch = /quote:\s*"([^"]*)"/i.exec(line);
+    if (quoteMatch !== null && isPlaceholderSource(quoteMatch[1])) {
+      problems.push('weekly-gap-quote');
     }
   }
   return problems;

@@ -1274,7 +1274,7 @@ test('the daily gate accepts sources containing commas and parentheses (ADV2-7 f
     'a comma prior source passes',
   );
   assertAccepted(
-    runCheck(replaceCell(barAt, '20 — Example Market Data, Inc. — Example Market Data (research), published 2026-12-09 14:00, as of 2026-12-09 15:00')),
+    runCheck(replaceCell(barAt, '2 — Example Market Data, Inc. — Example Market Data (research), published 2026-12-09 14:00, as of 2026-12-09 15:00')),
     'a comma/parenthesis bar source passes',
   );
   assertAccepted(runCheck(replaceCell(sourceAt, 'Example Market Data, Inc.')), 'a comma quote source passes');
@@ -1344,4 +1344,50 @@ test('the daily gate accepts em-dash Context labels and sources, and stays linea
   const elapsed = Date.now() - started;
   assert.equal(longResult.status, 1, 'a 100k-char malformed Context line fails');
   assert.ok(elapsed < 1000, `the gate stays linear on a 100k Context line (took ${elapsed}ms)`);
+});
+
+test('the daily gate rejects placeholder sources, nonnumeric context values, impossible dates and level-less labels (ADV3-5)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const header = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const col = (prefix) => header.findIndex((h) => h.startsWith(prefix));
+  const cell = (index, value) => {
+    const cells = spLine.split('|').slice(1, -1).map((c) => c.trim());
+    cells[index] = value;
+    return sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  };
+  const priorAt = col('Prior close');
+  const barAt = col('Normal-range bar');
+  const ratioAt = col('Normal-range ratio');
+  const contextLine = /^- Context \(derived\):.*$/m;
+  const withContext = (line) => sample.replace(contextLine, line);
+  const badContexts = [
+    ['last changed impossible date', '- Context (derived): S&P 500 5123.45; last changed 2026-02-30 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['nonnumeric range', '- Context (derived): S&P 500 5123.45; 60-day range abc–def, position 25% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['no level', '- Context (derived): S&P 500; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['placeholder source', '- Context (derived): S&P 500 5123.45; 60-day range 4900–5200, position 74.5% — —, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+  ];
+  for (const [label, line] of badContexts) {
+    const result = runCheck(withContext(line));
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, /daily-item-context/, `${label}: reports daily-item-context`);
+  }
+  assertAccepted(
+    runCheck(cell(priorAt, '5100 — Example Market Data, published 2026-12-09 14:00, as of 2026-12-09 15:00')),
+    'a valid prior cell passes',
+  );
+  const badCells = [
+    ['placeholder prior source', priorAt, '5100 — —, published 2026-12-09 14:00, as of 2026-12-09 15:00'],
+    ['nonnumeric prior value', priorAt, 'abc — Example Market Data, published 2026-12-09 14:00, as of 2026-12-09 15:00'],
+    ['placeholder bar source', barAt, '20 — Example Market Data S&P 500 daily closes — —, published 2026-12-09 14:00, as of 2026-12-09 15:00'],
+    ['nonnumeric bar range', barAt, 'abc — Example Market Data S&P 500 daily closes — Example Market Data, published 2026-12-09 14:00, as of 2026-12-09 15:00'],
+    ['wrong ratio with not moved on a nonzero range', ratioAt, '999 — not moved'],
+  ];
+  for (const [label, index, value] of badCells) {
+    const result = runCheck(cell(index, value));
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, /daily-tape-context|daily-tape-attribution/, `${label}: reports a tape rule`);
+  }
+  assertAccepted(runCheck(sample), 'the valid daily sample passes');
 });

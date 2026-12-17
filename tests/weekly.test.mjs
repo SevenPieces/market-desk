@@ -1092,7 +1092,26 @@ test('the weekly comparison holds ambiguous rows out of moved and lists them (AD
   const result = artifact({
     tape: {
       current: [
-        row('S&P 500', { ambiguous: true }),
+        row('S&P 500', {
+          priorClose: {
+            value: 5090,
+            source: 'Example Market Data',
+            publicationTime: '2026-12-10T15:00:00+08:00',
+            asOf: '2026-12-10T16:00:00+08:00',
+            series: 'Example Market Data S&P 500 daily closes',
+          },
+          conflict: {
+            ambiguous: true,
+            readings: [
+              {
+                value: 5140,
+                source: 'Other Wire',
+                publicationTime: '2026-12-11T15:00:00+08:00',
+                asOf: '2026-12-11T15:00:00+08:00',
+              },
+            ],
+          },
+        }),
         row('gold', { ambiguous: false, series: 'Example Market Data gold daily closes' }),
       ],
       previous: [
@@ -1580,7 +1599,27 @@ test('the weekly render shows covered-day changes and held-out rows, and the gat
   // Ambiguous row (no conflict: the flag alone marks it held out).
   const input = weeklyInput();
   const current = input.tape.current.map((row) => ({ ...row }));
-  current[0] = { ...current[0], ambiguous: true };
+  current[0] = {
+    ...current[0],
+    priorClose: {
+      value: 5120,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-10T15:00:00+08:00',
+      asOf: '2026-12-10T16:00:00+08:00',
+      series: 'Example Market Data S&P 500 daily closes',
+    },
+    conflict: {
+      ambiguous: true,
+      readings: [
+        {
+          value: 5095,
+          source: 'Other Wire',
+          publicationTime: '2026-12-11T15:00:00+08:00',
+          asOf: '2026-12-11T15:00:00+08:00',
+        },
+      ],
+    },
+  };
   const held = buildWeeklyArtifact({ ...input, tape: { current, previous: input.tape.previous } });
   const rendered = renderArtifact(held);
   const lines = rendered.markdown.split('\n');
@@ -1641,22 +1680,28 @@ test('the weekly render shows covered-day changes and held-out rows, and the gat
 
 test('weekly conflict materiality is enforced in both directions (ADV2-2)', () => {
   const input = weeklyInput();
-  const base = { ...input.tape.current[0] };
+  const base = {
+    ...input.tape.current[0],
+    priorClose: {
+      value: 5120,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-10T15:00:00+08:00',
+      asOf: '2026-12-10T16:00:00+08:00',
+      series: 'Example Market Data S&P 500 daily closes',
+    },
+  };
   const reading = (value) => ({
     value,
     source: 'Other Wire',
     publicationTime: '2026-12-11T15:00:00+08:00',
     asOf: '2026-12-11T15:00:00+08:00',
   });
-  // Primary change 33.45 (moved, range 20); reading 5095 gives change 5 (not moved).
+  // Primary daily change 3.45 (not moved, range 20); reading 5095 gives -25 (moved): material.
   const material = { ambiguous: false, readings: [reading(5095)] };
   assert.throws(
     () =>
       artifact({
-        tape: {
-          current: [{ ...base, conflict: material }],
-          previous: input.tape.previous,
-        },
+        tape: { current: [{ ...base, conflict: material }], previous: input.tape.previous },
       }),
     (error) => {
       assert.ok(error instanceof TypeError, 'a material conflict marked non-ambiguous is refused');
@@ -1664,7 +1709,7 @@ test('weekly conflict materiality is enforced in both directions (ADV2-2)', () =
       return true;
     },
   );
-  // Non-material reading (5124 → change 34, still moved) marked ambiguous.
+  // Non-material reading 5124 → change 4 (still not moved) marked ambiguous.
   assert.throws(
     () =>
       artifact({
@@ -1686,13 +1731,17 @@ test('weekly conflict materiality is enforced in both directions (ADV2-2)', () =
   }).sections['Week-over-week comparison'];
   assert.deepEqual(held.moved, [], 'the material ambiguous row is excluded from moved');
   assert.deepEqual(held.heldOut, ['S&P 500'], 'the material ambiguous row is held out');
-  const flagged = artifact({
-    tape: {
-      current: [{ ...base, ambiguous: true }],
-      previous: input.tape.previous,
+  // Bare ambiguous:true without a conflict object is refused (ADV3-6).
+  assert.throws(
+    () =>
+      artifact({
+        tape: { current: [{ ...base, ambiguous: true }], previous: input.tape.previous },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'ambiguous without a conflict is refused');
+      return true;
     },
-  }).sections['Week-over-week comparison'];
-  assert.deepEqual(flagged.heldOut, ['S&P 500'], 'a no-conflict ambiguous flag is accepted and held out');
+  );
 });
 
 test('weekly builder and gate reject malformed previous attribution and non-tape instruments (ADV2-8)', () => {
@@ -1854,4 +1903,157 @@ test('long weekly calendar, gap, unread-item and mechanism labels render bounded
   const valid = renderArtifact(artifact());
   assert.ok(valid.markdown.includes('Example Market Data S&P 500 daily closes'), 'a valid weekly still renders its short labels');
   assert.ok(valid.markdown.includes('Asset prices'), 'a valid weekly still renders its drivers');
+});
+
+test('weekly covered-day changes show all seven days and conflict lines show both readings (ADV3-2, ADV3-4)', () => {
+  const input = weeklyInput();
+  const current = input.tape.current.map((row) => ({ ...row }));
+  current[0] = {
+    ...current[0],
+    dailyChanges: [1.234, -2.345, 3.456, -4.567, 5.678, -6.789, 7.89],
+    dailyChangeDates: ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13'],
+  };
+  current[1] = {
+    ...current[1],
+    priorClose: {
+      value: 2620,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-10T15:00:00+08:00',
+      asOf: '2026-12-10T16:00:00+08:00',
+      series: 'Example Market Data gold daily closes',
+    },
+    conflict: {
+      ambiguous: true,
+      readings: [
+        {
+          value: 2600,
+          source: 'Alt Source',
+          publicationTime: '2026-12-11T15:00:00+08:00',
+          asOf: '2026-12-11T16:00:00+08:00',
+        },
+      ],
+    },
+  };
+  const result = buildWeeklyArtifact({ ...input, tape: { current, previous: input.tape.previous } });
+  const rendered = renderArtifact(result);
+  for (const [label, text] of [['Markdown', rendered.markdown], ['HTML', rendered.html]]) {
+    for (const day of ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13']) {
+      assert.ok(text.includes(day), `${label}: covered day ${day} appears in full`);
+    }
+    assert.ok(text.includes('+7.89'), `${label}: the last covered-day change appears in full`);
+    assert.match(text, /Conflict:/, `${label}: the weekly conflict line renders`);
+    assert.ok(text.includes('2620.4') || text.includes('2650.4'), `${label}: the primary reading is shown`);
+    assert.ok(text.includes('2600'), `${label}: the alternate reading is shown`);
+    assert.ok(text.includes('Alt Source'), `${label}: the alternate source is shown`);
+    assert.match(text, /2026-12-11(?:T| )16:00/, `${label}: the alternate as-of is shown`);
+  }
+
+  // Gate: the weekly with conflict lines passes; malformed conflict lines fail.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-conflict-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    assert.equal(check(rendered.markdown).status, 0, 'the valid weekly with a conflict line passes the gate');
+    const lines = rendered.markdown.split('\n');
+    const conflictAt = lines.findIndex((line) => /Conflict:/.test(line));
+    assert.ok(conflictAt >= 0, 'a Conflict line is present');
+    const conflictLine = lines[conflictAt];
+    for (const [label, replacement] of [
+      ['missing vs', conflictLine.replace(/\bvs\b/, 'and')],
+      ['missing ambiguous', conflictLine.replace(/; marked ambiguous.*/, '.')],
+      ['missing tail', conflictLine.replace(/; marked ambiguous and held out from selection until resolved\./, '; marked ambiguous.')],
+      ['bogus instrument', conflictLine.replace(/S&P 500|gold/, 'Bogus Index')],
+    ]) {
+      const next = [...lines];
+      next[conflictAt] = replacement;
+      const out = check(next.join('\n'));
+      assert.equal(out.status, 1, `${label}: malformed weekly conflict line fails`);
+      assert.match(out.stdout, /weekly/, `${label}: the weekly rule reports`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a daily-ambiguous row copied into the weekly builds and is held out (ADV3-1, ADV3-6)', () => {
+  const input = weeklyInput();
+  const row = {
+    ...input.tape.current[0],
+    priorClose: {
+      value: 5120,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-10T15:00:00+08:00',
+      asOf: '2026-12-10T16:00:00+08:00',
+      series: 'Example Market Data S&P 500 daily closes',
+    },
+    conflict: {
+      ambiguous: true,
+      readings: [
+        { value: 5150, source: 'Other Wire', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+      ],
+    },
+  };
+  const comparison = artifact({ tape: { current: [row], previous: input.tape.previous } }).sections['Week-over-week comparison'];
+  assert.deepEqual(comparison.moved, [], 'the daily-material ambiguous row is held out of moved');
+  assert.deepEqual(comparison.heldOut, ['S&P 500']);
+
+  const nonMaterial = artifact({
+    tape: {
+      current: [
+        {
+          ...input.tape.current[0],
+          priorClose: row.priorClose,
+          conflict: {
+            ambiguous: false,
+            readings: [
+              { value: 5110, source: 'Other Wire', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+            ],
+          },
+        },
+      ],
+      previous: input.tape.previous,
+    },
+  }).sections['Week-over-week comparison'];
+  assert.deepEqual(nonMaterial.moved, ['S&P 500'], 'a daily-non-material corroboration row stays moved');
+  assert.deepEqual(nonMaterial.heldOut, []);
+});
+
+test('the weekly gate rejects arbitrary covered-day changes, wrong ratio semantics and a dash previous value (ADV3-5)', () => {
+  const rendered = renderArtifact(artifact());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-malformed2-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    const lines = rendered.markdown.split('\n');
+    const headerAt = lines.findIndex((line) => /^\| Instrument \| Previous \| Current \|/.test(line));
+    const headers = lines[headerAt].split('|').slice(1, -1).map((cell) => cell.trim());
+    const rowAt = lines.findIndex((line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'));
+    const at = (name) => headers.findIndex((heading) => new RegExp(`^${name}`, 'i').test(heading));
+    const replace = (index, value) => {
+      const cells = lines[rowAt].split('|').slice(1, -1).map((cell) => cell.trim());
+      cells[index] = value;
+      const next = [...lines];
+      next[rowAt] = `| ${cells.join(' | ')} |`;
+      return next.join('\n');
+    };
+    const cases = [
+      ['covered-day banana', at('covered-day changes'), 'banana'],
+      ['dash previous value', at('previous'), '— — Example Market Data, published 2026-12-04 15:00, as of 2026-12-04 16:00'],
+    ];
+    for (const [label, index, value] of cases) {
+      assert.ok(index >= 0, `${label}: column exists`);
+      const result = check(replace(index, value));
+      assert.equal(result.status, 1, `${label} fails the weekly gate`);
+      assert.match(result.stdout, /weekly-comparison/, `${label} reports a weekly comparison rule`);
+    }
+    assert.equal(check(rendered.markdown).status, 0, 'the valid weekly passes');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

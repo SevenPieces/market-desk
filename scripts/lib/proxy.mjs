@@ -11,6 +11,14 @@
  */
 import { SPINE } from './parameters.mjs';
 
+/** Bound an index name embedded in a builder-generated sentence (120 + run collapse). */
+function boundedIndexName(value) {
+  const text = String(value ?? '');
+  if (text.length <= 120) return text;
+  const collapsed = text.replace(/(.)\1{31,}/g, (match, ch) => `${ch.repeat(16)}...`);
+  return collapsed.length <= 120 ? collapsed : `${collapsed.slice(0, 120)}...`;
+}
+
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object') return value;
   for (const key of Object.keys(value)) deepFreeze(value[key]);
@@ -214,7 +222,7 @@ export function transmissionMap({ indices } = {}) {
       Object.freeze({
         index: index.name,
         mechanism: entry.mechanism,
-        transmission: `${entry.mechanism} transmits into ${index.name} through ${channel}.`,
+        transmission: `${entry.mechanism} transmits into ${boundedIndexName(index.name)} through ${channel}.`,
       }),
     );
     return Object.freeze({
@@ -250,7 +258,7 @@ export function proxyTable({ indices, month, moves = [] } = {}) {
     if (move === undefined) {
       return Object.freeze({
         index: index.name,
-        whatMoved: `${index.name} had no qualifying move recorded this month.`,
+        whatMoved: `${boundedIndexName(index.name)} had no qualifying move recorded this month.`,
         driver: null,
         transmission: null,
       });
@@ -260,7 +268,7 @@ export function proxyTable({ indices, month, moves = [] } = {}) {
       whatMoved:
         typeof move.whatMoved === 'string' && move.whatMoved.trim().length > 0
           ? move.whatMoved
-          : `${index.name} had a recorded move this month.`,
+          : `${boundedIndexName(index.name)} had a recorded move this month.`,
       driver: move.driver ?? null,
       transmission: move.transmission ?? null,
     });

@@ -101,8 +101,9 @@ function safeHref(value) {
 /** An HTML anchor when the target is safe, otherwise the plain outlet name. */
 function anchorHtml(label, url) {
   const href = safeHref(url);
-  if (href === null) return escapeHtml(label);
-  return `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
+  const bounded = boundedLabel(label, 120);
+  if (href === null) return escapeHtml(bounded);
+  return `<a href="${escapeHtml(href)}">${escapeHtml(bounded)}</a>`;
 }
 
 /**
@@ -202,9 +203,10 @@ function markdownLink(label, url) {
 function linkMarkdown(label, url) {
   // The outlet label is a run-supplied label (parentheses stay readable, link
   // syntax escaped); the URL stays untrusted text (F5/NEW-1).
+  const bounded = boundedLabel(label, 120);
   return url === null || url === undefined || String(url).trim() === ''
-    ? labelText(label)
-    : `${labelText(label)} — ${inlineText(url)}`;
+    ? labelText(bounded)
+    : `${labelText(bounded)} — ${inlineText(url)}`;
 }
 
 function markdownTable(headers, rows) {
@@ -619,9 +621,9 @@ function listOrNone(values, format = (value) => String(value), emptyText = '- no
 function itemMarkdown(item, index) {
   const mark = item.mark === 'follow_up' ? 'Follow-up' : 'New';
   const lines = [`### ${index + 1}. ${inlineText(item.headline)} — ${mark}`, ''];
-  lines.push(`- Domain: ${inlineText(item.domain)}`);
+  lines.push(`- Domain: ${inlineText(weeklyText(item.domain))}`);
   lines.push(`- Mark: ${mark}`);
-  if (item.followsUp) lines.push(`- Follows up: ${inlineText(item.followsUp)}`);
+  if (item.followsUp) lines.push(`- Follows up: ${inlineText(weeklyText(item.followsUp))}`);
   lines.push(
     `- Published: ${labelText(boundedLabel(showTime(item.publicationTime), 40))} (Asia/Shanghai)`,
   );
@@ -641,10 +643,14 @@ function itemMarkdown(item, index) {
     ['channel', 'Channel'],
     ['reactingActors', 'Reacting actors'],
     ['affected', 'Affected'],
+  ]) {
+    if (item[field]) lines.push(`- ${label}: ${inlineText(item[field])}`);
+  }
+  for (const [field, label] of [
     ['status', 'Status'],
     ['spineConcept', 'Spine concept'],
   ]) {
-    if (item[field]) lines.push(`- ${label}: ${inlineText(item[field])}`);
+    if (item[field]) lines.push(`- ${label}: ${inlineText(weeklyText(item[field]))}`);
   }
   const context = validateItemContext(item, index);
   lines.push(itemContextMarkdown(context));
@@ -655,12 +661,12 @@ function itemMarkdown(item, index) {
       markdownTable(
         ['Figure', 'Value', 'Unit', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
         item.figures.map((figure) => [
-          figure.label,
+          labelCell(weeklyText(figure.label)),
           showValue(figure.value),
-          showValue(figure.unit),
-          labelCell(figure.source),
-          labelCell(showTime(figure.publicationTime)),
-          labelCell(showTime(figure.asOf)),
+          labelCell(weeklyText(figure.unit)),
+          labelCell(weeklyText(figure.source)),
+          labelCell(weeklyTimeText(figure.publicationTime)),
+          labelCell(weeklyTimeText(figure.asOf)),
         ]),
       ),
     );
@@ -671,10 +677,10 @@ function itemMarkdown(item, index) {
 function itemHtml(item, index) {
   const mark = item.mark === 'follow_up' ? 'Follow-up' : 'New';
   const parts = [`<h3>${index + 1}. ${escapeHtml(item.headline)} — ${mark}</h3>`];
-  const fields = [`<li><strong>Domain:</strong> ${escapeHtml(item.domain)}</li>`];
+  const fields = [`<li><strong>Domain:</strong> ${escapeHtml(weeklyText(item.domain))}</li>`];
   fields.push(`<li><strong>Mark:</strong> ${mark}</li>`);
   if (item.followsUp) {
-    fields.push(`<li><strong>Follows up:</strong> ${escapeHtml(item.followsUp)}</li>`);
+    fields.push(`<li><strong>Follows up:</strong> ${escapeHtml(weeklyText(item.followsUp))}</li>`);
   }
   fields.push(
     `<li><strong>Published:</strong> ${escapeHtml(boundedLabel(showTime(item.publicationTime), 40))} (Asia/Shanghai)</li>`,
@@ -698,11 +704,17 @@ function itemHtml(item, index) {
     ['channel', 'Channel'],
     ['reactingActors', 'Reacting actors'],
     ['affected', 'Affected'],
+  ]) {
+    if (item[field]) {
+      fields.push(`<li><strong>${label}:</strong> ${escapeHtml(item[field])}</li>`);
+    }
+  }
+  for (const [field, label] of [
     ['status', 'Status'],
     ['spineConcept', 'Spine concept'],
   ]) {
     if (item[field]) {
-      fields.push(`<li><strong>${label}:</strong> ${escapeHtml(item[field])}</li>`);
+      fields.push(`<li><strong>${label}:</strong> ${escapeHtml(weeklyText(item[field]))}</li>`);
     }
   }
   const context = validateItemContext(item, index);
@@ -714,12 +726,12 @@ function itemHtml(item, index) {
       htmlTable(
         ['Figure', 'Value', 'Unit', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
         item.figures.map((figure) => [
-          figure.label,
+          weeklyText(figure.label),
           showValue(figure.value),
-          showValue(figure.unit),
-          labelCell(figure.source),
-          labelCell(showTime(figure.publicationTime)),
-          labelCell(showTime(figure.asOf)),
+          weeklyText(figure.unit),
+          weeklyText(figure.source),
+          weeklyTimeText(figure.publicationTime),
+          weeklyTimeText(figure.asOf),
         ]),
       ),
     );
@@ -878,22 +890,15 @@ function monthlyClaimsLines(section) {
   return lines;
 }
 
-// Builder-generated proxy/transmission sentences render in full for ordinary
-// names; a hostile 5000-char proxy name embedded in a sentence is bounded so it
-// cannot echo its payload or blow up a table line.
-function monthlySentenceText(value) {
-  return boundedLabel(showValue(value), 240);
-}
-
 function monthlyProxyLines(section) {
   return [
     markdownTable(
       ['Index', 'What moved', 'Driver', 'Transmission'],
       section.rows.map((row) => [
         labelCell(weeklyText(row.index)),
-        labelCell(monthlySentenceText(row.whatMoved)),
+        row.whatMoved,
         labelCell(weeklyText(row.driver)),
-        labelCell(monthlySentenceText(row.transmission)),
+        row.transmission,
       ]),
     ),
   ];
@@ -906,7 +911,7 @@ function monthlyTransmissionLines(section) {
       ['Mechanism', ...indices],
       section.mechanisms.map((entry) => [
         labelCell(weeklyText(entry.mechanism)),
-        ...entry.transmissions.map((transmission) => labelCell(monthlySentenceText(transmission.transmission))),
+        ...entry.transmissions.map((transmission) => transmission.transmission),
       ]),
     ),
   ];
@@ -1094,9 +1099,9 @@ function renderMonthlyArtifact(artifact) {
     ['Index', 'What moved', 'Driver', 'Transmission'],
     proxySection.rows.map((row) => [
       weeklyText(row.index),
-      monthlySentenceText(row.whatMoved),
+      row.whatMoved,
       weeklyText(row.driver),
-      monthlySentenceText(row.transmission),
+      row.transmission,
     ]),
   );
 
@@ -1109,7 +1114,7 @@ function renderMonthlyArtifact(artifact) {
     ['Mechanism', ...transmissionIndices],
     transmissionSection.mechanisms.map((entry) => [
       weeklyText(entry.mechanism),
-      ...entry.transmissions.map((transmission) => monthlySentenceText(transmission.transmission)),
+      ...entry.transmissions.map((transmission) => transmission.transmission),
     ]),
   );
 
@@ -1341,7 +1346,7 @@ function weeklyCoveredDayCell(row) {
         : `${change > 0 ? '+' : ''}${change}`;
     return `${dates[index] ?? '—'} ${signed}`;
   });
-  return boundedLabel(parts.join('; '), 120);
+  return parts.join('; ');
 }
 
 function weeklyComparisonBarText(row) {
@@ -1358,6 +1363,70 @@ function weeklyPreviousCellText(row) {
     row.previousAsOf != null;
   if (!hasAttribution) return value;
   return `${value} — ${weeklyText(row.previousSource)}, published ${weeklyTimeText(row.previousPublicationTime)}, as of ${weeklyTimeText(row.previousAsOf)}`;
+}
+
+function weeklyConflictEntries(section) {
+  const entries = [];
+  for (const row of section.rows) {
+    if (row.conflict === null || row.conflict === undefined) continue;
+    entries.push({
+      ambiguous: row.ambiguous === true,
+      instrument: row.instrument,
+      value: row.currentValue,
+      source: row.source,
+      asOf: row.asOf,
+      readings: row.conflict.readings,
+    });
+  }
+  return entries;
+}
+
+function weeklyConflictMarkdownLines(section) {
+  const lines = [];
+  for (const entry of weeklyConflictEntries(section)) {
+    if (entry.ambiguous) {
+      const readings = entry.readings
+        .map(
+          (reading) =>
+            `${showValue(reading.value)} (${labelText(boundedLabel(reading.source, 120))}, as of ${labelText(boundedLabel(reading.asOf, 40))})`,
+        )
+        .join(' vs ');
+      lines.push(
+        `- Conflict: ${labelText(boundedLabel(entry.instrument, 120))} — primary ${showValue(entry.value)} (${labelText(boundedLabel(entry.source ?? '—', 120))}, as of ${labelText(boundedLabel(entry.asOf ?? '—', 40))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
+      );
+    } else {
+      for (const reading of entry.readings) {
+        lines.push(
+          `- Corroboration: ${labelText(boundedLabel(entry.instrument, 120))} — ${showValue(reading.value)} (${labelText(boundedLabel(reading.source, 120))}, as of ${labelText(boundedLabel(reading.asOf, 40))}); the other reading does not change qualification.`,
+        );
+      }
+    }
+  }
+  return lines;
+}
+
+function weeklyConflictHtml(section) {
+  const items = [];
+  for (const entry of weeklyConflictEntries(section)) {
+    if (entry.ambiguous) {
+      const readings = entry.readings
+        .map(
+          (reading) =>
+            `${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source, 120))}, as of ${escapeHtml(boundedLabel(reading.asOf, 40))})`,
+        )
+        .join(' vs ');
+      items.push(
+        `Conflict: ${escapeHtml(boundedLabel(entry.instrument, 120))} — primary ${escapeHtml(showValue(entry.value))} (${escapeHtml(boundedLabel(entry.source ?? '—', 120))}, as of ${escapeHtml(boundedLabel(entry.asOf ?? '—', 40))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
+      );
+    } else {
+      for (const reading of entry.readings) {
+        items.push(
+          `Corroboration: ${escapeHtml(boundedLabel(entry.instrument, 120))} — ${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source, 120))}, as of ${escapeHtml(boundedLabel(reading.asOf, 40))}); the other reading does not change qualification.`,
+        );
+      }
+    }
+  }
+  return items.length === 0 ? '' : `<ul>${items.map((item) => `<li>${item}</li>`).join('')}</ul>`;
 }
 
 function weeklyComparisonLines(section) {
@@ -1389,6 +1458,7 @@ function weeklyComparisonLines(section) {
     '',
     `Moved beyond normal range: ${movedText}.`,
     `Held out (ambiguous): ${section.heldOut.length === 0 ? 'none' : section.heldOut.map((name) => inlineText(weeklyText(name))).join('; ')}.`,
+    ...weeklyConflictMarkdownLines(section),
     `Drivers: ${section.drivers.length === 0 ? 'none recorded' : section.drivers.map((driver) => inlineText(weeklyText(driver))).join('; ')}.`,
   ];
 }
@@ -1541,7 +1611,7 @@ function weeklyComparisonHtml(section) {
       weeklyTimeText(row.publicationTime),
       weeklyTimeText(row.asOf),
     ]),
-  )}<p>Moved beyond normal range: ${escapeHtml(movedText)}.</p><p>Held out (ambiguous): ${escapeHtml(section.heldOut.length === 0 ? 'none' : section.heldOut.map((name) => weeklyText(name)).join('; '))}.</p><p>Drivers: ${escapeHtml(
+  )}<p>Moved beyond normal range: ${escapeHtml(movedText)}.</p><p>Held out (ambiguous): ${escapeHtml(section.heldOut.length === 0 ? 'none' : section.heldOut.map((name) => weeklyText(name)).join('; '))}.</p>${weeklyConflictHtml(section)}<p>Drivers: ${escapeHtml(
     section.drivers.length === 0
       ? 'none recorded'
       : section.drivers.map((driver) => weeklyText(driver)).join('; '),
@@ -2470,7 +2540,7 @@ export function renderArtifact(artifact = {}) {
     }`,
   );
   if (carryItems.length > 0) {
-    markdownLines.push(...carryItems.map((id) => `- ${inlineText(id)}`));
+    markdownLines.push(...carryItems.map((id) => `- ${inlineText(weeklyText(id))}`));
   }
   if (artifact.expectationNote) {
     markdownLines.push('', inlineText(artifact.expectationNote));
@@ -2510,7 +2580,11 @@ export function renderArtifact(artifact = {}) {
     carryDeferred === 0
       ? 'nothing was deferred.'
       : `${escapeHtml(carryDeferred)} item(s) were deferred to a later run.`
-  }</p>`;
+  }</p>${
+    carryItems.length > 0
+      ? `<ul>${carryItems.map((id) => `<li>${escapeHtml(weeklyText(id))}</li>`).join('')}</ul>`
+      : ''
+  }`;
   const coverageHtml = coverage
     ? `<p>Coverage gap: the covered period is capped; ${escapeHtml(coverage.start)} to ${escapeHtml(
         coverage.end,

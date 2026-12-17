@@ -1093,27 +1093,37 @@ test('blockCadence bounds its invalid-cadence error message instead of echoing t
   );
 });
 
-test('blockCadence reports released:false when the run token does not own the lock (D1)', (t) => {
+test('blockCadence refuses a run whose token does not own the lock (ADV3-8)', (t) => {
   const root = tempRoot(t);
   const desk = STATE.openDesk({ recordsDir: path.join(root, 'block-wrong-token') });
   const begun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW });
   assert.equal(begun.acquired, true, 'the weekly run holds the lock');
 
   const forgedRun = { ...begun.run, token: 'not-the-lock-token' };
-  const result = STATE.blockCadence({ desk, run: forgedRun, cadence: 'weekly', now: NOW2 });
-  assert.equal(result.blocked, true);
-  assert.equal(result.released, false, 'a run that does not own the lock releases nothing');
+  assert.throws(
+    () => STATE.blockCadence({ desk, run: forgedRun, cadence: 'weekly', now: NOW2 }),
+    TypeError,
+    'a run that does not own the lock is refused',
+  );
   assert.ok(fs.existsSync(desk.paths.lock), 'the lock file remains held');
-
-  const gaps = STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record');
-  assert.equal(gaps.length, 1, 'the open gap record is still written');
-  assert.equal(gaps[0].state, 'open');
-  assert.equal(gaps[0].gap, 'missing_reader_input');
-  assert.equal(gaps[0].cadence, 'weekly');
-
+  assert.equal(
+    STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
+    0,
+    'no gap record is written by the forged run',
+  );
   const other = STATE.beginRun({ desk, cadence: 'monthly', owner: 'another-owner', now: NOW2 });
   assert.equal(other.acquired, false, 'the still-held lock refuses a fresh beginRun');
-  STATE.abortRun({ desk, run: begun.run });
+
+  // The real begun run blocks and releases the lock.
+  const real = STATE.blockCadence({ desk, run: begun.run, cadence: 'weekly', now: NOW2 });
+  assert.equal(real.blocked, true);
+  assert.equal(real.released, true);
+  assert.equal(
+    STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
+    1,
+    'the real run writes one open gap',
+  );
+  assert.equal(fs.existsSync(desk.paths.lock), false, 'the real run releases its lock');
 });
 
 test('an item record with pending admission round-trips through writeRecord and readRecords (ADV-10)', (t) => {
@@ -1212,4 +1222,39 @@ test('finishRun closes the open missing-input gap and a later block records a ne
   assert.ok(finalGaps.some((record) => record.id === openId && record.state === 'open'));
   assert.ok(finalGaps.some((record) => record.closes === openId && record.state === 'closed'));
   assert.ok(finalGaps.some((record) => record.id === later.record.id && record.state === 'open'));
+});
+
+test('blockCadence refuses a fabricated run without a held lock and leaves the lock untouched (ADV3-8)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'block-fake') });
+  const fakeRun = { cadence: 'weekly', id: 'fake-run', token: 'fake-token' };
+  assert.throws(
+    () => STATE.blockCadence({ desk, run: fakeRun, cadence: 'weekly', now: NOW }),
+    TypeError,
+    'a fabricated run without a held lock is refused',
+  );
+  assert.equal(
+    STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
+    0,
+    'no gap record is written for a fabricated run',
+  );
+  assert.equal(fs.existsSync(desk.paths.lock), false, 'no lock appears');
+
+  // With a real held lock, a fabricated token is refused and the lock stays held.
+  const begun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW });
+  assert.throws(
+    () => STATE.blockCadence({ desk, run: fakeRun, cadence: 'weekly', now: NOW }),
+    TypeError,
+    'a fabricated run cannot block while another run holds the lock',
+  );
+  assert.ok(fs.existsSync(desk.paths.lock), 'the held lock is untouched');
+  assert.equal(
+    STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
+    0,
+    'no gap record is written by the fabricated run',
+  );
+  const real = STATE.blockCadence({ desk, run: begun.run, cadence: 'weekly', now: NOW });
+  assert.equal(real.blocked, true);
+  assert.equal(real.released, true);
+  assert.equal(fs.existsSync(desk.paths.lock), false, 'the real run releases its lock');
 });
