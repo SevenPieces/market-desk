@@ -538,27 +538,52 @@ function checkFigures(lines) {
   for (const block of tableBlocks(lines)) {
     if (block.length < 2) continue;
     const header = cellsOf(block[0]);
+    const headerCells = header.map((cell) => String(cell ?? '').trim());
     const rows = block.slice(2);
     if (!isFigureTable(header, rows)) continue;
     if (!rows.some((line) => cellsOf(line).some((cell) => isNumericCell(cell)))) continue;
-    const findColumn = (pattern, fallbackName) => {
-      const exact = header.findIndex((cell) => pattern.test(String(cell ?? '').trim()));
-      return exact >= 0 ? exact : headerIndex(header, fallbackName);
+    const exactColumn = (name) =>
+      headerCells.findIndex((cell) => cell.toLowerCase() === name);
+    const suffixColumn = (pattern) => headerCells.findIndex((cell) => pattern.test(cell));
+    const matchingColumns = (pattern) => {
+      const indices = [];
+      headerCells.forEach((cell, index) => {
+        if (pattern.test(cell)) indices.push(index);
+      });
+      return indices;
     };
-    // Status is resolved only from an exact header (or Status (note)/(derived));
-    // a decoy "Status note" column is not a status column.
-    const statusAt = header.findIndex((cell) =>
-      /^status(?:\s*\([^)]*\))?$/i.test(String(cell ?? '').trim()),
-    );
-    const sourceAt = findColumn(/^source(?:\s*\([^)]*\))?$/i, 'source');
-    const publishedAt = findColumn(/^published(?:\s*\([^)]*\))?$/i, 'published');
-    const asOfAt = findColumn(/^as of(?:\s*\([^)]*\))?$/i, 'as of');
-    const valueAt = findColumn(/^value(?:\s*\([^)]*\))?$/i, 'value');
-    const unitAt = findColumn(/^unit(?:\s*\([^)]*\))?$/i, 'unit');
-    if (sourceAt < 0 || publishedAt < 0 || asOfAt < 0) {
+    const columnsFor = (canonical, pattern) => {
+      const exact = exactColumn(canonical);
+      if (exact >= 0) {
+        const all = matchingColumns(pattern);
+        if (!all.includes(exact)) all.unshift(exact);
+        return all;
+      }
+      const matched = matchingColumns(pattern);
+      if (matched.length > 0) return matched;
+      const fallback = headerIndex(header, canonical);
+      return fallback >= 0 ? [fallback] : [];
+    };
+    // Status is resolved from the exact canonical header first, else a
+    // parenthetical suffix (Status (note)/(derived)); a decoy "Status note"
+    // column is not a status column.
+    const statusExact = exactColumn('status');
+    const statusAt =
+      statusExact >= 0 ? statusExact : suffixColumn(/^status(?:\s*\([^)]*\))?$/i);
+    const sourceColumns = columnsFor('source', /^source(?:\s*\([^)]*\))?$/i);
+    const publishedColumns = columnsFor('published', /^published(?:\s*\([^)]*\))?$/i);
+    const asOfColumns = columnsFor('as of', /^as of(?:\s*\([^)]*\))?$/i);
+    const valueColumns = columnsFor('value', /^value(?:\s*\([^)]*\))?$/i);
+    const unitColumns = columnsFor('unit', /^unit(?:\s*\([^)]*\))?$/i);
+    if (
+      sourceColumns.length === 0 ||
+      publishedColumns.length === 0 ||
+      asOfColumns.length === 0
+    ) {
       problems.push('bare-figure (missing-attribution-columns)');
       continue;
     }
+    const attributionColumns = [...new Set([...sourceColumns, ...publishedColumns, ...asOfColumns])];
     for (const line of block.slice(2)) {
       const cells = cellsOf(line);
       if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
@@ -566,29 +591,32 @@ function checkFigures(lines) {
       const status = statusAt >= 0 ? (cells[statusAt] ?? '').trim().toLowerCase() : '';
       if (status === 'unavailable') {
         // For every unavailable row (tape-shaped or figure) attribution checks
-        // skip only when value, unit, source, published and as-of are all dash
-        // or blank; otherwise the normal checks apply.
+        // skip only when every value/unit/attribution cell is dash or blank;
+        // otherwise the normal checks apply.
         const blankOrDash = (index) => {
-          if (index < 0) return true;
           const cell = String(cells[index] ?? '').trim();
           return cell === '' || /^[—–-]+$/.test(cell);
         };
-        if (
-          [valueAt, unitAt, sourceAt, publishedAt, asOfAt].every((index) => blankOrDash(index))
-        ) {
-          continue;
-        }
+        const cellsToCheck = [...valueColumns, ...unitColumns, ...attributionColumns];
+        if (cellsToCheck.every((index) => blankOrDash(index))) continue;
       }
-      for (const [index, name] of [
-        [sourceAt, 'source'],
-        [publishedAt, 'published'],
-        [asOfAt, 'as of'],
+      let rowProblem = false;
+      for (const [columns, name] of [
+        [sourceColumns, 'source'],
+        [publishedColumns, 'published'],
+        [asOfColumns, 'as of'],
       ]) {
-        const cell = cells[index] ?? '';
-        if (name === 'source' ? isPlaceholderSource(cell) : isBlankAttribution(cell)) {
-          problems.push(`bare-figure (${name})`);
-          break;
+        for (const index of columns) {
+          const cell = cells[index] ?? '';
+          const invalid =
+            name === 'source' ? isPlaceholderSource(cell) : isBlankAttribution(cell);
+          if (invalid) {
+            problems.push(`bare-figure (${name})`);
+            rowProblem = true;
+            break;
+          }
         }
+        if (rowProblem) break;
       }
     }
   }

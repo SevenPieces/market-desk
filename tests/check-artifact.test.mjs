@@ -2175,3 +2175,67 @@ test('a tape-shaped table under an item or in Market summary still requires real
   assert.equal(numeric.status, 1, 'a numeric value unavailable tape row fails');
   assert.match(numeric.stdout, /daily-tape-value/);
 });
+
+test('figure-table note/parenthetical decoy columns never hide a missing or blank real column (figure note columns)', () => {
+  const sample = dailySample();
+  const figureHeader = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const figureSep = '|---|---|---|---|---|';
+  const figureRow = '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  const block = `${figureHeader}\n${figureSep}\n${figureRow}`;
+  assert.ok(sample.includes(block), 'the figure table block exists');
+  const withTable = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+
+  const sourceNote = withTable(
+    '| Figure | Value | Source (note) | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | note ok | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+  );
+  const sourceNoteResult = runCheck(sourceNote);
+  assert.equal(sourceNoteResult.status, 1, 'Source (note) does not hide a real Source N/A');
+  assert.match(sourceNoteResult.stdout, /bare-figure \(source\)/);
+
+  const publishedNote = withTable(
+    '| Figure | Value | Source | Published (note) | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | Example Market Data | note ok |  | 2026-12-09 15:00 |',
+  );
+  const publishedNoteResult = runCheck(publishedNote);
+  assert.equal(publishedNoteResult.status, 1, 'Published (note) does not hide a blank real Published');
+  assert.match(publishedNoteResult.stdout, /bare-figure \(published\)/);
+
+  const asOfNote = withTable(
+    '| Figure | Value | Source | Published (Asia/Shanghai) | As of (note) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | note ok |  |',
+  );
+  const asOfNoteResult = runCheck(asOfNote);
+  assert.equal(asOfNoteResult.status, 1, 'As of (note) does not hide a blank real As of');
+  assert.match(asOfNoteResult.stdout, /bare-figure \(as of\)/);
+
+  const valueNote = withTable(
+    '| Figure | Value (note) | Value | Status | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | — | 4.2 | unavailable | — | — | — |',
+  );
+  const valueNoteResult = runCheck(valueNote);
+  assert.equal(valueNoteResult.status, 1, 'Value (note) dash does not hide a real numeric Value without source');
+  assert.match(valueNoteResult.stdout, /bare-figure \(source\)/);
+
+  // Both Source (Asia/Shanghai) and Source (note) columns are checked.
+  const sourceChecked = withTable(
+    '| Figure | Value | Source (Asia/Shanghai) | Source (note) | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | N/A | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+  );
+  const sourceCheckedResult = runCheck(sourceChecked);
+  assert.equal(sourceCheckedResult.status, 1, 'Source (Asia/Shanghai) N/A fails despite Source (note) valid');
+  assert.match(sourceCheckedResult.stdout, /bare-figure \(source\)/);
+
+  const sourceNoteChecked = withTable(
+    '| Figure | Value | Source (Asia/Shanghai) | Source (note) | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | Example Market Data | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+  );
+  const sourceNoteCheckedResult = runCheck(sourceNoteChecked);
+  assert.equal(sourceNoteCheckedResult.status, 1, 'Source (note) N/A fails despite Source (Asia/Shanghai) valid');
+  assert.match(sourceNoteCheckedResult.stdout, /bare-figure \(source\)/);
+
+  assertAccepted(runCheck(sample), 'the valid Published (Asia/Shanghai)/As of (Asia/Shanghai) table passes');
+});
