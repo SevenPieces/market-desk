@@ -114,3 +114,60 @@ test('.gitattributes normalizes text to LF and never declares CRLF', () => {
   assert.ok(fs.existsSync(new URL('../.gitignore', import.meta.url)));
   assert.ok(fs.existsSync(new URL('../.gitattributes', import.meta.url)));
 });
+
+
+test('the reader-asked cadence rule is stated in SKILL, README and the reference contracts (D4)', () => {
+  const files = [
+    ['SKILL.md', read('../SKILL.md')],
+    ['README.md', read('../README.md')],
+    ['reference/operations.md', read('../reference/operations.md')],
+    ['reference/output-contract.md', read('../reference/output-contract.md')],
+  ];
+  const cadenceOrder = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'];
+
+  for (const [label, text] of files) {
+    assert.match(
+      text,
+      /when the reader[^.]{0,60}asks/i,
+      `${label}: states that a cadence runs only when the reader asks for it`,
+    );
+    assert.match(
+      text,
+      /(unasked|did not ask|not ask|didn't ask)[^.]{0,120}remain[s]? due/i,
+      `${label}: states that unasked cadences remain due`,
+    );
+
+    // The asked-cadence order and the one-session rule appear in a paragraph
+    // that names the five cadences in daily-to-yearly order (a preceding
+    // sentence may carry the list, as in output-contract).
+    const paragraph = text
+      .split(/\n\s*\n/)
+      .map((block) => block.replace(/\s+/g, ' '))
+      .find(
+        (block) =>
+          /when the reader[^.]{0,60}asks/i.test(block) &&
+          /session/i.test(block) &&
+          cadenceOrder.every((cadence) => new RegExp(`\\b${cadence}\\b`, 'i').test(block)),
+      );
+    assert.ok(
+      paragraph,
+      `${label}: states that asked cadences run in one session in the daily-to-yearly order`,
+    );
+
+    let cursor = -1;
+    for (const cadence of cadenceOrder) {
+      const at = paragraph.toLowerCase().indexOf(cadence, cursor + 1);
+      assert.ok(
+        at > cursor,
+        `${label}: names the asked cadences in daily, weekly, monthly, quarterly, yearly order`,
+      );
+      cursor = at;
+    }
+
+    assert.doesNotMatch(
+      text,
+      /when\s+several(?:\s+cadences)?\s+are\s+due/i,
+      `${label}: the old "when several are due" wording is absent`,
+    );
+  }
+});

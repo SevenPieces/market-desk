@@ -37,9 +37,9 @@ Nothing is installed globally and no package manager is invoked. Reader records 
 
 ## Usage
 
-Open a harness session, ask Market Desk to open, and the system reports the cadences that are due:
+Open a harness session, ask Market Desk to open, and the system reports the cadences that are due. A cadence runs only when the reader asks for it; any cadence the reader did not ask for remains due.
 
-- "Open the desk for today" — runs the daily cadence (plus any other due cadence, in daily-to-yearly order, in the same session).
+- "Open the desk for today" — states the due cadences and runs only the cadence(s) the reader asks for: daily for today; when the reader asks for several cadences they run in daily, weekly, monthly, quarterly and yearly order in one session.
 - Read the selected items and write your explanation before the system's explanation is revealed.
 - Record a claim when you have a view worth scoring; the system settles it at a named public source.
 

@@ -24,10 +24,11 @@
  *     period — the current calendar day for the daily, the current calendar
  *     week (Monday start) for the weekly, the current calendar month for the
  *     monthly, the current calendar quarter for the quarterly and the current
- *     calendar year for the yearly — and when several are due they run daily,
- *     weekly, monthly, quarterly, yearly, in one session (FR-34; operator
- *     ruling 2026-12-11: calendar units, not rolling 7-day/13-week/12-month
- *     windows);
+ *     calendar year for the yearly — and a cadence runs only when the reader
+ *     asks for it: when the reader asks for several cadences they run daily,
+ *     weekly, monthly, quarterly, yearly, in one session, and unasked cadences
+ *     remain due (FR-34; operator rulings 2026-12-11 calendar units and the
+ *     reader-asked cadence rule);
  *   - catch-up: coverage since the last completion is capped at 72 hours for
  *     the daily, four weeks weekly, three months monthly, two quarters
  *     quarterly and two years yearly; beyond the cap the uncovered period is
@@ -270,28 +271,41 @@ test('due rule: a cadence is due when its current calendar period has no complet
   );
 });
 
-test('when several cadences are due they run in the fixed daily-to-yearly order in one session', () => {
+test('when the reader asks for several cadences they run in the fixed daily-to-yearly order in one session', () => {
   const document = readRequired('../reference/operations.md');
 
   const orderSentence = sentences(document).find(
     (sentence) =>
       CADENCES.every((cadence) => new RegExp(`\\b${cadence}\\b`, 'i').test(sentence)) &&
-      /(several|multiple|more\s+than\s+one|all\s+due)/i.test(sentence),
+      /(asks?|asked|requests?)/i.test(sentence) &&
+      /(several|multiple|more\s+than\s+one)/i.test(sentence),
   );
   assert.ok(
     orderSentence,
-    'operations.md states that when several cadences are due they run in one session, naming all five',
+    'operations.md states that when the reader asks for several cadences they run in one session, naming all five',
   );
+  assert.match(orderSentence, /session/i, 'the asked cadences run in one session');
 
   let cursor = -1;
   for (const cadence of CADENCES) {
     const at = orderSentence.toLowerCase().indexOf(cadence, cursor + 1);
     assert.ok(
       at > cursor,
-      `operations.md runs the due cadences in daily, weekly, monthly, quarterly, yearly order (sentence: "${orderSentence}")`,
+      `operations.md runs the asked cadences in daily, weekly, monthly, quarterly, yearly order (sentence: "${orderSentence}")`,
     );
     cursor = at;
   }
+
+  assert.match(
+    document,
+    /(unasked|did not ask|not ask|didn't ask)[^.]{0,120}remain[s]? due/i,
+    'operations.md states that cadences the reader did not ask for remain due',
+  );
+  assert.doesNotMatch(
+    document,
+    /when\s+several(?:\s+cadences)?\s+are\s+due/i,
+    'operations.md no longer says cadences run whenever several are due',
+  );
 });
 
 test('catch-up rule: the caps, the stated uncovered period, and the completion marker at the cap', () => {

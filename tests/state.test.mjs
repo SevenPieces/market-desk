@@ -969,3 +969,99 @@ test('a prior uncovered period survives a later non-capped run alongside the mar
     'the later capped daily run leaves the unrelated weekly entry in place',
   );
 });
+
+
+test('blocking a started weekly run for missing reader input records a gap and releases the lock (D1)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'block-weekly') });
+  const begun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW });
+  assert.equal(begun.acquired, true, 'the weekly run started and holds the lock');
+
+  const result = STATE.blockCadence({ desk, run: begun.run, cadence: 'weekly', now: NOW2 });
+  assert.equal(result.blocked, true);
+  assert.equal(result.cadence, 'weekly');
+  assert.equal(result.missing, 'reader account');
+  assert.equal(result.released, true);
+  assert.ok(result.record && typeof result.record.id === 'string', 'the returned block carries the gap record');
+
+  const records = STATE.readRecords({ desk });
+  const gap = records.find((record) => record.id === result.record.id);
+  assert.ok(gap, 'the gap record is persisted');
+  assert.equal(gap.kind, 'gap_record');
+  assert.equal(gap.state, 'open');
+  assert.equal(gap.cadence, 'weekly');
+  assert.equal(gap.gap, 'missing_reader_input');
+  assert.equal(gap.missing, 'reader account');
+
+  assert.equal(STATE.readCompletionMarkers({ desk }).weekly, null, 'the weekly completion marker does not advance');
+  assert.deepEqual(STATE.readRunState({ desk }).weekly, null, 'no failed run-state entry is written');
+  const again = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW2 });
+  assert.equal(again.acquired, true, 'the lock was released so a later beginRun succeeds');
+  assert.equal(again.run.retryingFailedRun, false, 'the next run is not a failed-run retry');
+  STATE.abortRun({ desk, run: again.run });
+});
+
+test('blocking for missing reader input never creates a reader-authored record (D1)', (t) => {
+  const root = tempRoot(t);
+  for (const { cadence, missing, forbiddenKinds } of [
+    { cadence: 'monthly', missing: 'model revision', forbiddenKinds: ['model_revision'] },
+    { cadence: 'yearly', missing: 'letter to self', forbiddenKinds: ['framework_version', 'letter'] },
+  ]) {
+    const desk = STATE.openDesk({ recordsDir: path.join(root, `block-${cadence}`) });
+    const begun = STATE.beginRun({ desk, cadence, owner: 'reader', now: NOW });
+    const result = STATE.blockCadence({ desk, run: begun.run, cadence, now: NOW2 });
+    assert.equal(result.blocked, true);
+    assert.equal(result.cadence, cadence);
+    assert.equal(result.missing, missing);
+    assert.equal(result.released, true);
+
+    const records = STATE.readRecords({ desk });
+    const gaps = records.filter((record) => record.kind === 'gap_record');
+    assert.equal(gaps.length, 1, `one gap record is written for the ${cadence} cadence`);
+    assert.equal(gaps[0].state, 'open');
+    assert.equal(gaps[0].cadence, cadence);
+    assert.equal(gaps[0].gap, 'missing_reader_input');
+    assert.equal(gaps[0].missing, missing);
+    for (const kind of forbiddenKinds) {
+      assert.equal(
+        records.some((record) => record.kind === kind),
+        false,
+        `no ${kind} record is created for the blocked ${cadence} cadence`,
+      );
+    }
+    assert.equal(STATE.readCompletionMarkers({ desk })[cadence], null, 'the completion marker stays unset');
+    assert.equal(STATE.readRunState({ desk })[cadence], null, 'no failed run-state entry is written');
+  }
+
+  // No run started: the gap record is still written, and nothing is released.
+  const deskNull = STATE.openDesk({ recordsDir: path.join(root, 'block-null') });
+  const nullResult = STATE.blockCadence({ desk: deskNull, run: null, cadence: 'monthly', now: NOW });
+  assert.equal(nullResult.blocked, true);
+  assert.equal(nullResult.released, false);
+  assert.equal(nullResult.cadence, 'monthly');
+  assert.equal(nullResult.missing, 'model revision');
+  const nullGaps = STATE.readRecords({ desk: deskNull }).filter((record) => record.kind === 'gap_record');
+  assert.equal(nullGaps.length, 1);
+  assert.equal(nullGaps[0].gap, 'missing_reader_input');
+  assert.equal(nullGaps[0].cadence, 'monthly');
+
+  // An invalid cadence or a run of another cadence is a TypeError.
+  const deskBad = STATE.openDesk({ recordsDir: path.join(root, 'block-invalid') });
+  const weekly = STATE.beginRun({ desk: deskBad, cadence: 'weekly', owner: 'reader', now: NOW });
+  assert.throws(
+    () => STATE.blockCadence({ desk: deskBad, run: weekly.run, cadence: 'daily', now: NOW2 }),
+    TypeError,
+    'the daily cadence has no reader-written input and is not blockable',
+  );
+  assert.throws(
+    () => STATE.blockCadence({ desk: deskBad, run: weekly.run, cadence: 'monthly', now: NOW2 }),
+    TypeError,
+    'a run of another cadence cannot be blocked as this cadence',
+  );
+  assert.throws(
+    () => STATE.blockCadence({ desk: deskBad, run: null, cadence: 'daily', now: NOW2 }),
+    TypeError,
+    'an invalid cadence is refused even without a run',
+  );
+  STATE.abortRun({ desk: deskBad, run: weekly.run });
+});

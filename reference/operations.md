@@ -40,8 +40,13 @@ A first run, with no completion marker, covers from the start of the current cal
 
 ## Running several cadences in one session
 
-When several cadences are due they run daily, weekly, monthly, quarterly and yearly in one session.
+A cadence runs only when the reader asks for it; any cadence the reader did not ask for remains due.
+When the reader asks for several cadences they run daily, weekly, monthly, quarterly and yearly in one session.
 The order is fixed, so a shorter cadence completes before the longer cadence that consumes its records.
+
+## Blocked cadence: missing reader-written input
+
+When the reader declines or skips a cadence's required reader-written text (the weekly reader account, the monthly model revision or the yearly letter to self), the run does not call the builder with empty text. It records an open `gap_record` in the record log with `gap: missing_reader_input`, the `cadence` and the `missing` input name, renders no artifact, leaves the completion marker unchanged and releases the run; the cadence remains due until the reader supplies the text. No record states that the reader wrote text that was not written, and no `model_revision`, `framework_version` or letter record is created.
 
 ## Catch-up
 

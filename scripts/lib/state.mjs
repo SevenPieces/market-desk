@@ -596,6 +596,53 @@ export function writeRecord({ desk, record } = {}) {
   return { id, path: file };
 }
 
+const READER_INPUT_BY_CADENCE = Object.freeze({
+  weekly: 'reader account',
+  monthly: 'model revision',
+  yearly: 'letter to self',
+});
+
+/**
+ * Block a cadence whose required reader-written input is missing or declined
+ * (design 9.7, FR-12/13/15): never write the reader's words, never advance the
+ * completion marker, never create the reader-authored record. An open gap
+ * record records the missing input; the cadence remains due until the reader
+ * supplies the text. When a run is supplied, its lock is released.
+ */
+export function blockCadence({ desk, run = null, cadence, now, reason = null } = {}) {
+  if (!Object.prototype.hasOwnProperty.call(READER_INPUT_BY_CADENCE, cadence)) {
+    throw new TypeError(
+      `blocked cadence must be weekly, monthly or yearly, saw ${String(cadence)}`,
+    );
+  }
+  if (run !== null && run !== undefined) {
+    if (!isPlainObject(run) || run.cadence !== cadence) {
+      throw new TypeError(`blocked run must be the ${cadence} run`);
+    }
+  }
+  const missing = READER_INPUT_BY_CADENCE[cadence];
+  const fields = {
+    kind: 'gap_record',
+    state: 'open',
+    gap: 'missing_reader_input',
+    cadence,
+    missing,
+    reason: reason ?? null,
+    createdAt: now,
+    claim: false,
+    scored: false,
+  };
+  const written = writeRecord({ desk, record: fields });
+  if (run !== null && run !== undefined) releaseLock({ desk, run });
+  return Object.freeze({
+    blocked: true,
+    cadence,
+    missing,
+    record: Object.freeze({ ...fields, id: written.id, path: written.path }),
+    released: Boolean(run),
+  });
+}
+
 /**
  * Read every persisted record. A record log that cannot be read, a line that
  * is not valid JSON, or a line that is not a JSON object is a visible error

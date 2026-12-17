@@ -4,7 +4,7 @@ This document is the human-readable output contract for every artifact the desk 
 
 ## Five cadences
 
-The system operates at exactly five cadences, daily, weekly, monthly, quarterly and yearly, each answering a question the others cannot (FR-10). They are listed in the fixed daily-to-yearly order, and when several are due they run in that order in one session.
+The system operates at exactly five cadences, daily, weekly, monthly, quarterly and yearly, each answering a question the others cannot (FR-10). They are listed in the fixed daily-to-yearly order. A cadence runs only when the reader asks for it; when the reader asks for several cadences they run in daily, weekly, monthly, quarterly and yearly order in one session, and any cadence the reader did not ask for remains due.
 
 | Cadence | Question |
 |---|---|
