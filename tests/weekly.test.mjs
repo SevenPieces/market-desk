@@ -2250,7 +2250,7 @@ test('weekly gate refuses dash-leading sources and enforces unavailable-row cell
 
     // The weekly builder refuses a dash-leading current source with a bounded TypeError.
     const input = weeklyInput();
-    for (const bad of ['—Example', '-Example']) {
+    for (const bad of ['—Example', '-Example', 'no.source']) {
       const current = input.tape.current.map((entry, index) => (index === 0 ? { ...entry, source: bad } : entry));
       assert.throws(
         () => artifact({ tape: { current, previous: input.tape.previous } }),

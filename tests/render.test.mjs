@@ -1903,3 +1903,83 @@ test('the renderer refuses a recorded-placeholder policy level phrase with a bou
   const rendered = renderArtifact(makeArtifact({ items: [urlItem('https://example.com/a', { context: valid })] }));
   assert.match(rendered.markdown, /Bank of England Bank Rate 4\.75/, 'a valid policy level still renders');
 });
+
+test('punctuation-glued placeholder sources are refused by tapeRow, createFigure, createItem and the renderer (source variants)', () => {
+  const series = 'Example Market Data S&P 500 daily closes';
+  const referenceRow = (overrides = {}) => ({
+    instrument: 'S&P 500',
+    status: 'open',
+    value: 5123.45,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+    series,
+    priorClose: {
+      value: 5090,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-08T14:00:00+08:00',
+      asOf: '2026-12-08T15:00:00+08:00',
+      series,
+    },
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+    normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
+    ...overrides,
+  });
+  for (const bad of ['not.recorded', 'no.source', 'not_recorded', 'not,recorded', 'not/recorded', 'not—recorded']) {
+    assert.throws(
+      () => tapeRow(referenceRow({ source: bad })),
+      (error) => {
+        assert.ok(error instanceof TypeError, `tapeRow source ${bad}: throws`);
+        assert.match(String(error.message), /S&P 500/);
+        assert.ok(String(error.message).length <= 200);
+        return true;
+      },
+    );
+    assert.throws(
+      () => createFigure({ label: 'L', value: 1, unit: 'u', source: bad, publicationTime: '2026-12-09T06:00:00Z', asOf: '2026-12-09T06:00:00Z' }),
+      TypeError,
+      `createFigure source ${bad}: throws`,
+    );
+    assert.throws(
+      () => createItem({ id: 'dev-x', headline: 'Item', domain: 'global_markets', reports: [wireReport({ outlet: bad })] }),
+      TypeError,
+      `createItem outlet ${bad}: throws`,
+    );
+  }
+  for (const bad of ['not recorded', 'not-recorded', 'N.A.', 'N/A']) {
+    assert.throws(() => tapeRow(referenceRow({ source: bad })), TypeError, `tapeRow source "${bad}" still refused`);
+    assert.throws(
+      () => createItem({ id: 'dev-x', headline: 'Item', domain: 'global_markets', reports: [wireReport({ outlet: bad })] }),
+      TypeError,
+      `createItem outlet "${bad}" still refused`,
+    );
+  }
+
+  // The renderer refuses a mutated tape row source with a bounded TypeError.
+  const base = makeArtifact();
+  const mutated = {
+    ...base,
+    marketSummary: base.marketSummary.map((row) =>
+      row.instrument === 'S&P 500' ? { ...row, source: 'not.recorded' } : row,
+    ),
+  };
+  assert.throws(
+    () => renderArtifact(mutated),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'the renderer throws for a punctuation-glued tape source');
+      assert.match(String(error.message), /S&P 500/);
+      assert.ok(String(error.message).length <= 200);
+      return true;
+    },
+  );
+  for (const good of ['N.A. Corp', 'Example Market Data', 'Example Wire (research)']) {
+    const row = tapeRow(referenceRow({ source: good }));
+    assert.equal(row.source, good, `tapeRow accepts "${good}"`);
+    const item = createItem({ id: 'dev-ok', headline: 'Ok', domain: 'global_markets', reports: [wireReport({ outlet: good })] });
+    assert.equal(item.primary.outlet, good, `createItem accepts "${good}"`);
+    const figure = createFigure({ label: 'L', value: 1, unit: 'u', source: good, publicationTime: '2026-12-09T06:00:00Z', asOf: '2026-12-09T06:00:00Z' });
+    assert.equal(figure.source, good, `createFigure accepts "${good}"`);
+  }
+});

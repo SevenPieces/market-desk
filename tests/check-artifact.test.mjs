@@ -1858,3 +1858,58 @@ test('daily Context refuses punctuation-glued placeholder phrase variants in pol
     assertAccepted(runCheck(withContext(line)), `${label}: valid head still passes`);
   }
 });
+
+test('the daily gate refuses punctuation-glued placeholder sources in tape, figure, prior, bar, outlet and range heads', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const header = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const figureLine = lines.find((line) => line.startsWith('| S&P 500 | 5123.45 |'));
+  const col = (prefix) => header.findIndex((h) => h.startsWith(prefix));
+  const setCell = (line, index, value) => {
+    const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+    cells[index] = value;
+    return sample.replace(line, `| ${cells.join(' | ')} |`);
+  };
+  const sourceAt = col('Source');
+  const priorAt = col('Prior close');
+  const barAt = col('Normal-range bar');
+  const variants = ['not.recorded', 'no.source', 'not_recorded', 'not,recorded', 'not/recorded', 'not—recorded'];
+  for (const bad of variants) {
+    const current = runCheck(setCell(spLine, sourceAt, bad));
+    assert.equal(current.status, 1, `current tape source ${bad} fails`);
+    assert.match(current.stdout, /daily-tape-attribution|source/i);
+    const prior = runCheck(setCell(spLine, priorAt, `5100 — ${bad}, published 2026-12-09 14:00, as of 2026-12-09 15:00`));
+    assert.equal(prior.status, 1, `prior source ${bad} fails`);
+    const bar = runCheck(setCell(spLine, barAt, `2 — series — ${bad}, published 2026-12-09 14:00, as of 2026-12-09 15:00`));
+    assert.equal(bar.status, 1, `bar source ${bad} fails`);
+    const figure = runCheck(sample.replace(figureLine, figureLine.replace('Example Market Data', bad)));
+    assert.equal(figure.status, 1, `figure source ${bad} fails`);
+    const outlet = runCheck(
+      sample.replace(
+        '- Source: Example Wire — https://example.com/a',
+        `- Source: ${bad} — https://ok.example/1`,
+      ),
+    );
+    assert.equal(outlet.status, 1, `item outlet ${bad} fails`);
+    assert.match(outlet.stdout, /daily-item-source/);
+  }
+  for (const good of ['N.A. Corp', 'Example Market Data', 'Example Wire (research)']) {
+    assertAccepted(runCheck(setCell(spLine, sourceAt, good)), `tape source "${good}" passes`);
+    assertAccepted(runCheck(sample.replace(figureLine, figureLine.replace('Example Market Data', good))), `figure source "${good}" passes`);
+    assertAccepted(
+      runCheck(sample.replace('- Source: Example Wire — https://example.com/a', `- Source: ${good} — https://ok.example/1`)),
+      `outlet "${good}" passes`,
+    );
+  }
+  for (const bad of ['not recorded', 'not-recorded', 'N.A.', 'N/A']) {
+    assert.equal(runCheck(setCell(spLine, sourceAt, bad)).status, 1, `tape source "${bad}" still refused`);
+  }
+  const rangeHead = sample.replace(
+    /^- Context \(derived\):.*$/m,
+    '- Context (derived): Synthetic not—recorded 4.5; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+  );
+  const rangeResult = runCheck(rangeHead);
+  assert.equal(rangeResult.status, 1, 'range head with not—recorded fails');
+  assert.match(rangeResult.stdout, /daily-item-context/);
+});

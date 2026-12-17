@@ -43,7 +43,14 @@ export function isPlaceholderText(value) {
   const normalized = normalizePlaceholder(value);
   if (normalized.length === 0) return true;
   if (/^[—–-]+$/.test(normalized)) return true;
-  return PLACEHOLDER_WORDS.has(normalized);
+  if (PLACEHOLDER_WORDS.has(normalized)) return true;
+  // Also test the canonical punctuation-split form so glued variants
+  // ("not.recorded", "no.source", "not_recorded", "not,recorded", "not/recorded",
+  // "not:recorded", "not;recorded", "not\\recorded", "not—recorded",
+  // "not–recorded", "(not.recorded)", "NOT.RECORDED", "not..recorded",
+  // "not, recorded", "not.recorded.") are placeholder sources too.
+  const canonical = canonicalPlaceholderToken(value);
+  return canonical.length > 0 && PLACEHOLDER_WORDS.has(canonical);
 }
 
 const MULTI_WORD_PLACEHOLDERS = [...PLACEHOLDER_WORDS].filter((word) => word.includes(' '));
@@ -62,7 +69,9 @@ export function containsPlaceholderToken(tokens) {
   // Canonicalize punctuation glued inside a token to spaces so variants like
   // "not.recorded", "not,recorded", "not/recorded", "no.source", "not_recorded"
   // and "not-recorded" become the placeholder phrase words.
-  const canonical = list.map((token) => canonicalPlaceholderToken(token));
+  const canonical = list
+    .map((token) => canonicalPlaceholderToken(token))
+    .filter((word) => word.length > 0);
   for (const word of canonical) {
     if (PLACEHOLDER_WORDS.has(word)) return 'contains a placeholder';
   }
@@ -89,7 +98,7 @@ export function containsPlaceholderToken(tokens) {
 }
 
 function canonicalPlaceholderToken(token) {
-  return normalizePlaceholder(String(token ?? '').replace(/[.,;:_/\\]+/g, ' '));
+  return normalizePlaceholder(String(token ?? '').replace(/[.,;:_/\\—–]+/g, ' '));
 }
 
 /** Whether text starts with a dash, even glued to a word or URL. */
