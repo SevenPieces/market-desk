@@ -811,3 +811,141 @@ test('a mixed percent+state claim renders 70 per cent and keeps its lesson (B-4)
   );
   assert.notEqual(percent, 60, '0.599 does not round across the below-60 boundary');
 });
+
+
+test('the carry sentence states deferred items only when items were deferred (F3)', () => {
+  const noneDeferred = renderArtifact(
+    makeArtifact({ carry: { count: 1, items: ['dev-3'], deferred: 0 } }),
+  );
+  const noneLine = noneDeferred.markdown.split('\n').find((line) => /^Carry queue:/.test(line));
+  assert.ok(noneLine, 'the carry sentence renders');
+  assert.match(noneLine, /nothing was deferred/i, 'zero deferred says nothing was deferred');
+  assert.doesNotMatch(
+    noneLine,
+    /further qualifying items are deferred|deferred to a later run/i,
+    'zero deferred never claims deferred items',
+  );
+  assert.match(noneDeferred.html, /nothing was deferred/i);
+  assert.doesNotMatch(noneDeferred.html, /further qualifying items are deferred/i);
+
+  const twoDeferred = renderArtifact(
+    makeArtifact({ carry: { count: 5, items: ['a', 'b', 'c', 'd', 'e'], deferred: 2 } }),
+  );
+  const deferredLine = twoDeferred.markdown
+    .split('\n')
+    .find((line) => /^Carry queue:/.test(line));
+  assert.match(deferredLine, /\b2\b/, 'the deferred count is stated');
+  assert.match(deferredLine, /deferred/i, 'the deferred count is named deferred');
+  assert.doesNotMatch(deferredLine, /nothing was deferred/i);
+  assert.match(twoDeferred.html, /\b2\b[^<]*deferred/i);
+
+  assert.throws(
+    () =>
+      renderArtifact(
+        makeArtifact({ carry: { count: 6, items: ['a', 'b', 'c', 'd', 'e', 'f'], deferred: 0 } }),
+      ),
+    TypeError,
+    'a carry count above five is still refused',
+  );
+});
+
+test('a capped period states the coverage gap inside Market summary without expectationNote (F4)', () => {
+  const gap = { start: '2026-12-11T17:05:00+08:00', end: '2026-12-13T18:30:00+08:00' };
+  const capped = renderArtifact(makeArtifact({ coverageGap: gap, uncovered: gap }));
+  const lines = capped.markdown.split('\n');
+  const marketStart = lines.findIndex((line) => /^## Market summary$/.test(line));
+  const marketEnd = lines.findIndex((line) => /^## Selected items$/.test(line));
+  const marketSection = lines.slice(marketStart, marketEnd).join('\n');
+
+  assert.match(marketSection, /coverage|uncovered/i, 'the Market summary states the coverage gap');
+  const instants = [
+    ...marketSection.matchAll(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?\+08:00/g),
+  ].map((match) => Date.parse(match[0]));
+  assert.ok(instants.includes(Date.parse(gap.start)), 'the uncovered start instant is stated');
+  assert.ok(instants.includes(Date.parse(gap.end)), 'the uncovered end instant is stated');
+  assert.match(capped.html, /coverage|uncovered/i, 'the HTML also states the coverage gap');
+
+  const uncapped = renderArtifact(makeArtifact());
+  const uncappedLines = uncapped.markdown.split('\n');
+  const uncappedSection = uncappedLines
+    .slice(
+      uncappedLines.findIndex((line) => /^## Market summary$/.test(line)),
+      uncappedLines.findIndex((line) => /^## Selected items$/.test(line)),
+    )
+    .join('\n');
+  assert.doesNotMatch(uncappedSection, /coverage gap|uncovered/i, 'a non-capped run claims no gap');
+});
+
+test('trusted generated prose keeps parentheses while untrusted text stays escaped (F5)', () => {
+  const rendered = renderArtifact(
+    makeArtifact({
+      generatedAt: '2026-12-09 20:00 (Asia/Shanghai)',
+      items: [
+        urlItem('https://example.com/a', {
+          headline: 'Headline [x] (y) ! <script>alert(1)</script>',
+          primary: { outlet: 'Yahoo Finance (COMEX copper HG=F)', url: 'https://example.com/a' },
+        }),
+      ],
+    }),
+  );
+
+  assert.match(
+    rendered.markdown,
+    /^- Generated: 2026-12-09 20:00 \(Asia\/Shanghai\)$/m,
+    'the generated header keeps unescaped parentheses',
+  );
+  assert.ok(
+    rendered.markdown.includes('Source: Yahoo Finance (COMEX copper HG=F)'),
+    'a trusted parenthesised source label stays unescaped',
+  );
+  assert.doesNotMatch(
+    rendered.markdown,
+    /Yahoo Finance \\\(COMEX copper HG=F\\\)/,
+    'the trusted source label is not backslash-escaped',
+  );
+
+  const headlineLine = rendered.markdown
+    .split('\n')
+    .find((line) => /Headline/.test(line));
+  assert.ok(headlineLine, 'the headline line renders');
+  for (const escaped of ['\\[', '\\]', '\\(', '\\)', '\\!', '&lt;script&gt;']) {
+    assert.ok(headlineLine.includes(escaped), `untrusted headline keeps ${escaped}`);
+  }
+  assert.ok(!headlineLine.includes('<script>'), 'raw HTML is not emitted in the Markdown');
+  assert.doesNotMatch(rendered.html, /<script\b/i);
+
+  const sample = fs.readFileSync(
+    fileURLToPath(new URL('../examples/sample-daily.md', import.meta.url)),
+    'utf8',
+  );
+  assert.match(
+    sample,
+    /^- Generated: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(Asia\/Shanghai\)$/m,
+    'the shipped daily sample matches the renderer generated-prose form',
+  );
+  assert.doesNotMatch(sample, /\\\(Asia\/Shanghai\\\)/, 'the sample carries no escaped date parentheses');
+});
+
+test('an empty claims-settled list says none settled while retries still say none due (F6)', () => {
+  const rendered = renderArtifact(
+    makeArtifact({ claimsSettled: [], retries: [], rehearsals: [] }),
+  );
+  const lines = rendered.markdown.split('\n');
+  const claimsStart = lines.findIndex((line) => line === '## Claims settled since the previous run');
+  const claimsBody = lines.slice(claimsStart + 1).find((line) => line.trim().length > 0);
+  assert.equal(claimsBody.trim(), '- none settled', 'the claims section uses its own empty text');
+
+  const retriesStart = lines.findIndex((line) => line === '## Due retries and rehearsal prompts');
+  const retriesBody = lines.slice(retriesStart + 1).find((line) => line.trim().length > 0);
+  assert.equal(retriesBody.trim(), '- none due', 'retries keep the due wording');
+
+  assert.match(rendered.html, /none settled/i, 'the HTML claims section uses the settled wording');
+  assert.doesNotMatch(
+    rendered.html.slice(rendered.html.indexOf('Claims settled since the previous run'), rendered.html.indexOf('Claim invitation')),
+    /none due/i,
+    'the HTML claims section does not say none due',
+  );
+
+  const oneEntry = renderArtifact(makeArtifact({ claimsSettled: ['claim text'] }));
+  assert.match(oneEntry.markdown, /^- claim text$/m, 'a single claim entry renders unchanged');
+});

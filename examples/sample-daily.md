@@ -37,7 +37,7 @@ The daily artifact is not trimmed to meet a reading-time target; a heavy day may
 | gold | open | 2650.40 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |
 | copper | unavailable | — | — | — | — |
 
-The carry queue holds 5 items, at the cap of five; 2 further qualifying items are deferred to a later run with that deferral noted here.
+Carry queue: 5 item(s) carried from this run (cap five); 2 item(s) were deferred to a later run.
 
 ## Selected items
 

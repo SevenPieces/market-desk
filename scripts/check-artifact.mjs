@@ -596,6 +596,38 @@ function checkDailyStructure(lines, cadence, sections) {
       break;
     }
   }
+  // Verify the carry sentence's overflow statement against its count and the
+  // cap of five: a deferred claim needs the queue at its cap, and "nothing was
+  // deferred" cannot be paired with deferred wording (F3).
+  for (const line of lines) {
+    if (!/Carry queue:/i.test(line)) continue;
+    const countMatch = /Carry queue:\s*(\d+)/i.exec(line);
+    const count = countMatch === null ? null : Number(countMatch[1]);
+    if (count !== null && count > 5) problems.push(`carry-queue-over-cap (${count})`);
+    let deferred = null;
+    if (/nothing was deferred/i.test(line)) {
+      deferred = 0;
+    } else {
+      const match = /(\d+)\s+(?:further\s+)?(?:qualifying\s+)?items?\s*(?:\(s\))?\s*(?:were|are)\s+deferred/i.exec(
+        line,
+      );
+      if (match !== null) deferred = Number(match[1]);
+      else if (/deferred/i.test(line)) {
+        problems.push('carry-queue-deferred-statement');
+        continue;
+      }
+    }
+    if (deferred !== null && deferred > 0 && count !== null && count < 5) {
+      problems.push(`carry-queue-deferred-below-cap (${count}<5)`);
+    }
+    if (
+      deferred === 0 &&
+      /further qualifying items are deferred|deferred to a later run/i.test(line) &&
+      !/nothing was deferred/i.test(line)
+    ) {
+      problems.push('carry-queue-deferred-claim');
+    }
+  }
   // Also cap the listed carry items, whatever the sentence says.
   const carryIndex = lines.findIndex((line) => /Carry queue:/i.test(line));
   if (carryIndex >= 0) {
@@ -606,6 +638,24 @@ function checkDailyStructure(lines, cadence, sections) {
       if (/^-\s+/.test(line)) items += 1;
     }
     if (items > 5) problems.push(`carry-queue-over-cap (${items})`);
+  }
+
+  // A capped run states its coverage gap inside Market summary with both
+  // covered-zone instants; a coverage/capped statement missing its instants is
+  // refused (F4).
+  const coverageLine = summaryLines.find((line) => /coverage|uncovered|capped/i.test(line));
+  if (coverageLine !== undefined) {
+    const instants = [
+      ...coverageLine.matchAll(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})/g),
+    ].map((match) => match[0]);
+    if (
+      instants.length < 2 ||
+      !Number.isFinite(Date.parse(instants[0])) ||
+      !Number.isFinite(Date.parse(instants[1])) ||
+      Date.parse(instants[0]) > Date.parse(instants[1])
+    ) {
+      problems.push('daily-coverage-gap');
+    }
   }
   return problems;
 }

@@ -744,28 +744,40 @@ test('a corrupt persisted uncovered window is a StateCorruptionError; a valid wi
     { start: '2026-12-09T00:00:00+08:00', end: '2026-12-01T00:00:00+08:00' },
   ];
   for (const window of badWindows) {
-    fs.writeFileSync(
-      desk.paths.markers,
-      `${JSON.stringify({ daily: marker, uncovered: { daily: window } })}\n`,
-      'utf8',
-    );
-    assert.throws(
-      () => STATE.readUncoveredPeriods({ desk }),
-      (error) => {
-        assert.ok(error instanceof STATE.StateCorruptionError, 'a corrupt uncovered window is a StateCorruptionError');
-        assert.match(String(error.message), /completion-markers\.json/i, 'the error names the file');
-        return true;
-      },
-    );
+    // The persisted shape is a per-cadence list; a corrupt entry in the list
+    // is surfaced. A legacy single-object value is validated the same way.
+    for (const persisted of [[window], window]) {
+      fs.writeFileSync(
+        desk.paths.markers,
+        `${JSON.stringify({ daily: marker, uncovered: { daily: persisted } })}\n`,
+        'utf8',
+      );
+      assert.throws(
+        () => STATE.readUncoveredPeriods({ desk }),
+        (error) => {
+          assert.ok(error instanceof STATE.StateCorruptionError, 'a corrupt uncovered window is a StateCorruptionError');
+          assert.match(String(error.message), /completion-markers\.json/i, 'the error names the file');
+          return true;
+        },
+      );
+    }
   }
 
-  // A valid stated window round-trips through the write and the read.
+  // A valid stated window round-trips as a one-entry list through the write and the read.
   const valid = { start: '2026-11-01T00:00:00+08:00', end: '2026-11-11T12:00:00+08:00' };
   fs.writeFileSync(desk.paths.markers, '{}\n', 'utf8');
   STATE.writeCompletionMarker({ desk, cadence: 'daily', marker, uncovered: valid });
-  assert.deepEqual(STATE.readUncoveredPeriods({ desk }).daily, valid);
-  assert.deepEqual(STATE.readUncoveredPeriods({ desk }).weekly, null, 'an unset window is null');
+  assert.deepEqual(STATE.readUncoveredPeriods({ desk }).daily, [valid]);
+  assert.deepEqual(STATE.readUncoveredPeriods({ desk }).weekly, [], 'an unset cadence is an empty list');
   assert.equal(STATE.readCompletionMarkers({ desk }).daily, marker, 'the markers still read');
+
+  // A legacy single-object value still reads as a one-entry list.
+  fs.writeFileSync(
+    desk.paths.markers,
+    `${JSON.stringify({ daily: marker, uncovered: { daily: valid } })}\n`,
+    'utf8',
+  );
+  assert.deepEqual(STATE.readUncoveredPeriods({ desk }).daily, [valid], 'a legacy single object reads as one entry');
 });
 
 test('a non-object JSON line in the record log is rejected with the path and line number', (t) => {
@@ -875,4 +887,85 @@ test('persisted completion markers and uncovered gap instants use the declared +
   assert.match(String(gap.createdAt), /\+08:00$/, 'the gap createdAt is declared-zone');
   assert.match(String(gap.uncovered.start), /\+08:00$/, 'the uncovered start is declared-zone');
   assert.match(String(gap.uncovered.end), /\+08:00$/, 'the uncovered end is declared-zone');
+});
+
+
+test('a prior uncovered period survives a later non-capped run alongside the markers (G1)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'gap-survives') });
+  const declared = (value) =>
+    new Date(Date.parse(value) + 8 * 60 * 60 * 1000).toISOString().replace(/Z$/, '+08:00');
+  const periodsOf = (result, cadence) => {
+    const value = result?.[cadence];
+    if (value === null || value === undefined) return [];
+    return Array.isArray(value) ? value : [value];
+  };
+  const sameWindow = (left, right) =>
+    left.start === right.start && left.end === right.end;
+
+  const marker = '2026-12-01T12:00:00+08:00';
+  const cappedNow = '2026-12-05T12:00:00+08:00';
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker });
+  const cappedRun = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: cappedNow });
+  const cappedPeriod = runPeriod({ cadence: 'daily', now: cappedNow, marker });
+  assert.equal(cappedPeriod.capped, true);
+  STATE.finishRun({ desk, run: cappedRun.run, period: cappedPeriod });
+  const priorWindow = {
+    start: declared(cappedPeriod.uncovered.start),
+    end: declared(cappedPeriod.uncovered.end),
+  };
+  assert.ok(
+    periodsOf(STATE.readUncoveredPeriods({ desk }), 'daily').some((entry) => sameWindow(entry, priorWindow)),
+    'the uncovered period is present right after the capped run',
+  );
+
+  // A later non-capped daily run must not clear the prior uncovered period.
+  const uncappedNow = '2026-12-05T13:00:00+08:00';
+  const uncappedRun = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: uncappedNow });
+  STATE.finishRun({ desk, run: uncappedRun.run, period: { end: uncappedNow, uncovered: null } });
+  assert.ok(
+    periodsOf(STATE.readUncoveredPeriods({ desk }), 'daily').some((entry) => sameWindow(entry, priorWindow)),
+    'the prior uncovered period survives the next non-capped run',
+  );
+  const gapRecords = STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record');
+  assert.ok(
+    gapRecords.some((record) => sameWindow(record.uncovered, priorWindow)),
+    'the gap_record is retained in the record log',
+  );
+
+  // A later capped weekly run adds its own entry without clearing the daily one.
+  const weeklyMarker = '2026-11-01T12:00:00+08:00';
+  STATE.writeCompletionMarker({ desk, cadence: 'weekly', marker: weeklyMarker });
+  const weeklyNow = '2026-12-20T12:00:00+08:00';
+  const weeklyRun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: weeklyNow });
+  const weeklyPeriod = runPeriod({ cadence: 'weekly', now: weeklyNow, marker: weeklyMarker });
+  assert.equal(weeklyPeriod.capped, true);
+  STATE.finishRun({ desk, run: weeklyRun.run, period: weeklyPeriod });
+  const afterWeekly = STATE.readUncoveredPeriods({ desk });
+  assert.ok(periodsOf(afterWeekly, 'weekly').length > 0, 'the later capped weekly run records its own uncovered entry');
+  assert.ok(
+    periodsOf(afterWeekly, 'daily').some((entry) => sameWindow(entry, priorWindow)),
+    'another cadence does not clear the daily uncovered period',
+  );
+
+  // A second capped daily run adds or supersedes only its own entry; the weekly one stays.
+  const dailyMarker = STATE.readCompletionMarkers({ desk }).daily;
+  const secondNow = '2026-12-12T13:00:00+08:00';
+  const secondRun = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: secondNow });
+  const secondPeriod = runPeriod({ cadence: 'daily', now: secondNow, marker: dailyMarker });
+  assert.equal(secondPeriod.capped, true);
+  STATE.finishRun({ desk, run: secondRun.run, period: secondPeriod });
+  const afterSecond = STATE.readUncoveredPeriods({ desk });
+  const secondWindow = {
+    start: declared(secondPeriod.uncovered.start),
+    end: declared(secondPeriod.uncovered.end),
+  };
+  assert.ok(
+    periodsOf(afterSecond, 'daily').some((entry) => sameWindow(entry, secondWindow)),
+    'the later capped daily run records its own uncovered period',
+  );
+  assert.ok(
+    periodsOf(afterSecond, 'weekly').length > 0,
+    'the later capped daily run leaves the unrelated weekly entry in place',
+  );
 });

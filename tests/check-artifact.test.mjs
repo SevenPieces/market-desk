@@ -51,6 +51,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { tapeMarkdownRows } from './helpers/tape-fixture.mjs';
+import { renderArtifact } from '../scripts/lib/render.mjs';
+import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
 
@@ -895,4 +897,73 @@ test('add-to financial-object variants are advice while licence/division control
   ]) {
     assertAccepted(runCheck(`${dailySample()}\n${statement}\n`), `non-financial control: ${statement}`);
   }
+});
+
+
+test('the gate rejects a carry overflow statement that contradicts the count/cap (F3)', () => {
+  const overCap = `${dailySample()}\nCarry queue: 6 item(s) carried from this run (cap five); nothing was deferred.\n`;
+  assertRejected(runCheck(overCap), 'a carry count of 6 contradicting the cap of five');
+
+  const belowCapDeferred = `${dailySample()}\nCarry queue: 2 item(s) carried from this run (cap five); 2 item(s) were deferred to a later run.\n`;
+  assertRejected(
+    runCheck(belowCapDeferred),
+    'a deferred claim while the carry queue is below its cap of five',
+  );
+
+  const consistentZero = `${dailySample()}\nCarry queue: 5 item(s) carried from this run (cap five); nothing was deferred.\n`;
+  assertAccepted(runCheck(consistentZero), 'five carried with nothing deferred is consistent');
+
+  const consistentDeferred = `${dailySample()}\nCarry queue: 5 item(s) carried from this run (cap five); 2 item(s) were deferred to a later run.\n`;
+  assertAccepted(runCheck(consistentDeferred), 'five carried with two deferred is consistent');
+
+  const rendered = renderArtifact({
+    cadence: 'daily',
+    date: DATE,
+    timeZone: 'Asia/Shanghai',
+    generatedAt: `${DATE} 20:00 (Asia/Shanghai)`,
+    marketSummary: tapeSummaryRows(),
+    clearedBarCount: 2,
+    items: [],
+    carry: { count: 5, items: ['a', 'b', 'c', 'd', 'e'], deferred: 2 },
+    retries: [],
+    rehearsals: [],
+    claimsSettled: [],
+    claimInvitation: 'About one or two claims a week, chosen by the reader.',
+    corrections: null,
+  });
+  assertAccepted(runCheck(rendered.markdown), 'a rendered artifact with 2 deferred items passes the gate');
+});
+
+test('the gate requires a stated coverage gap when the run is capped (F4)', () => {
+  const gap = { start: '2026-12-11T17:05:00+08:00', end: '2026-12-13T18:30:00+08:00' };
+  const rendered = renderArtifact({
+    cadence: 'daily',
+    date: DATE,
+    timeZone: 'Asia/Shanghai',
+    generatedAt: `${DATE} 20:00 (Asia/Shanghai)`,
+    marketSummary: tapeSummaryRows(),
+    clearedBarCount: 1,
+    items: [],
+    carry: { count: 0, items: [], deferred: 0 },
+    retries: [],
+    rehearsals: [],
+    claimsSettled: [],
+    claimInvitation: 'About one or two claims a week, chosen by the reader.',
+    corrections: null,
+    coverageGap: gap,
+    uncovered: gap,
+  });
+  assertAccepted(runCheck(rendered.markdown), 'the capped daily with its stated coverage gap');
+
+  const lines = rendered.markdown.split('\n');
+  const gapLineAt = lines.findIndex((line) => /coverage|uncovered/i.test(line));
+  assert.ok(gapLineAt >= 0, 'the rendered capped daily carries a coverage-gap statement');
+  const stripped = lines.map((line, index) =>
+    index === gapLineAt
+      ? line.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?\+08:00/g, '—')
+      : line,
+  ).join('\n');
+  assertRejected(runCheck(stripped), 'a capped daily whose coverage-gap statement omits its instants');
+
+  assertAccepted(runCheck(dailySample()), 'a non-capped daily passes without a coverage gap');
 });

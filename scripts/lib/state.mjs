@@ -411,8 +411,12 @@ export function readUncoveredPeriods({ desk } = {}) {
   const persisted = isPlainObject(stored.uncovered) ? stored.uncovered : {};
   const uncovered = {};
   for (const cadence of CADENCE_KEYS) {
-    const entry = persisted[cadence] ?? null;
-    if (entry !== null) {
+    const value = persisted[cadence];
+    // A per-cadence history list is the persisted shape; a legacy single
+    // window object still reads as a one-entry history (G1).
+    const entries = value === undefined || value === null ? [] : Array.isArray(value) ? value : [value];
+    const valid = [];
+    for (const entry of entries) {
       if (
         !isPlainObject(entry) ||
         !isTimestamp(entry.start) ||
@@ -421,8 +425,9 @@ export function readUncoveredPeriods({ desk } = {}) {
       ) {
         throw new StateCorruptionError(file, `invalid uncovered period for ${cadence}`);
       }
+      valid.push(entry);
     }
-    uncovered[cadence] = entry;
+    uncovered[cadence] = valid;
   }
   return uncovered;
 }
@@ -442,8 +447,26 @@ export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {})
 
   if (uncovered !== undefined) {
     const periods = isPlainObject(stored.uncovered) ? { ...stored.uncovered } : {};
-    if (uncovered === null) delete periods[cadence];
-    else periods[cadence] = declaredZonePeriod(uncovered);
+    if (uncovered === null) {
+      // A non-capped run never deletes a cadence's prior stated gap; only a
+      // new capped run supersedes its own cadence's entry (G1).
+    } else {
+      const existingValue = periods[cadence];
+      const existing =
+        existingValue === undefined || existingValue === null
+          ? []
+          : Array.isArray(existingValue)
+            ? existingValue
+            : [existingValue];
+      const entry = declaredZonePeriod(uncovered);
+      const superseded = existing.some(
+        (prior) =>
+          isPlainObject(prior) &&
+          prior.start === entry.start &&
+          prior.end === entry.end,
+      );
+      periods[cadence] = superseded ? existing : [...existing, entry];
+    }
     if (Object.keys(periods).length > 0) next.uncovered = periods;
     else delete next.uncovered;
   }

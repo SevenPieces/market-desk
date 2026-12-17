@@ -49,7 +49,7 @@ Catch-up is capped.
 The caps are 72 hours for the daily, four weeks for the weekly, three months for the monthly, two quarters for the quarterly and two years for the yearly.
 Beyond the cap the uncovered period is stated.
 A run that reaches the cap completes, advances its completion marker to the covered end, and records the uncovered period as a stated gap.
-The uncovered period is persisted with the completion markers and in the record log, so the stated gap survives the run.
+The uncovered period is persisted with the completion markers and in the record log, so the stated gap survives the run and later runs: each cadence keeps its uncovered periods as a history list alongside the completion markers, a non-capped run preserves them, and a later capped run adds its own window without clearing another cadence's or an earlier window.
 The cap keeps the most recent part of the window and truncates its start.
 A retry after a failed run starts from the point where that run stopped when it is later than the completion marker.
 
