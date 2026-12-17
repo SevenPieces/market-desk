@@ -1059,3 +1059,209 @@ test('weekly conflict accepts parenthesised, plain, comma and em-dash sources an
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('conflict gate tests tolerate vs/semicolon sources built through the renderer and still reject malformed attributions', () => {
+  const series = 'Example Market Data S&P 500 daily closes';
+  const buildWeekly = (
+    { currentSource = 'Example Market Data', priorSource = 'Example Market Data', readingSources = ['Other Wire'], ambiguous = true, readingValues = [5150] } = {},
+  ) =>
+    buildWeeklyArtifact({
+      date: '2026-12-13',
+      week: { start: '2026-12-07T00:00:00+08:00', end: '2026-12-13T23:59:59+08:00' },
+      previousWeek: { start: '2026-11-30T00:00:00+08:00', end: '2026-12-06T23:59:59+08:00' },
+      recordedAt: '2026-12-13T20:00:00+08:00',
+      claims: [],
+      deepTreatment: null,
+      calendar: { retrieved: false, statement: 'The calendar could not be retrieved.' },
+      gaps: [],
+      items: [],
+      account: {
+        writtenWithoutArtifacts: true,
+        explanations: [{ instrument: 'S&P 500', mechanism: 'Asset prices' }],
+        domainMechanisms: [],
+        whatWouldChangeMyMind: 'A different week would change my mind.',
+      },
+      tape: {
+        current: [
+          {
+            instrument: 'S&P 500',
+            value: 5123.45,
+            driver: 'Asset prices',
+            series,
+            dailyChanges: [30, 5],
+            dailyChangeDates: ['2026-12-07', '2026-12-08'],
+            normalRange: 20,
+            normalRangeSource: 'Example Range',
+            normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+            normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+            source: currentSource,
+            publicationTime: '2026-12-11T15:00:00+08:00',
+            asOf: '2026-12-11T15:00:00+08:00',
+            priorClose: {
+              value: 5120,
+              source: priorSource,
+              publicationTime: '2026-12-10T15:00:00+08:00',
+              asOf: '2026-12-10T16:00:00+08:00',
+              series,
+            },
+            conflict: {
+              ambiguous,
+              readings: readingSources.map((source, position) => ({
+                value: readingValues[position] ?? 5140,
+                source,
+                publicationTime: '2026-12-11T15:00:00+08:00',
+                asOf: '2026-12-11T16:00:00+08:00',
+              })),
+            },
+          },
+        ],
+        previous: [
+          {
+            instrument: 'S&P 500',
+            value: 5090,
+            source: 'Example Previous',
+            publicationTime: '2026-12-04T15:00:00+08:00',
+            asOf: '2026-12-04T16:00:00+08:00',
+            series,
+          },
+        ],
+      },
+    });
+
+  const dailyRendered = ({ currentSource, priorSource, readingSource }) =>
+    renderArtifact({
+      cadence: 'daily',
+      date: '2026-12-09',
+      timeZone: 'Asia/Shanghai',
+      generatedAt: '2026-12-09T20:00:00+08:00',
+      marketSummary: tapeSummaryRows({
+        'S&P 500': {
+          status: 'open',
+          value: 5123.45,
+          source: currentSource,
+          publicationTime: '2026-12-09T15:00:00+08:00',
+          asOf: '2026-12-09T15:00:00+08:00',
+          series,
+          priorClose: {
+            value: 5120,
+            source: priorSource,
+            publicationTime: '2026-12-08T15:00:00+08:00',
+            asOf: '2026-12-08T16:00:00+08:00',
+            series,
+          },
+          normalRange: 20,
+          normalRangeSource: 'Example Range',
+          normalRangeAsOf: '2026-12-09T14:00:00+08:00',
+          normalRangePublicationTime: '2026-12-09T13:00:00+08:00',
+          conflict: {
+            ambiguous: true,
+            readings: [
+              {
+                value: 5150,
+                source: readingSource,
+                publicationTime: '2026-12-09T15:00:00+08:00',
+                asOf: '2026-12-09T15:00:00+08:00',
+              },
+            ],
+          },
+        },
+      }),
+      clearedBarCount: 1,
+      items: [],
+      carry: { count: 0, items: [], deferred: 0 },
+      retries: [],
+      rehearsals: [],
+      claimsSettled: [],
+      claimInvitation: 'About one or two claims a week, chosen by the reader.',
+      corrections: null,
+    });
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-conflict-vs-'));
+  const runBoth = (prefix, markdown, html) => {
+    const mdFile = path.join(dir, `${prefix}.md`);
+    const htmlFile = path.join(dir, `${prefix}.html`);
+    fs.writeFileSync(mdFile, markdown, 'utf8');
+    fs.writeFileSync(htmlFile, html, 'utf8');
+    return {
+      md: spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      html: runGate([htmlFile]),
+    };
+  };
+  try {
+    // Weekly conflict/corroboration with ' vs ' and ';' sources pass both gates.
+    const weeklyCases = [
+      ['weekly vs conflict', { currentSource: 'Example vs Market Data', priorSource: 'Example vs Market Data', readingSources: ['Other vs Wire'] }],
+      ['weekly semicolon conflict', { currentSource: 'Example; Market Data', priorSource: 'Example; Market Data', readingSources: ['Other; Wire'] }],
+      ['weekly vs prior', { priorSource: 'Desk vs Note' }],
+      ['weekly multi-reading', { readingSources: ['Other vs Wire', 'Third; Source'], readingValues: [5150, 5140] }],
+      ['weekly vs corroboration', { currentSource: 'Example vs Market Data', priorSource: 'Desk vs Note', readingSources: ['Other vs Wire'], ambiguous: false, readingValues: [5124] }],
+      ['weekly semicolon corroboration', { currentSource: 'Example; Market Data', readingSources: ['Other; Wire'], ambiguous: false, readingValues: [5124] }],
+    ];
+    weeklyCases.forEach(([label, options], index) => {
+      const rendered = renderArtifact(buildWeekly(options));
+      const gates = runBoth(`weekly-${index}`, rendered.markdown, rendered.html);
+      assertPass(gates.md, `${label}: Markdown gate`);
+      assertPass(gates.html, `${label}: HTML gate`);
+    });
+
+    // Daily conflict with ' vs ' and ';' sources pass both gates.
+    const dailyCases = [
+      ['daily vs conflict', { currentSource: 'Example vs Market Data', priorSource: 'Example vs Market Data', readingSource: 'Other vs Wire' }],
+      ['daily semicolon conflict', { currentSource: 'Example; Market Data', priorSource: 'Example; Market Data', readingSource: 'Other; Wire' }],
+    ];
+    dailyCases.forEach(([label, options], index) => {
+      const rendered = dailyRendered(options);
+      const gates = runBoth(`daily-${index}`, rendered.markdown, rendered.html);
+      assertPass(gates.md, `${label}: Markdown gate`);
+      assertPass(gates.html, `${label}: HTML gate`);
+    });
+
+    // Malformed weekly attribution still fails weekly-conflict.
+    const weeklyPlain = renderArtifact(buildWeekly());
+    const wLines = weeklyPlain.markdown.split('\n');
+    const wAt = wLines.findIndex((line) => /Conflict:/.test(line));
+    assert.ok(wAt >= 0);
+    const wLine = wLines[wAt];
+    const wCases = [
+      ['weekly placeholder reading source', wLine.replace('Other Wire', '—')],
+      ['weekly bad reading time', wLine.replace(/as of 2026-12-11T16:00:00\+08:00/, 'as of xyz')],
+      ['weekly stripped reading attribution', wLine.replace(/5150 \(Other Wire, as of [^)]*\)/, '5150')],
+    ];
+    for (const [label, replacement] of wCases) {
+      assert.notEqual(replacement, wLine, `${label}: line mutated`);
+      const next = [...wLines];
+      next[wAt] = replacement;
+      const out = runBoth('weekly-bad', next.join('\n'), weeklyPlain.html).md;
+      assert.equal(out.status, 1, `${label}: fails the weekly gate`);
+      assert.match(out.stdout, /weekly-conflict/, `${label}: weekly-conflict`);
+    }
+
+    // Malformed daily attribution still fails daily-conflict, and a 100k line is linear.
+    const dailyPlain = dailyRendered({ currentSource: 'Example Market Data', priorSource: 'Example Market Data', readingSource: 'Other Wire' });
+    const dLines = dailyPlain.markdown.split('\n');
+    const dAt = dLines.findIndex((line) => /Conflict:/.test(line));
+    assert.ok(dAt >= 0);
+    const dLine = dLines[dAt];
+    const dCases = [
+      ['daily placeholder reading source', dLine.replace('Other Wire', '—')],
+      ['daily stripped reading attribution', dLine.replace(/5150 \(Other Wire, as of [^)]*\)/, '5150')],
+    ];
+    for (const [label, replacement] of dCases) {
+      assert.notEqual(replacement, dLine, `${label}: line mutated`);
+      const next = [...dLines];
+      next[dAt] = replacement;
+      const out = runBoth('daily-bad', next.join('\n'), dailyPlain.html).md;
+      assert.equal(out.status, 1, `${label}: fails the daily gate`);
+      assert.match(out.stdout, /daily-conflict/, `${label}: daily-conflict`);
+    }
+    const longNext = [...dLines];
+    longNext[dAt] = dLine.replace('Other Wire', 'Other Wire ' + 'a'.repeat(100000));
+    const started = Date.now();
+    const longOut = runBoth('daily-long', longNext.join('\n'), dailyPlain.html).md;
+    const elapsed = Date.now() - started;
+    assert.equal(longOut.status, 1, 'a crafted 100k conflict reading source is refused');
+    assert.ok(elapsed < 1000, `the daily gate stays linear on a 100k conflict line (took ${elapsed}ms)`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

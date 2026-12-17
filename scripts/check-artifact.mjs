@@ -316,24 +316,57 @@ function conflictPieceValid(piece) {
 }
 
 /**
- * A Conflict line's source/reading part, split at ' vs ' before the ';' tail,
- * must validate every piece: the primary piece and each reading piece carries a
- * numeric value, a non-placeholder source and a calendar-valid as-of time.
+ * A Conflict line's source/reading part, split at structural ' vs ' separators
+ * (followed by a numeric value and ' (') before the structural ';' tail, must
+ * validate every piece: primary plus each reading carries a numeric value, a
+ * non-placeholder source and a calendar-valid as-of time. A source containing
+ * ' vs ' or ';' is tolerated by trying candidate splits with bounded
+ * backtracking within the 4000-char cap.
  */
 function conflictSidesValid(text) {
   if (text.length > 4000) return false;
+  const lower = text.toLowerCase();
+  let tailAt = lower.lastIndexOf('; marked ambiguous');
+  if (tailAt < 0) tailAt = lower.lastIndexOf('; the other reading');
+  const bodyText = tailAt >= 0 ? text.slice(0, tailAt) : text;
   const marker = 'primary ';
-  let searchFrom = text.length;
+  let searchFrom = bodyText.length;
   while (searchFrom >= 0) {
-    const at = text.lastIndexOf(marker, searchFrom);
+    const at = bodyText.lastIndexOf(marker, searchFrom);
     if (at < 0) return false;
-    const pieceStart = at + marker.length;
-    let region = text.slice(pieceStart);
-    const semi = region.indexOf(';');
-    if (semi >= 0) region = region.slice(0, semi);
-    region = region.trim();
-    const pieces = region.split(' vs ');
-    if (pieces.length >= 2 && pieces.every((piece) => conflictPieceValid(piece))) return true;
+    const region = bodyText.slice(at + marker.length).trimEnd();
+    const candidates = [];
+    let from = 0;
+    while (from <= region.length) {
+      const separator = region.indexOf(' vs ', from);
+      if (separator < 0) break;
+      const after = region.slice(separator + 4);
+      if (/^[+-]?\d+(?:\.\d+)? \(/.test(after)) candidates.push(separator);
+      from = separator + 1;
+    }
+    if (candidates.length > 0) {
+      const failed = new Set();
+      const validFrom = (startIndex, pieceStart, count) => {
+        const key = `${startIndex}:${pieceStart}:${count}`;
+        if (failed.has(key)) return false;
+        let anyValidPiece = false;
+        for (let index = startIndex; index < candidates.length; index += 1) {
+          const piece = region.slice(pieceStart, candidates[index]);
+          if (!conflictPieceValid(piece)) continue;
+          anyValidPiece = true;
+          if (validFrom(index + 1, candidates[index] + 4, count + 1)) return true;
+        }
+        // Treat the remainder as one final piece only when no earlier piece
+        // validated as a structural split (so a source containing ' vs 5 ('
+        // stays one reading, while a malformed extra reading is refused).
+        if (!anyValidPiece && count >= 2 && conflictPieceValid(region.slice(pieceStart))) {
+          return true;
+        }
+        failed.add(key);
+        return false;
+      };
+      if (validFrom(0, 0, 1)) return true;
+    }
     searchFrom = at - 1;
   }
   return false;
@@ -1068,10 +1101,23 @@ function hasWeeklyPriorCloseAttribution(text) {
   const isConflict = /^-\s*Conflict:/i.test(text.trim());
   let region = rest;
   if (isConflict) {
-    const vsAt = rest.indexOf(' vs ');
-    if (vsAt >= 0) region = rest.slice(0, vsAt);
+    // Cut before the primary piece at the structural ' — primary <number> ('
+    // marker while keeping the prior-close closing ') — ' for the candidate
+    // scan; a prior-close source containing ' vs ' stays whole.
+    const primaryPattern = / — primary [+-]?\d+(?:\.\d+)? \(/g;
+    let match;
+    let markerAt = -1;
+    while ((match = primaryPattern.exec(rest)) !== null) markerAt = match.index;
+    if (markerAt >= 0) region = rest.slice(0, markerAt + 3);
+    else {
+      const vsPattern = / vs [+-]?\d+(?:\.\d+)? \(/g;
+      let vsMatch;
+      let vsAt = -1;
+      while ((vsMatch = vsPattern.exec(rest)) !== null) vsAt = vsMatch.index;
+      if (vsAt >= 0) region = rest.slice(0, vsAt);
+    }
   } else {
-    const tailAt = rest.indexOf('; the other reading');
+    const tailAt = rest.lastIndexOf('; the other reading');
     if (tailAt >= 0) region = rest.slice(0, tailAt);
   }
   // Iterate the prior-close closing ')' candidates from right to left and
