@@ -1181,3 +1181,75 @@ test('a null Transmission map cell renders a dash in Markdown and HTML (ADV4-5)'
   const sentence = content.sections['Transmission map'].mechanisms[0].transmissions[0].transmission;
   assert.ok(valid.markdown.includes(sentence), 'a valid transmission sentence stays full');
 });
+
+test('a monthly trend table with real attribution renders and passes both gates, while table checks still apply (monthly trend attribution)', () => {
+  const base = monthlyInput();
+  const content = artifact({
+    trend: {
+      ...base.trend,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-09T15:00:00+08:00',
+      asOf: '2026-12-09T15:00:00+08:00',
+      history: [
+        { series: 'S&P 500', month: '2026-11', value: 5090.0 },
+        { series: 'S&P 500', month: MONTH_KEY, value: 5123.45 },
+      ],
+      decisions: [],
+      expectations: [],
+    },
+  });
+  const rendered = renderArtifact(content);
+  assert.ok(
+    rendered.markdown.includes('| Series | Direction | Regime label | Shifted | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |'),
+    'the rendered monthly carries the trend table header',
+  );
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-monthly-trend-'));
+  const htmlCli = fileURLToPath(new URL('../scripts/check-artifact-html.mjs', import.meta.url));
+  const gates = (markdown, html) => {
+    const mdFile = path.join(dir, `${DATE}-monthly.md`);
+    const htmlFile = path.join(dir, `${DATE}-monthly.html`);
+    fs.writeFileSync(mdFile, markdown, 'utf8');
+    fs.writeFileSync(htmlFile, html, 'utf8');
+    return {
+      md: spawnSync(process.execPath, [CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      html: spawnSync(process.execPath, [htmlCli, '--check', htmlFile], { encoding: 'utf8' }),
+    };
+  };
+  try {
+    const attributed = gates(rendered.markdown, rendered.html);
+    assert.equal(attributed.md.status, 0, `the attributed monthly trend table passes the Markdown gate:\n${attributed.md.stdout}${attributed.md.stderr}`);
+    assert.equal(attributed.html.status, 0, `the attributed monthly trend table passes the HTML gate:\n${attributed.html.stdout}${attributed.html.stderr}`);
+
+    const unattributed = renderArtifact(artifact());
+    const unattributedGates = gates(unattributed.markdown, unattributed.html);
+    assert.equal(unattributedGates.md.status, 0, 'the monthly without trend attribution still passes the Markdown gate');
+    assert.equal(unattributedGates.html.status, 0, 'the monthly without trend attribution still passes the HTML gate');
+
+    const noValueFigure = `${rendered.markdown}\n| Figure | Source |\n|---|---|\n| S&P 500 | Example Market Data |\n`;
+    const noValue = spawnSync(process.execPath, [CLI_PATH, '--check', path.join(dir, 'no-value.md')], { encoding: 'utf8' });
+    void noValue;
+    fs.writeFileSync(path.join(dir, 'no-value.md'), noValueFigure, 'utf8');
+    const noValueResult = spawnSync(process.execPath, [CLI_PATH, '--check', path.join(dir, 'no-value.md')], { encoding: 'utf8' });
+    assert.equal(noValueResult.status, 1, 'a real figure table without Value fails');
+    assert.match(noValueResult.stdout, /bare-figure \(missing-value-column\)/);
+
+    // Mutate the trend table Source cell to a placeholder.
+    const lines = rendered.markdown.split('\n');
+    const headerAt = lines.findIndex((line) => line.startsWith('| Series | Direction | Regime label |'));
+    assert.ok(headerAt >= 0, 'the trend table header exists');
+    const headers = lines[headerAt].split('|').slice(1, -1).map((c) => c.trim());
+    const sourceAt = headers.indexOf('Source');
+    const rowAt = lines.findIndex((line, index) => index > headerAt + 1 && line.startsWith('|') && line.split('|')[1].trim() === 'S&P 500');
+    assert.ok(rowAt > headerAt, 'the trend table row exists');
+    const cells = lines[rowAt].split('|').slice(1, -1).map((c) => c.trim());
+    cells[sourceAt] = 'N/A';
+    const mutated = [...lines];
+    mutated[rowAt] = `| ${cells.join(' | ')} |`;
+    fs.writeFileSync(path.join(dir, 'bad-source.md'), mutated.join('\n'), 'utf8');
+    const placeholderResult = spawnSync(process.execPath, [CLI_PATH, '--check', path.join(dir, 'bad-source.md')], { encoding: 'utf8' });
+    assert.equal(placeholderResult.status, 1, 'a trend table with placeholder Source fails');
+    assert.match(placeholderResult.stdout, /bare-figure \(source\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

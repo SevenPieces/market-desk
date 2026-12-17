@@ -610,12 +610,21 @@ function checkFigures(lines) {
     // text tables) are not figure tables.
     if (!hasAnyFigureColumn && !hasNumericCell && !hasFigureHeader) continue;
     // Comparison tables (weekly/monthly tape comparisons, with Previous/Current/
-    // Change columns) keep attribution checks but do not require a Value column.
+    // Change columns) and trend/regime narrative tables (Series/Direction/
+    // Regime label/Base rate) keep attribution checks but do not require a
+    // Value column.
     const isComparisonTable = headerCells.some((cell) =>
       /^(?:previous|current|change)(?:\b|\s|$)/i.test(cell),
     );
+    const isTrendTable =
+      headerCells.some((cell) =>
+        /^(?:direction|regime label|base rate)(?:\b|\s|$)/i.test(cell),
+      ) ||
+      (String(headerCells[0] ?? '').trim().toLowerCase() === 'series' &&
+        headerCells.some((cell) => /^direction(?:\b|\s|$)/i.test(cell)));
+    const valueOptionalTable = isComparisonTable || isTrendTable;
     if (!hasValueColumn) {
-      if ((hasFigureHeader || hasOtherFigureColumns) && !isComparisonTable) {
+      if ((hasFigureHeader || hasOtherFigureColumns) && !valueOptionalTable) {
         problems.push('bare-figure (missing-value-column)');
         if (!hasAttribution) problems.push('bare-figure (missing-attribution-columns)');
         continue;
