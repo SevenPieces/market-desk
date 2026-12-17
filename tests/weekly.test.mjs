@@ -667,28 +667,48 @@ test('run-supplied weekly comparison labels containing link syntax do not form M
       tape: {
         current: [
           {
-            instrument: `S&P 500 ${injection}`,
+            instrument: 'S&P 500',
             value: 5123.45,
-            driver: 'Asset prices',
-            series: 'Example Market Data S&P 500 daily closes',
-            dailyChanges: [5, 3], dailyChangeDates: ['2026-12-07', '2026-12-08'],
+            driver: `Asset prices ${injection}`,
+            series: `Example Market Data S&P 500 daily closes ${injection}`,
+            dailyChanges: [5, 3],
+            dailyChangeDates: ['2026-12-07', '2026-12-08'],
             normalRange: 20,
-            normalRangeSource: 'Example Market Data',
-            normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+            normalRangeSource: `Example Market Data ${injection}`,
+            normalRangeAsOf: `2026-12-11T14:00:00+08:00 ${injection}`,
+            normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
             source: injection,
             publicationTime: '2026-12-11T15:00:00+08:00',
             asOf: '2026-12-11T15:00:00+08:00',
           },
         ],
-        previous: [{ instrument: `S&P 500 ${injection}`, value: 5090.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' }],
+        previous: [
+          {
+            instrument: 'S&P 500',
+            value: 5090.0,
+            source: injection,
+            publicationTime: '2026-12-04T15:00:00+08:00',
+            asOf: '2026-12-04T16:00:00+08:00',
+            series: `Example Market Data S&P 500 daily closes ${injection}`,
+          },
+        ],
       },
     }),
   );
   assert.doesNotMatch(
     rendered.markdown,
     /\]\(javascript:/i,
-    'no Markdown link is formed from a weekly comparison instrument or source label',
+    'no Markdown link is formed from a weekly label field',
   );
+  assert.doesNotMatch(rendered.markdown, /!\[/, 'no Markdown image is formed from a label field');
+  assert.doesNotMatch(rendered.markdown, /<(?:script|img)\b/i, 'no raw HTML tag is emitted in the Markdown');
+  assert.doesNotMatch(
+    rendered.html,
+    /href\s*=\s*["']\s*javascript:/i,
+    'no unsafe href is emitted in the HTML',
+  );
+  assert.doesNotMatch(rendered.html, /<(?:script|img)\b|onerror\s*=/i, 'no active HTML payload is emitted');
+  assert.ok(rendered.html.includes('S&amp;P 500'), 'the valid tape instrument still renders');
 });
 
 
@@ -1339,4 +1359,158 @@ test('the static gate validates weekly Published and As of timestamps (bounded c
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('non-tape weekly instrument names are refused bounded, while renderer lines bound long names (bounded cells)', () => {
+  // (a) The builder refuses non-tape instrument names with a bounded TypeError.
+  const longName = 'Long Mover ' + 'x'.repeat(5000);
+  const longObject = { toString: () => 'Long Mover ' + 'y'.repeat(5000) };
+  const current = (instrument) => ({
+    instrument,
+    value: 5123.45,
+    driver: 'Asset prices',
+    series: 'Example Market Data S&P 500 daily closes',
+    dailyChanges: [30, 5],
+    dailyChangeDates: ['2026-12-07', '2026-12-08'],
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+  });
+  const previous = (instrument) => ({
+    instrument,
+    value: 5090,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-04T15:00:00+08:00',
+    asOf: '2026-12-04T16:00:00+08:00',
+    series: 'Example Market Data S&P 500 daily closes',
+  });
+  const boundedTypeError = (fn, label) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 200, `${label}: message bounded (saw ${message.length} chars)`);
+      assert.ok(!/x{64,}/.test(message), `${label}: long string payload not echoed`);
+      assert.ok(!/y{64,}/.test(message), `${label}: long toString payload not echoed`);
+      return true;
+    });
+  };
+
+  for (const bad of [longName, longObject]) {
+    boundedTypeError(
+      () => artifact({ tape: { current: [current(bad)], previous: [previous('S&P 500')] } }),
+      'long current instrument',
+    );
+    boundedTypeError(
+      () => artifact({ tape: { current: [current('S&P 500')], previous: [previous(bad)] } }),
+      'long previous instrument',
+    );
+  }
+  assert.throws(
+    () =>
+      artifact({
+        tape: {
+          current: [current('S&P 500 [x](javascript:alert(1))')],
+          previous: [previous('S&P 500')],
+        },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'an injected non-tape instrument is refused');
+      assert.ok(String(error.message).length <= 200, 'the refusal message is bounded');
+      return true;
+    },
+  );
+  assert.throws(
+    () => artifact({ tape: { current: [current('Bogus Index')], previous: [previous('S&P 500')] } }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a non-tape short name is refused');
+      assert.match(String(error.message), /Bogus Index/, 'a short non-tape name is named');
+      return true;
+    },
+  );
+  assert.throws(
+    () => artifact({ tape: { current: [current('S&P 500')], previous: [previous('Bogus Index')] } }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a non-tape previous name is refused');
+      assert.match(String(error.message), /Bogus Index/, 'a short non-tape previous name is named');
+      return true;
+    },
+  );
+  // Valid tape instruments still build.
+  const validBuilt = artifact({
+    tape: { current: [current('S&P 500')], previous: [previous('S&P 500')] },
+  });
+  assert.deepEqual(validBuilt.sections['Week-over-week comparison'].moved, ['S&P 500']);
+
+  // (b) Renderer defence: a built weekly whose comparison/account lists carry a
+  // long instrument name still renders bounded lines.
+  const built = artifact();
+  const comparison = built.sections['Week-over-week comparison'];
+  const accountSection = built.sections["Reader's unaided account"];
+  const mutated = {
+    ...built,
+    sections: {
+      ...built.sections,
+      'Week-over-week comparison': { ...comparison, moved: [longName], movedCount: 1 },
+      "Reader's unaided account": {
+        ...accountSection,
+        addressed: [longName],
+        moved: [longName],
+        addressedMoved: 1,
+        movedCount: 1,
+      },
+    },
+  };
+  const rendered = renderArtifact(mutated);
+  const markdownLines = rendered.markdown.split('\n');
+  const movedLine = markdownLines.find((line) => line.startsWith('Moved beyond normal range:'));
+  const addressedLine = markdownLines.find((line) => line.startsWith('Instruments addressed:'));
+  const accountMovedLine = markdownLines.find((line) =>
+    line.startsWith('Instruments that moved beyond normal range:'),
+  );
+  for (const [label, line] of [
+    ['Moved beyond normal range', movedLine],
+    ['Instruments addressed', addressedLine],
+    ['Instruments that moved beyond normal range', accountMovedLine],
+  ]) {
+    assert.ok(line, `${label}: the line renders`);
+    assert.ok(!/x{64,}/.test(line), `${label}: the long instrument payload is not echoed`);
+    assert.ok(line.includes('Long Mover'), `${label}: the short instrument prefix stays visible`);
+    assert.ok(line.length <= 600, `${label}: the line is bounded (saw ${line.length} chars)`);
+  }
+  assert.ok(!rendered.html.includes('x'.repeat(64)), 'HTML does not echo the long instrument payload');
+  for (const opening of [
+    '<p>Moved beyond normal range:',
+    '<p>Instruments addressed:',
+    '<p>Instruments that moved beyond normal range:',
+  ]) {
+    const start = rendered.html.indexOf(opening);
+    assert.ok(start >= 0, `HTML carries ${opening}`);
+    const end = rendered.html.indexOf('</p>', start);
+    const paragraph = rendered.html.slice(start, end);
+    assert.ok(paragraph.includes('Long Mover'), `HTML ${opening} keeps the short prefix visible`);
+    assert.ok(paragraph.length <= 600, `HTML ${opening} is bounded (saw ${paragraph.length} chars)`);
+  }
+
+  // Valid short names still render unchanged.
+  const valid = renderArtifact(artifact());
+  assert.ok(
+    valid.markdown.includes(
+      'Moved beyond normal range: S&P 500; gold; Nikkei 225; US dollar index (4 of 5).',
+    ),
+    'the valid moved line is unchanged',
+  );
+  assert.ok(
+    valid.markdown.includes('Instruments addressed: S&P 500; gold; US dollar index; copper.'),
+    'the valid addressed line is unchanged',
+  );
+  assert.ok(
+    valid.markdown.includes(
+      'Instruments that moved beyond normal range: S&P 500; gold; Nikkei 225; US dollar index.',
+    ),
+    'the valid account moved line is unchanged',
+  );
 });

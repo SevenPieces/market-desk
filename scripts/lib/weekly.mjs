@@ -198,6 +198,15 @@ function comparisonSection({ tape, week, previousWeek }) {
   const input = isObject(tape) ? tape : {};
   const current = (Array.isArray(input.current) ? input.current : []).filter((row) => isObject(row));
   const previous = Array.isArray(input.previous) ? input.previous : [];
+  // The tape instrument set is closed (9.8): every current and previous row
+  // names one of the twenty tape instruments, before any comparison arithmetic.
+  for (const row of [...current, ...previous.filter((entry) => isObject(entry))]) {
+    if (typeof row.instrument !== 'string' || !TAPE_INSTRUMENTS.includes(row.instrument)) {
+      throw new TypeError(
+        `weekly comparison ${boundedValue(row.instrument)}: instrument must be one of the 9.8 tape instruments`,
+      );
+    }
+  }
   const previousByInstrument = new Map(
     previous.filter((row) => isObject(row)).map((row) => [row.instrument, row]),
   );

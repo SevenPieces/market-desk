@@ -1334,7 +1334,7 @@ function weeklyComparisonLines(section) {
   const movedText =
     section.moved.length === 0
       ? 'none'
-      : `${section.moved.map(inlineText).join('; ')} (${section.movedCount} of ${section.rows.length})`;
+      : `${section.moved.map((name) => inlineText(weeklyText(name))).join('; ')} (${section.movedCount} of ${section.rows.length})`;
   return [
     `Covered week: ${inlineText(showValue(section.week?.start))} to ${inlineText(showValue(section.week?.end))}; previous week: ${inlineText(showValue(section.previousWeek?.start))} to ${inlineText(showValue(section.previousWeek?.end))}.`,
     '',
@@ -1365,8 +1365,8 @@ function weeklyAccountLines(section) {
     `Written without reference to the week's artifacts: ${section.writtenWithoutArtifacts ? 'yes' : 'no'}.`,
     inlineText(section.scoreStatement),
     '',
-    `Instruments addressed: ${section.addressed.length === 0 ? 'none' : section.addressed.map(inlineText).join('; ')}.`,
-    `Instruments that moved beyond normal range: ${section.moved.length === 0 ? 'none' : section.moved.map(inlineText).join('; ')}.`,
+    `Instruments addressed: ${section.addressed.length === 0 ? 'none' : section.addressed.map((name) => inlineText(weeklyText(name))).join('; ')}.`,
+    `Instruments that moved beyond normal range: ${section.moved.length === 0 ? 'none' : section.moved.map((name) => inlineText(weeklyText(name))).join('; ')}.`,
     `Addressed and moved: ${section.addressedMoved} of ${section.movedCount}; score: ${showValue(section.score)}.`,
     '',
     `Unread bar items: ${section.unreadBarItems.length}.`,
@@ -1486,7 +1486,7 @@ function weeklyComparisonHtml(section) {
   const movedText =
     section.moved.length === 0
       ? 'none'
-      : `${section.moved.map(inlineText).join('; ')} (${section.movedCount} of ${section.rows.length})`;
+      : `${section.moved.map((name) => weeklyText(name)).join('; ')} (${section.movedCount} of ${section.rows.length})`;
   return `<p>Covered week: ${escapeHtml(showValue(section.week?.start))} to ${escapeHtml(showValue(section.week?.end))}; previous week: ${escapeHtml(showValue(section.previousWeek?.start))} to ${escapeHtml(showValue(section.previousWeek?.end))}.</p>${htmlTable(
     ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     section.rows.map((row) => [
@@ -1513,8 +1513,8 @@ function weeklyAccountHtml(section) {
   const parts = [
     `<p>Written without reference to the week's artifacts: ${section.writtenWithoutArtifacts ? 'yes' : 'no'}.</p>`,
     `<p>${escapeHtml(section.scoreStatement)}</p>`,
-    `<p>Instruments addressed: ${escapeHtml(section.addressed.length === 0 ? 'none' : section.addressed.join('; '))}.</p>`,
-    `<p>Instruments that moved beyond normal range: ${escapeHtml(section.moved.length === 0 ? 'none' : section.moved.join('; '))}.</p>`,
+    `<p>Instruments addressed: ${escapeHtml(section.addressed.length === 0 ? 'none' : section.addressed.map((name) => weeklyText(name)).join('; '))}.</p>`,
+    `<p>Instruments that moved beyond normal range: ${escapeHtml(section.moved.length === 0 ? 'none' : section.moved.map((name) => weeklyText(name)).join('; '))}.</p>`,
     `<p>Addressed and moved: ${escapeHtml(showValue(section.addressedMoved))} of ${escapeHtml(showValue(section.movedCount))}; score: ${escapeHtml(showValue(section.score))}.</p>`,
     `<p>Unread bar items: ${escapeHtml(showValue(section.unreadBarItems.length))}.</p>`,
   ];
