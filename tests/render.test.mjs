@@ -1880,7 +1880,7 @@ test('placeholder and dash-leading sources are refused by the item/figure constr
 });
 
 test('the renderer refuses a recorded-placeholder policy level phrase with a bounded TypeError (not recorded)', () => {
-  for (const level of ['not recorded 4.50']) {
+  for (const level of ['not recorded 4.50', 'not.recorded 4.50']) {
     const context = {
       ...DEFAULT_CONTEXT,
       label: 'Bank of England Bank Rate',

@@ -59,14 +59,21 @@ const MULTI_WORD_PLACEHOLDERS = [...PLACEHOLDER_WORDS].filter((word) => word.inc
 export function containsPlaceholderToken(tokens) {
   if (!Array.isArray(tokens)) return null;
   const list = tokens.map((token) => String(token ?? '')).filter((token) => token.length > 0);
-  const normalized = list.map((token) => normalizePlaceholder(token));
+  // Canonicalize punctuation glued inside a token to spaces so variants like
+  // "not.recorded", "not,recorded", "not/recorded", "no.source", "not_recorded"
+  // and "not-recorded" become the placeholder phrase words.
+  const canonical = list.map((token) => canonicalPlaceholderToken(token));
+  for (const word of canonical) {
+    if (PLACEHOLDER_WORDS.has(word)) return 'contains a placeholder';
+  }
+  const canonicalWords = canonical.flatMap((word) => word.split(' ').filter((part) => part.length > 0));
   const maxWords = MULTI_WORD_PLACEHOLDERS.reduce(
     (longest, phrase) => Math.max(longest, phrase.split(' ').length),
     1,
   );
-  for (let start = 0; start < normalized.length; start += 1) {
-    for (let length = 2; length <= maxWords && start + length <= normalized.length; length += 1) {
-      const candidate = normalized.slice(start, start + length).join(' ');
+  for (let start = 0; start < canonicalWords.length; start += 1) {
+    for (let length = 2; length <= maxWords && start + length <= canonicalWords.length; length += 1) {
+      const candidate = canonicalWords.slice(start, start + length).join(' ');
       if (MULTI_WORD_PLACEHOLDERS.includes(candidate)) return 'contains a placeholder';
     }
   }
@@ -79,6 +86,10 @@ export function containsPlaceholderToken(tokens) {
     return 'contains a placeholder';
   }
   return null;
+}
+
+function canonicalPlaceholderToken(token) {
+  return normalizePlaceholder(String(token ?? '').replace(/[.,;:_/\\]+/g, ' '));
 }
 
 /** Whether text starts with a dash, even glued to a word or URL. */
