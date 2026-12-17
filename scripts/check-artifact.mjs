@@ -515,8 +515,9 @@ function isFigureTable(header, rows = []) {
   // table, not a quoted-figure table, even when a "what moved" cell happens to
   // be just a number (D-1).
   if (first === 'index' && columns[1] === 'what moved') return false;
-  // Figure tables are anchored on the measure column.
-  if (['instrument', 'series', 'dimension', 'measure', 'figure', 'metric', 'index', 'reading'].includes(first)) {
+  // Figure tables are anchored on the measure column (exact or parenthetical
+  // suffix, e.g. "Figure (note)", "Series (note)", "Instrument (note)").
+  if (/^(?:instrument|series|dimension|measure|figure|metric|index|reading)(?:\s*\([^)]*\))?$/i.test(first)) {
     return true;
   }
   // A derived-statistics table (band counts, notes, a Brier score) needs no
@@ -529,7 +530,7 @@ function isFigureTable(header, rows = []) {
     const labels = rows.map((line) => (cellsOf(line)[0] ?? '').trim()).filter(Boolean);
     return !labels.every((label) => derivedLabel.test(label));
   }
-  return header.some((cell) => /^value$/i.test(cell.trim()));
+  return header.some((cell) => /^(?:value|amount)(?:\s*\([^)]*\))?$/i.test(cell.trim()));
 }
 
 /** Every numeric figure row carries its source, publication and as-of cells. */
@@ -628,12 +629,28 @@ function checkFigures(lines) {
     if (!hasValueColumn) {
       if ((hasFigureHeader || hasOtherFigureColumns) && !valueOptionalTable) {
         problems.push('bare-figure (missing-value-column)');
-        if (!hasAttribution) problems.push('bare-figure (missing-attribution-columns)');
-        continue;
-      }
-      // A value-less comparison table proceeds with attribution checks; any
-      // other numeric table without attribution fails missing attribution.
-      if (!hasAttribution) {
+        if (!hasAttribution) {
+          problems.push('bare-figure (missing-attribution-columns)');
+          continue;
+        }
+        // Fall through so the row attribution checks still run even though the
+        // Value column is missing (e.g. Figure (note) | Source | Published |
+        // As of with an N/A source reports bare-figure (source) too).
+      } else if (valueOptionalTable) {
+        // Non-Figure narrative/comparison tables with no Value: a numeric
+        // comparison row (Dimension | Current | Previous | Change, Instrument |
+        // Previous | Current | Change) with no attribution columns fails
+        // missing-attribution-columns; non-numeric narrative tables (Series |
+        // Direction) pass without attribution; with attribution columns the
+        // row attribution checks below apply.
+        if (!hasAttribution) {
+          if (hasOtherFigureColumns || hasNumericCell) {
+            problems.push('bare-figure (missing-attribution-columns)');
+          }
+          continue;
+        }
+      } else if (!hasAttribution) {
+        // Numeric table without attribution (e.g. Instrument/Reading) fails.
         if (hasNumericCell) problems.push('bare-figure (missing-attribution-columns)');
         continue;
       }

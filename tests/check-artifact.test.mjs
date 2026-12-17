@@ -2747,3 +2747,93 @@ test('figure-like tables without a Value column fail missing-value-column, while
 
   assertAccepted(runCheck(sample), 'valid figure tables still pass');
 });
+
+test('note-first-column figure tables and non-Figure narrative tables are distinguished (note figure tables)', () => {
+  const sample = dailySample();
+  const block = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  assert.ok(sample.includes(block), 'the figure block exists');
+  const withTable = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+  const expectFail = (label, header, row, patterns) => {
+    const result = runCheck(withTable(header, row));
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    for (const pattern of patterns) {
+      assert.match(result.stdout, pattern, `${label}: reports ${pattern}`);
+    }
+  };
+
+  expectFail(
+    'Figure (note) | Source | Published | As of with N/A source',
+    '| Figure (note) | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| 4.2 | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    [/bare-figure \(source\)/],
+  );
+  expectFail(
+    'Figure (note) | Direction with N/A source and banana times',
+    '| Figure (note) | Direction | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| 4.2 | up | N/A | banana | banana |',
+    [/bare-figure \(source\)/, /bare-figure \(published\)/, /bare-figure \(as of\)/],
+  );
+  expectFail(
+    'Figure (note) | Amount with N/A source',
+    '| Figure (note) | Amount | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| 4.2 | N/A | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    [/bare-figure \(source\)/],
+  );
+  expectFail(
+    'Figure (note) | Value checked for source and times',
+    '| Figure (note) | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| 4.2 | 4.2 | N/A | banana | banana |',
+    [/bare-figure \(source\)/, /bare-figure \(published\)/, /bare-figure \(as of\)/],
+  );
+  for (const first of ['Series', 'Instrument', 'Dimension', 'Metric']) {
+    expectFail(
+      `${first} (note) first-column table with numeric and N/A`,
+      `| ${first} (note) | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |`,
+      '| S&P 500 | 4.2 | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+      [/bare-figure \(source\)/],
+    );
+  }
+
+  // A non-numeric Series | Direction narrative table passes without attribution.
+  assertAccepted(
+    runCheck(`${sample}\n| Series | Direction |\n|---|---|\n| S&P 500 | up |\n`),
+    'a non-numeric Series | Direction table passes',
+  );
+  // Value-optional comparison tables with numeric cells and no attribution still fail missing-attribution-columns.
+  for (const [label, table] of [
+    [
+      'Dimension | Current | Previous | Change',
+      '| Dimension | Current | Previous | Change |\n|---|---|---|---|\n| Policy stance | 4.5 | 4.75 | -0.25 |',
+    ],
+    [
+      'Instrument | Previous | Current | Change',
+      '| Instrument | Previous | Current | Change |\n|---|---|---|---|\n| S&P 500 | 5090 | 5123.45 | 33.45 |',
+    ],
+  ]) {
+    const result = runCheck(`${sample}\n${table}\n`);
+    assert.equal(result.status, 1, `the numeric comparison table "${label}" without attribution fails`);
+    assert.match(result.stdout, /bare-figure \(missing-attribution-columns\)/);
+  }
+  // Comparison and trend tables with valid Source/Published/As-of still pass.
+  for (const [label, table] of [
+    [
+      'Dimension | Current | Previous | Change with attribution',
+      '| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| Policy stance | 4.5 | 4.75 | -0.25 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ],
+    [
+      'Instrument | Previous | Current | Change with attribution',
+      '| Instrument | Previous | Current | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| S&P 500 | 5090 | 5123.45 | 33.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ],
+    [
+      'Series | Direction with attribution',
+      '| Series | Direction | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | up | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    ],
+  ]) {
+    assertAccepted(runCheck(`${sample}\n${table}\n`), `the table "${label}" passes`);
+  }
+
+  assertAccepted(runCheck(sample), 'valid Figure tables pass');
+});
