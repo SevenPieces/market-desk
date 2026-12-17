@@ -420,7 +420,7 @@ function buildDailyTapeRow(row, index) {
 
 /** Bound a run-supplied label in a conflict/corroboration line so it cannot flood the artifact. */
 function boundedLabel(value, limit = 40) {
-  const text = String(value ?? '');
+  const text = String(value ?? '').replace(/(.)\1{31,}/g, (match, ch) => `${ch.repeat(16)}...`);
   return text.length <= limit ? text : `${text.slice(0, limit)}...`;
 }
 
@@ -1306,13 +1306,28 @@ function weeklyGapLines(section) {
   return lines;
 }
 
+function weeklyText(value, limit = 120) {
+  return boundedLabel(showValue(value), limit);
+}
+
+function weeklyTimeText(value) {
+  return boundedLabel(showTime(value), 40);
+}
+
 function weeklyComparisonBarText(row) {
-  return `${showValue(row.normalRange)} — ${showValue(row.series)} — ${boundedLabel(showValue(row.normalRangeSource), 120)}, published ${boundedLabel(showValue(row.normalRangePublicationTime), 40)}, as of ${boundedLabel(showValue(row.normalRangeAsOf), 40)}`;
+  return `${weeklyText(row.normalRange, 40)} — ${weeklyText(row.series)} — ${weeklyText(row.normalRangeSource)}, published ${weeklyTimeText(row.normalRangePublicationTime)}, as of ${weeklyTimeText(row.normalRangeAsOf)}`;
 }
 
 function weeklyPreviousCellText(row) {
-  if (!Number.isFinite(row.previousValue)) return showValue(row.previousValue);
-  return `${showValue(row.previousValue)} — ${boundedLabel(showValue(row.previousSource), 120)}, published ${boundedLabel(showValue(row.previousPublicationTime), 40)}, as of ${boundedLabel(showValue(row.previousAsOf), 40)}`;
+  const value = Number.isFinite(row.previousValue)
+    ? weeklyText(row.previousValue, 40)
+    : weeklyText(row.previousValue);
+  const hasAttribution =
+    row.previousSource != null ||
+    row.previousPublicationTime != null ||
+    row.previousAsOf != null;
+  if (!hasAttribution) return value;
+  return `${value} — ${weeklyText(row.previousSource)}, published ${weeklyTimeText(row.previousPublicationTime)}, as of ${weeklyTimeText(row.previousAsOf)}`;
 }
 
 function weeklyComparisonLines(section) {
@@ -1326,22 +1341,22 @@ function weeklyComparisonLines(section) {
     markdownTable(
       ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.rows.map((row) => [
-        labelCell(row.instrument),
+        labelCell(weeklyText(row.instrument)),
         labelCell(weeklyPreviousCellText(row)),
-        labelCell(showValue(row.currentValue)),
-        labelCell(showValue(row.change)),
-        labelCell(showValue(row.direction)),
-        labelCell(showValue(row.series)),
+        labelCell(weeklyText(row.currentValue)),
+        labelCell(weeklyText(row.change)),
+        labelCell(weeklyText(row.direction)),
+        labelCell(weeklyText(row.series)),
         labelCell(weeklyComparisonBarText(row)),
-        showValue(row.driver),
-        labelCell(showValue(row.source)),
-        labelCell(showTime(row.publicationTime)),
-        labelCell(showTime(row.asOf)),
+        labelCell(weeklyText(row.driver)),
+        labelCell(weeklyText(row.source)),
+        labelCell(weeklyTimeText(row.publicationTime)),
+        labelCell(weeklyTimeText(row.asOf)),
       ]),
     ),
     '',
     `Moved beyond normal range: ${movedText}.`,
-    `Drivers: ${section.drivers.length === 0 ? 'none recorded' : section.drivers.map(inlineText).join('; ')}.`,
+    `Drivers: ${section.drivers.length === 0 ? 'none recorded' : section.drivers.map((driver) => inlineText(weeklyText(driver))).join('; ')}.`,
   ];
 }
 
@@ -1475,20 +1490,22 @@ function weeklyComparisonHtml(section) {
   return `<p>Covered week: ${escapeHtml(showValue(section.week?.start))} to ${escapeHtml(showValue(section.week?.end))}; previous week: ${escapeHtml(showValue(section.previousWeek?.start))} to ${escapeHtml(showValue(section.previousWeek?.end))}.</p>${htmlTable(
     ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     section.rows.map((row) => [
-      row.instrument,
+      weeklyText(row.instrument),
       weeklyPreviousCellText(row),
-      showValue(row.currentValue),
-      showValue(row.change),
-      showValue(row.direction),
-      showValue(row.series),
+      weeklyText(row.currentValue),
+      weeklyText(row.change),
+      weeklyText(row.direction),
+      weeklyText(row.series),
       weeklyComparisonBarText(row),
-      showValue(row.driver),
-      showValue(row.source),
-      showTime(row.publicationTime),
-      showTime(row.asOf),
+      weeklyText(row.driver),
+      weeklyText(row.source),
+      weeklyTimeText(row.publicationTime),
+      weeklyTimeText(row.asOf),
     ]),
   )}<p>Moved beyond normal range: ${escapeHtml(movedText)}.</p><p>Drivers: ${escapeHtml(
-    section.drivers.length === 0 ? 'none recorded' : section.drivers.join('; '),
+    section.drivers.length === 0
+      ? 'none recorded'
+      : section.drivers.map((driver) => weeklyText(driver)).join('; '),
   )}.</p>`;
 }
 

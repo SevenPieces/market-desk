@@ -812,6 +812,8 @@ function checkWeeklyComparison(cadence, sections) {
   const seriesAt = header.findIndex((cell) => /\bseries\b/i.test(cell));
   const barAt = header.findIndex((cell) => /\bnormal-range bar\b/i.test(cell));
   const previousAt = header.findIndex((cell) => /^previous\b/i.test(cell));
+  const publishedAt = header.findIndex((cell) => /^published\b/i.test(cell));
+  const asOfAt = header.findIndex((cell) => /^as of\b/i.test(cell));
   for (const line of table.slice(2)) {
     const cells = cellsOf(line);
     const name = (cells[0] ?? '').trim() || 'row';
@@ -833,6 +835,16 @@ function checkWeeklyComparison(cadence, sections) {
       rowProblem = true;
     }
     if (rowProblem) problems.push(`weekly-comparison-row (${name})`);
+    for (const [index, label] of [
+      [publishedAt, 'published'],
+      [asOfAt, 'as of'],
+    ]) {
+      if (index < 0) continue;
+      const value = (cells[index] ?? '').trim();
+      if (isBlankAttribution(value) || !isTimestampCell(value)) {
+        problems.push(`weekly-comparison-row (${label})`);
+      }
+    }
   }
   return problems;
 }

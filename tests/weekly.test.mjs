@@ -1205,3 +1205,138 @@ test('the static gate rejects a weekly comparison row with blank provenance (ADV
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('long weekly comparison labels and values render bounded cells and rows (bounded cells)', () => {
+  const long = (prefix, ch) => `${prefix} ${ch.repeat(5000)}`;
+  const sharedSeries = long('Series A', 'x');
+  const result = artifact({
+    tape: {
+      current: [
+        {
+          instrument: 'S&P 500',
+          value: long('Current', 'c'),
+          driver: long('Driver A', 'z'),
+          series: sharedSeries,
+          dailyChanges: [1, 2],
+          dailyChangeDates: ['2026-12-07', '2026-12-08'],
+          normalRange: 20,
+          normalRangeSource: 'Example Market Data',
+          normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+          normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+          source: long('Wire A', 'y'),
+          publicationTime: long('2026-12-11T15:00:00+08:00', 'q'),
+          asOf: long('2026-12-11T15:00:00+08:00', 'w'),
+        },
+      ],
+      previous: [
+        {
+          instrument: 'S&P 500',
+          value: long('Previous', 'p'),
+          source: long('Prev Wire', 'u'),
+          publicationTime: long('2026-12-04T15:00:00+08:00', 'r'),
+          asOf: long('2026-12-04T16:00:00+08:00', 's'),
+          series: sharedSeries,
+        },
+      ],
+    },
+  });
+  const rendered = renderArtifact(result);
+
+  const payloads = ['c', 'z', 'x', 'y', 'q', 'w', 'p', 'u', 'r', 's'];
+  const prefixes = [
+    'Current',
+    'Driver A',
+    'Series A',
+    'Wire A',
+    'Prev Wire',
+    'Previous',
+    '2026-12-11T15:00:00+08:00',
+    '2026-12-04T15:00:00+08:00',
+  ];
+  for (const [label, text] of [
+    ['Markdown', rendered.markdown],
+    ['HTML', rendered.html],
+  ]) {
+    for (const ch of payloads) {
+      assert.ok(!text.includes(ch.repeat(64)), `${label}: the ${ch} payload is not echoed`);
+    }
+    for (const prefix of prefixes) {
+      assert.ok(text.includes(prefix), `${label}: the short prefix "${prefix}" stays visible`);
+    }
+  }
+  const row = rendered.markdown.split('\n').find((line) => line.startsWith('| S&P 500 |'));
+  assert.ok(row, 'the comparison row renders');
+  assert.ok(row.length <= 3000, `the comparison row is bounded (saw ${row.length} chars)`);
+
+  // A valid weekly still renders its full values unchanged.
+  const validRow = renderArtifact(artifact())
+    .markdown.split('\n')
+    .find((line) => line.startsWith('| S&P 500 |'));
+  assert.ok(validRow.includes('Example Market Data S&P 500 daily closes'));
+  assert.ok(validRow.includes('5123.45'));
+  assert.ok(validRow.includes('2026-12-11T15:00:00+08:00'));
+  assert.ok(validRow.includes('Asset prices'));
+});
+
+test('the static gate validates weekly Published and As of timestamps (bounded cells)', () => {
+  const rendered = renderArtifact(artifact());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-ts-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    const lines = rendered.markdown.split('\n');
+    const headerAt = lines.findIndex((line) =>
+      /^\| Instrument \| Previous \| Current \|/.test(line),
+    );
+    assert.ok(headerAt >= 0, 'the weekly comparison table renders');
+    const headers = lines[headerAt]
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    const publishedAt = headers.findIndex((heading) => /^published/i.test(heading));
+    const asOfAt = headers.findIndex((heading) => /^as of/i.test(heading));
+    assert.ok(publishedAt >= 0, 'the header carries Published');
+    assert.ok(asOfAt >= 0, 'the header carries As of');
+    const rowAt = lines.findIndex(
+      (line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'),
+    );
+    assert.ok(rowAt > headerAt, 'the S&P 500 comparison row renders');
+
+    const replaceCell = (index, value) => {
+      const cells = lines[rowAt]
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim());
+      cells[index] = value;
+      const next = [...lines];
+      next[rowAt] = `| ${cells.join(' | ')} |`;
+      return next.join('\n');
+    };
+    for (const [label, index] of [
+      ['published', publishedAt],
+      ['as of', asOfAt],
+    ]) {
+      for (const bad of ['not-a-time', '2026-02-30 09:00']) {
+        const result = check(replaceCell(index, bad));
+        assert.equal(result.status, 1, `a ${label} cell "${bad}" fails the weekly gate`);
+        assert.match(result.stdout, /weekly-comparison-row/, 'the gate reports a weekly comparison row rule');
+      }
+    }
+    assert.equal(
+      check(replaceCell(publishedAt, '2026-12-11 15:00')).status,
+      0,
+      'a valid display-form published cell passes',
+    );
+    assert.equal(
+      check(replaceCell(asOfAt, '2026-12-11T15:00:00+08:00')).status,
+      0,
+      'a valid ISO as-of cell passes',
+    );
+    assert.equal(check(rendered.markdown).status, 0, 'the valid weekly passes the gate');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
