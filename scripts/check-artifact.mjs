@@ -507,7 +507,7 @@ function checkHeadingSet(lines, requiredSections, correctionDue) {
     ...(correctionDue !== 'none' ? ['Corrections'] : []),
   ]);
   for (const heading of actual) {
-    if (!allowed.has(heading)) problems.push(`unexpected-section (${heading})`);
+    if (!allowed.has(heading)) problems.push(`unexpected-section (${boundedDiagnostic(heading)})`);
   }
   const requiredSeen = actual.filter((heading) => requiredSections.includes(heading));
   if (requiredSeen.join('\u0000') !== requiredSections.join('\u0000')) {
@@ -1010,7 +1010,7 @@ function checkActionLanguage(lines) {
       line.match(IMPERATIVE_ACTION) ??
       line.match(ADVICE_PHRASES) ??
       line.match(IMPERATIVE_POSITION);
-    if (match) problems.push(`recommendation-language (line ${index + 1}: "${match[0].trim()}")`);
+    if (match) problems.push(`recommendation-language (line ${index + 1}: "${boundedDiagnostic(match[0].trim())}")`);
   }
   return problems;
 }

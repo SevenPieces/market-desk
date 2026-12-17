@@ -3913,3 +3913,27 @@ test('quarterly claim-record counts refuse non-number long strings with bounded 
     assert.ok(output.length <= 500, `gate output bounded (${output.length})`);
   }
 });
+
+test('long heading and advice payloads are refused with bounded gate output (M-extra)', () => {
+  const sample = dailySample();
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4984)}`;
+
+  const headingResult = runCheck(`${sample}\n## ${long}\n`);
+  assert.equal(headingResult.status, 1, 'a long unknown heading fails the gate');
+  assert.ok(`${headingResult.stdout}${headingResult.stderr}`.length <= 500, 'heading gate output bounded');
+  assert.ok(!`${headingResult.stdout}${headingResult.stderr}`.includes(canary), 'heading canary absent');
+  assert.ok(!/A{64}/.test(`${headingResult.stdout}${headingResult.stderr}`), 'heading payload run absent');
+
+  const adviceLine = `Consider buying ${long} stocks today.`;
+  const adviceSample = sample.replace('\n## Selected items', `\n${adviceLine}\n\n## Selected items`);
+  assert.notEqual(adviceSample, sample, 'advice fixture inserted');
+  const adviceResult = runCheck(adviceSample);
+  assert.equal(adviceResult.status, 1, 'the advice line fails the gate');
+  const adviceOutput = `${adviceResult.stdout}${adviceResult.stderr}`;
+  assert.ok(adviceOutput.length <= 500, `advice gate output bounded (${adviceOutput.length})`);
+  assert.ok(!adviceOutput.includes(canary), 'advice canary absent');
+  assert.ok(!/A{64}/.test(adviceOutput), 'advice payload run absent');
+
+  assertAccepted(runCheck(sample), 'the ordinary sample passes');
+});
