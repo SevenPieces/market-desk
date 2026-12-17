@@ -896,9 +896,9 @@ function monthlyProxyLines(section) {
       ['Index', 'What moved', 'Driver', 'Transmission'],
       section.rows.map((row) => [
         labelCell(weeklyText(row.index)),
-        row.whatMoved,
+        showValue(row.whatMoved),
         labelCell(weeklyText(row.driver)),
-        row.transmission,
+        showValue(row.transmission),
       ]),
     ),
   ];
@@ -1099,9 +1099,9 @@ function renderMonthlyArtifact(artifact) {
     ['Index', 'What moved', 'Driver', 'Transmission'],
     proxySection.rows.map((row) => [
       weeklyText(row.index),
-      row.whatMoved,
+      showValue(row.whatMoved),
       weeklyText(row.driver),
-      row.transmission,
+      showValue(row.transmission),
     ]),
   );
 

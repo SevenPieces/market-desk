@@ -1058,3 +1058,83 @@ test('monthly whatMoved and transmission content stays full while an embedded ho
   const valid = renderArtifact(artifact());
   assert.ok(valid.markdown.includes('S&P 500'));
 });
+
+test('null monthly proxy whatMoved/transmission cells render a dash, while 300-char content stays full (monthly proxy dashes)', () => {
+  const proxySection = (content) => content.sections['Proxy table'];
+  const markdownProxyRows = (markdown) => {
+    const lines = markdown.split('\n');
+    const headingAt = lines.indexOf('## Proxy table');
+    assert.ok(headingAt >= 0, 'the Proxy table section renders');
+    const tableLines = [];
+    for (let index = headingAt + 1; index < lines.length; index += 1) {
+      if (lines[index].startsWith('|')) tableLines.push(lines[index]);
+      else if (tableLines.length > 0) break;
+    }
+    assert.ok(tableLines.length >= 2, 'the proxy table rows render');
+    const headers = tableLines[0].split('|').slice(1, -1).map((cell) => cell.trim());
+    return tableLines.slice(2).map((line) => {
+      const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+      return Object.fromEntries(headers.map((heading, position) => [heading, cells[position]]));
+    });
+  };
+
+  // Default rows without a recorded move carry null driver/transmission.
+  const noMoves = artifact({ proxy: { indices: INDICES, moves: [] } });
+  const nullRows = proxySection(noMoves).rows.filter((row) => row.transmission === null);
+  assert.ok(nullRows.length > 0, 'the no-move rows carry a null transmission');
+  const noMoveRendered = renderArtifact(noMoves);
+  const noMoveMd = markdownProxyRows(noMoveRendered.markdown);
+  const nullRow = noMoveMd.find((row) => row.Index === nullRows[0].index);
+  assert.ok(nullRow, 'the null-transmission row renders');
+  assert.equal(nullRow.Transmission, '—', 'a null transmission renders as a dash in Markdown');
+  assert.equal(nullRow.Driver, '—', 'a null driver renders as a dash in Markdown');
+  assert.ok(!/\bnull\b/.test(noMoveRendered.markdown), 'the Markdown never shows the literal null');
+  assert.ok(!/\bnull\b/.test(noMoveRendered.html), 'the HTML never shows the literal null');
+  assert.ok(noMoveRendered.html.includes('<td>—</td>'), 'the HTML renders the dash cell');
+  assert.ok(!noMoveRendered.html.includes('<td></td>'), 'no empty HTML cell is emitted');
+
+  // Mutating a built row to null whatMoved and transmission renders dashes too.
+  const mutated = {
+    ...noMoves,
+    sections: {
+      ...noMoves.sections,
+      'Proxy table': {
+        ...proxySection(noMoves),
+        rows: proxySection(noMoves).rows.map((row, position) =>
+          position === 0 ? { ...row, whatMoved: null, transmission: null } : row,
+        ),
+      },
+    },
+  };
+  const mutatedRendered = renderArtifact(mutated);
+  const mutatedRows = markdownProxyRows(mutatedRendered.markdown);
+  assert.equal(mutatedRows[0]['What moved'], '—', 'a null whatMoved renders as a dash in Markdown');
+  assert.equal(mutatedRows[0].Transmission, '—', 'a null transmission renders as a dash in Markdown');
+  assert.ok(!/\bnull\b/.test(mutatedRendered.markdown));
+  assert.ok(!/\bnull\b/.test(mutatedRendered.html));
+
+  // 300-char whatMoved and transmission strings still render in full, not as dashes.
+  const whatMoved = 'W'.repeat(300);
+  const transmission = 'T'.repeat(300);
+  const longContent = artifact({
+    proxy: {
+      indices: INDICES,
+      moves: [{ index: 'S&P 500', whatMoved, driver: 'Asset prices', transmission }],
+    },
+  });
+  const longRendered = renderArtifact(longContent);
+  const longRows = markdownProxyRows(longRendered.markdown);
+  const longRow = longRows.find((row) => row.Index === 'S&P 500');
+  assert.equal(longRow['What moved'], whatMoved, 'the 300-char whatMoved renders full in the cell');
+  assert.equal(longRow.Transmission, transmission, 'the 300-char transmission renders full in the cell');
+  assert.ok(longRendered.html.includes(whatMoved));
+  assert.ok(longRendered.html.includes(transmission));
+
+  // A valid default monthly still renders its non-null cells as recorded.
+  const validContent = artifact();
+  const validRow = proxySection(validContent).rows[0];
+  const validRows = markdownProxyRows(renderArtifact(validContent).markdown);
+  const renderedValidRow = validRows.find((row) => row.Index === validRow.index);
+  assert.equal(renderedValidRow['What moved'], validRow.whatMoved, 'a valid default whatMoved cell matches the content');
+  assert.equal(renderedValidRow.Transmission, validRow.transmission, 'a valid default transmission cell matches the content');
+});
