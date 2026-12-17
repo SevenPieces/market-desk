@@ -3014,3 +3014,124 @@ test('numeric forms in value-optional tables and daily tape values are accepted 
     assert.match(result.stdout, /daily-tape-value/);
   }
 });
+
+test('comma-grouped and percent figure/comparison/tape values are refused while valid numeric forms pass (ADV12-1)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const headers = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const cellAt = (line, prefix, value) => {
+    const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+    cells[headers.findIndex((h) => h.startsWith(prefix))] = value;
+    return sample.replace(line, `| ${cells.join(' | ')} |`);
+  };
+  for (const bad of ['1,000', '5%']) {
+    const result = runCheck(cellAt(spLine, 'Value', bad));
+    assert.equal(result.status, 1, `tape Value "${bad}" fails`);
+    assert.match(result.stdout, /daily-tape-value/);
+    assert.match(result.stdout, /bare-figure \(value\)/);
+  }
+  const priorGrouped = runCheck(
+    cellAt(spLine, 'Prior close', '5,100.00 — Example Market Data, published 2026-12-09 14:00, as of 2026-12-09 15:00'),
+  );
+  assert.equal(priorGrouped.status, 1, 'prior 5,100.00 fails');
+  assert.match(priorGrouped.stdout, /daily-tape-context/);
+
+  const rangeGrouped = runCheck(
+    sample.replace(
+      /^- Context \(derived\):.*$/m,
+      '- Context (derived): S&P 500 5,123.45; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+    ),
+  );
+  assert.equal(rangeGrouped.status, 1, 'range context S&P 500 5,123.45 fails');
+  assert.match(rangeGrouped.stdout, /daily-item-context/);
+
+  const append = (table) => `${sample}\n${table}\n`;
+  const comparison = (current) =>
+    `| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| Policy stance | ${current} | 4.75 | -0.25 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`;
+  const groupedCurrent = runCheck(append(comparison('1,000')));
+  assert.equal(groupedCurrent.status, 1, 'comparison Current 1,000 fails');
+  assert.match(groupedCurrent.stdout, /bare-figure \(value\)/);
+  for (const good of ['5%', '5 %', '.5', '5.', '1e3']) {
+    assertAccepted(runCheck(append(comparison(good))), `comparison Current "${good}" passes`);
+  }
+
+  const readingGrouped = runCheck(append('| Instrument | Reading |\n|---|---|\n| S&P 500 | 1,000 |'));
+  assert.equal(readingGrouped.status, 1, 'Instrument | Reading 1,000 fails');
+  assert.match(readingGrouped.stdout, /bare-figure \(missing-attribution-columns\)/);
+
+  const block = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  for (const bad of ['1,000', '5%']) {
+    const result = runCheck(
+      sample.replace(
+        block,
+        `| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | ${bad} | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`,
+      ),
+    );
+    assert.equal(result.status, 1, `figure Value "${bad}" fails`);
+    assert.match(result.stdout, /bare-figure \(value\)/);
+  }
+});
+
+test('mixed figure/comparison tables validate their Current cells (ADV12-2)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const full = (current) =>
+    `| Figure | Value | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|---|\n| S&P 500 | 5123.45 | ${current} | 5090 | 33.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |`;
+  const fullBad = runCheck(append(full('banana')));
+  assert.equal(fullBad.status, 1, 'Figure|Value|Current with banana fails');
+  assert.match(fullBad.stdout, /bare-figure \(value\)/);
+  assertAccepted(runCheck(append(full('5123.45'))), 'the valid mixed figure/comparison table passes');
+
+  for (const [label, table] of [
+    ['Figure|Value|Current', '| Figure | Value | Current | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|\n| S&P 500 | 5123.45 | banana | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Instrument|Value|Current', '| Instrument | Value | Current | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|\n| S&P 500 | 5123.45 | banana | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+  ]) {
+    const result = runCheck(append(table));
+    assert.equal(result.status, 1, `${label} Current banana fails`);
+    assert.match(result.stdout, /bare-figure \(value\)/);
+  }
+
+  const unavailableCurrent = runCheck(
+    append('| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| Policy stance | unavailable | 4.75 | — | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'),
+  );
+  assertAccepted(unavailableCurrent, 'a narrative/unavailable Current cell is allowed');
+});
+
+test('value-optional comparison/trend anchors accept Metric/Reading/Index and synonyms while Instrument/Figure direction tables fail (ADV12-3, ADV12-4)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  for (const [label, table] of [
+    ['Metric | Direction | Base rate', '| Metric | Direction | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|\n| Policy stance | tightening | 50% | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Reading | Shifted', '| Reading | Shifted | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| Policy stance | no | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Index | Regime label', '| Index | Regime label | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| Equilibrium | neutral | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Dimension | Percent change', '| Dimension | Percent change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| Policy stance | 50% | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Dimension | Pct change', '| Dimension | Pct change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| Policy stance | 50% | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Dimension | Delta', '| Dimension | Delta | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| Policy stance | 0.5 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Series | Base-rate', '| Series | Base-rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 50% | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Series | Base_rate', '| Series | Base_rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | 50% | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Series | Shift', '| Series | Shift | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | no | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+  ]) {
+    assertAccepted(runCheck(append(table)), `${label} with attribution passes`);
+  }
+  for (const [label, table] of [
+    ['Instrument | Direction', '| Instrument | Direction | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | up | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+    ['Figure | Direction', '| Figure | Direction | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|\n| S&P 500 | up | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'],
+  ]) {
+    const result = runCheck(append(table));
+    assert.equal(result.status, 1, `${label} without Value fails`);
+    assert.match(result.stdout, /bare-figure \(missing-value-column\)/);
+  }
+});
+
+test('Index What moved note columns with numeric values pass without attribution (ADV12-5)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  for (const [label, table] of [
+    ['Index | What moved (note)', '| Index | What moved (note) |\n|---|---|\n| S&P 500 | 12 |'],
+    ['Index (note) | What moved (note)', '| Index (note) | What moved (note) |\n|---|---|\n| S&P 500 | 12 |'],
+    ['Index | What moved', '| Index | What moved |\n|---|---|\n| S&P 500 | 12 |'],
+  ]) {
+    assertAccepted(runCheck(append(table)), `${label} numeric passes`);
+  }
+});

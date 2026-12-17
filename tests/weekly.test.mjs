@@ -2357,3 +2357,35 @@ test('weekly builder and gate refuse phrase-token sources while NA-prefixed name
     assert.ok(built.sections['Week-over-week comparison'], `weekly builder accepts source ${JSON.stringify(good)}`);
   }
 });
+
+test('weekly Previous attributed cells accept percent values and refuse comma-grouped values (ADV12-1)', () => {
+  const rendered = renderArtifact(artifact());
+  const lines = rendered.markdown.split('\n');
+  const headerAt = lines.findIndex((line) => /^\| Instrument \| Previous \| Current \|/.test(line));
+  const headers = lines[headerAt].split('|').slice(1, -1).map((c) => c.trim());
+  const rowAt = lines.findIndex((line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'));
+  const previousAt = headers.findIndex((h) => /^Previous$/i.test(h));
+  assert.ok(previousAt >= 0, 'the weekly Previous column exists');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-prev-'));
+  const check = (previous) => {
+    const cells = lines[rowAt].split('|').slice(1, -1).map((c) => c.trim());
+    cells[previousAt] = previous;
+    const next = [...lines];
+    next[rowAt] = `| ${cells.join(' | ')} |`;
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, next.join('\n'), 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    assert.equal(
+      check('4.5% — Example Market Data, published 2026-12-04 15:00, as of 2026-12-04 16:00').status,
+      0,
+      'an attributed percent Previous cell passes',
+    );
+    const grouped = check('1,000 — Example Market Data, published 2026-12-04 15:00, as of 2026-12-04 16:00');
+    assert.equal(grouped.status, 1, 'a comma-grouped attributed Previous cell fails');
+    assert.match(grouped.stdout, /weekly-comparison|bare-figure \(value\)|value/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

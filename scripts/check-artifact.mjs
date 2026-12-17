@@ -177,14 +177,18 @@ function splitAttributedTail(cell) {
   return { prefix: beforeAsOf.slice(0, publishedAt), asOf, published };
 }
 
-function parsePriorCell(cell) {
+function parsePriorCell(cell, { allowPercent = false } = {}) {
   const parts = splitAttributedTail(cell);
   if (parts === null) return false;
   const separator = parts.prefix.indexOf(ATTRIBUTED_SEPARATOR);
   if (separator < 0) return false;
   const value = parts.prefix.slice(0, separator).trim();
   const source = parts.prefix.slice(separator + ATTRIBUTED_SEPARATOR.length).trim();
-  if (!isNumericText(value) || isPlaceholderSource(source)) return false;
+  const percentValue =
+    allowPercent && value.endsWith('%') ? value.slice(0, -1).trim() : null;
+  const numericOk =
+    isNumericText(value) || (percentValue !== null && isNumericText(percentValue));
+  if (!numericOk || isPlaceholderSource(source)) return false;
   return true;
 }
 
@@ -205,7 +209,7 @@ function parseBarCell(cell) {
 }
 
 function parsePreviousCell(cell) {
-  return parsePriorCell(cell);
+  return parsePriorCell(cell, { allowPercent: true });
 }
 
 function isStructuredContextHead(head) {
@@ -517,7 +521,8 @@ function isFigureTable(header, rows = []) {
   // The monthly proxy "what moved / driver / transmission" table is a narrative
   // table, not a quoted-figure table, even when a "what moved" cell happens to
   // be just a number (D-1).
-  if (first === 'index' && columns[1] === 'what moved') return false;
+  const second = (columns[1] ?? '').replace(/(?:\s*\([^)]*\)\s*)+$/, '').trim();
+  if (first === 'index' && second === 'what moved') return false;
   // Figure tables are anchored on the measure column (exact or parenthetical
   // suffix, e.g. "Figure (note)", "Series (note)", "Instrument (note)").
   if (['instrument', 'series', 'dimension', 'measure', 'figure', 'metric', 'index', 'reading'].includes(first)) {
@@ -618,8 +623,10 @@ function checkFigures(lines) {
     // value-optional narrative tables. A Figure-headed table always requires a
     // Value/Amount column; only non-Figure Series/Dimension comparison/trend
     // shapes (or >=2 comparison columns anywhere) are value-optional.
-    const comparisonPattern = /^(?:%?\s*changes?|previous|current)(?:\b|\s|\(|%|$)/i;
-    const trendPattern = /^(?:directions?|regimes?|regime labels?|base rates?|shifted)(?:\b|\s|\(|$)/i;
+    const comparisonPattern =
+      /^(?:%?\s*(?:changes?|percent(?:age)?\s*change|pct\s*change|delta)|previous|current)(?:\b|\s|\(|%|$)/i;
+    const trendPattern =
+      /^(?:directions?|regimes?|regime[\s_-]?labels?|base[\s_-]?rates?|shift(?:ed)?)(?:\b|\s|\(|$)/i;
     const comparisonColumns = [];
     headerCells.forEach((cell, index) => {
       if (comparisonPattern.test(cell.trim())) comparisonColumns.push(index);
@@ -631,11 +638,21 @@ function checkFigures(lines) {
       .toLowerCase()
       .replace(/(?:\s*\([^)]*\)\s*)+$/, '')
       .trim();
-    const firstIsSeriesDimension = firstBase === 'series' || firstBase === 'dimension';
+    const firstIsComparisonAnchor = firstBase === 'series' || firstBase === 'dimension';
+    const firstIsTrendAnchor = [
+      'series',
+      'dimension',
+      'metric',
+      'measure',
+      'index',
+      'reading',
+    ].includes(firstBase);
     const hasComparisonShape =
-      comparisonCount >= 2 || (firstIsSeriesDimension && comparisonCount >= 1);
-    const hasTrendShape = firstIsSeriesDimension && trendCount >= 1;
+      comparisonCount >= 2 || (firstIsComparisonAnchor && comparisonCount >= 1);
+    const hasTrendShape = firstIsTrendAnchor && trendCount >= 1;
     const valueOptionalTable = !hasFigureHeader && (hasComparisonShape || hasTrendShape);
+    const validateComparisonCells =
+      comparisonColumns.length > 0 && (hasValueColumn || hasComparisonShape);
     if (!hasValueColumn) {
       if ((hasFigureHeader || hasOtherFigureColumns) && !valueOptionalTable) {
         problems.push('bare-figure (missing-value-column)');
@@ -714,7 +731,7 @@ function checkFigures(lines) {
       let sourceBad = false;
       let publishedBad = false;
       let asOfBad = false;
-      if (valueOptionalTable && hasComparisonShape && !hasFigureHeader) {
+      if (validateComparisonCells) {
         for (const index of comparisonColumns) {
           const trimmed = cellText(index);
           const header = headerCells[index] ?? '';
@@ -1036,7 +1053,7 @@ function checkDailyStructure(lines, cadence, sections) {
         continue;
       }
       const value = valueAt >= 0 ? (cells[valueAt] ?? '').trim() : '';
-      if (!isNumericCell(value)) {
+      if (!isNumericText(value)) {
         problems.push(`daily-tape-value (${name || 'row'})`);
       }
       if (
