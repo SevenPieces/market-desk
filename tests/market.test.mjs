@@ -264,6 +264,16 @@ test('a closed market shows its last close, as-of time and a closed mark', () =>
     asOf: '2026-12-09T15:00:00+08:00',
     source: 'Example Market Data',
     publicationTime: '2026-12-09T14:00:00+08:00',
+    series: 'Example Market Data Nikkei 225 daily closes',
+    priorClose: {
+      value: 39450,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-08T15:00:00+08:00',
+      asOf: '2026-12-08T15:00:00+08:00',
+    },
+    normalRange: 200,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-09T15:00:00+08:00',
   });
   assert.equal(closed.status, 'closed');
   assert.equal(closed.value, 39100.5);
@@ -291,6 +301,16 @@ test('an open quote carries its value and as-of time', () => {
     asOf: '2026-12-09T15:00:00+08:00',
     source: 'Example Market Data',
     publicationTime: '2026-12-09T15:00:00+08:00',
+    series: 'Example Market Data S&P 500 daily closes',
+    priorClose: {
+      value: 5090,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-08T15:00:00+08:00',
+      asOf: '2026-12-08T15:00:00+08:00',
+    },
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-09T15:00:00+08:00',
   });
   assert.equal(open.status, 'open');
   assert.equal(open.value, 5123.45);
@@ -325,4 +345,176 @@ test('the market row states reject closed/unavailable confusion and bare rows', 
       asOf: '2026-12-09T15:00:00+08:00',
     }),
   );
+});
+
+function referenceRow(overrides = {}) {
+  return {
+    instrument: 'S&P 500',
+    status: 'open',
+    value: 5123.45,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+    series: 'Example Market Data S&P 500 daily closes',
+    priorClose: {
+      value: 5090,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-08T15:00:00+08:00',
+      asOf: '2026-12-08T15:00:00+08:00',
+    },
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+    ...overrides,
+  };
+}
+
+test('a tape row derives change, the normal-range ratio and the strict moved flag (D7)', () => {
+  const row = tapeRow(referenceRow());
+  assert.equal(row.change, 33.45, 'the change from the prior close is derived');
+  assert.ok(
+    Math.abs(row.normalRangeRatio - 33.45 / 20) < 0.02,
+    'the normal-range ratio is the change divided by the normal range',
+  );
+  assert.equal(row.moved, true, 'a move beyond the normal range is moved');
+  assert.equal(row.series, 'Example Market Data S&P 500 daily closes');
+  assert.equal(row.priorClose.value, 5090);
+  assert.equal(row.normalRange, 20);
+  assert.equal(row.ambiguous, false, 'a row without a conflicting reading is not ambiguous');
+
+  const equality = tapeRow(
+    referenceRow({
+      value: 5110,
+      priorClose: {
+        value: 5090,
+        source: 'Example Market Data',
+        publicationTime: '2026-12-08T15:00:00+08:00',
+        asOf: '2026-12-08T15:00:00+08:00',
+      },
+      normalRange: 20,
+    }),
+  );
+  assert.equal(equality.change, 20);
+  assert.equal(equality.moved, false, 'a change equal to the normal range is not moved (strict >)');
+
+  const negative = tapeRow(
+    referenceRow({
+      value: 5070,
+      priorClose: {
+        value: 5090,
+        source: 'Example Market Data',
+        publicationTime: '2026-12-08T15:00:00+08:00',
+        asOf: '2026-12-08T15:00:00+08:00',
+      },
+      normalRange: 20,
+    }),
+  );
+  assert.equal(negative.change, -20);
+  assert.equal(negative.moved, false, 'a negative change equal to the range is not moved');
+
+  const beyond = tapeRow(
+    referenceRow({
+      value: 5069,
+      priorClose: {
+        value: 5090,
+        source: 'Example Market Data',
+        publicationTime: '2026-12-08T15:00:00+08:00',
+        asOf: '2026-12-08T15:00:00+08:00',
+      },
+      normalRange: 20,
+    }),
+  );
+  assert.equal(beyond.change, -21);
+  assert.equal(beyond.moved, true, 'a negative change beyond the range is moved');
+});
+
+test('a tape row missing or with invalid reference context is refused naming the instrument (D7)', () => {
+  const badCases = [
+    ['missing priorClose', { priorClose: undefined }, 'delete'],
+    ['priorClose without source', { priorClose: { value: 5090, publicationTime: '2026-12-08T15:00:00+08:00', asOf: '2026-12-08T15:00:00+08:00' } }],
+    ['priorClose with non-finite value', { priorClose: { value: NaN, source: 'Example Market Data', publicationTime: '2026-12-08T15:00:00+08:00', asOf: '2026-12-08T15:00:00+08:00' } }],
+    ['missing normalRange', { normalRange: undefined }, 'delete'],
+    ['invalid normalRange', { normalRange: 0 }],
+    ['missing series', { series: '' }],
+    ['missing normalRangeSource', { normalRangeSource: '' }],
+    ['missing normalRangeAsOf', { normalRangeAsOf: '' }],
+  ];
+  for (const [label, overrides, mode] of badCases) {
+    const params = referenceRow();
+    for (const [key, value] of Object.entries(overrides)) {
+      if (mode === 'delete' && value === undefined) delete params[key];
+      else params[key] = value;
+    }
+    assert.throws(
+      () => tapeRow(params),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        assert.match(String(error.message), /S&P 500/, `${label}: names the instrument`);
+        return true;
+      },
+    );
+  }
+});
+
+test('conflicting readings mark a row ambiguous while corroborating readings do not (D6)', () => {
+  const base = referenceRow({ value: 100, normalRange: 2 });
+  const withPrior = {
+    ...base,
+    priorClose: {
+      value: 99,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-08T15:00:00+08:00',
+      asOf: '2026-12-08T15:00:00+08:00',
+    },
+  };
+  const reading = (value) => ({
+    value,
+    source: 'Other Wire',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+  });
+
+  // Primary change 1 (not moved); a reading at 105 gives change 6 (moved).
+  const conflict = tapeRow({
+    ...withPrior,
+    conflict: { ambiguous: true, readings: [reading(105)] },
+  });
+  assert.equal(conflict.ambiguous, true, 'a conflicting reading marks the row ambiguous');
+  assert.equal(conflict.conflict.readings.length, 1);
+  assert.equal(conflict.conflict.readings[0].source, 'Other Wire');
+
+  // Both readings are not moved: recorded as corroboration, not a conflict.
+  const corroboration = tapeRow({
+    ...withPrior,
+    conflict: { ambiguous: false, readings: [reading(100.5)] },
+  });
+  assert.equal(corroboration.ambiguous, false);
+
+  // Equality with the range is not moved, so the verdict does not change.
+  const equality = tapeRow({
+    ...withPrior,
+    conflict: { ambiguous: false, readings: [reading(101)] },
+  });
+  assert.equal(equality.ambiguous, false, 'a reading at the range boundary does not create a conflict');
+
+  // Validation: a conflict must carry a boolean ambiguous flag and a non-empty
+  // array of complete readings.
+  const badConflicts = [
+    ['missing ambiguous', { readings: [reading(105)] }],
+    ['empty readings', { ambiguous: true, readings: [] }],
+    ['non-array readings', { ambiguous: true, readings: 'one reading' }],
+    ['reading without source', { ambiguous: true, readings: [{ value: 105, publicationTime: '2026-12-09T15:00:00+08:00', asOf: '2026-12-09T15:00:00+08:00' }] }],
+    ['reading without as-of', { ambiguous: true, readings: [{ value: 105, source: 'Other Wire', publicationTime: '2026-12-09T15:00:00+08:00' }] }],
+    ['reading with non-finite value', { ambiguous: true, readings: [{ value: NaN, source: 'Other Wire', publicationTime: '2026-12-09T15:00:00+08:00', asOf: '2026-12-09T15:00:00+08:00' }] }],
+  ];
+  for (const [label, conflictInput] of badConflicts) {
+    assert.throws(
+      () => tapeRow({ ...withPrior, conflict: conflictInput }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        assert.match(String(error.message), /S&P 500/, `${label}: names the instrument`);
+        return true;
+      },
+    );
+  }
 });

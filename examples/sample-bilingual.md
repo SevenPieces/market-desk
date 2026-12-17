@@ -15,28 +15,28 @@ Cleared the bar: 7.
 
 The daily artifact is not trimmed to meet a reading-time target; a heavy day may run longer.
 
-| Instrument | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
-|---|---|---|---|---|---|
-| S&P 500 | open | 5123.45 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| Nasdaq 100 | open | 18000.25 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| STOXX 600 | open | 512.30 | Example Market Data | 2026-12-10 13:00 | 2026-12-10 13:00 |
-| Nikkei 225 | closed | 39100.50 | Example Market Data | 2026-12-10 14:00 | 2026-12-10 15:00 |
-| Hang Seng | open | 19850.75 | Example Market Data | 2026-12-10 16:00 | 2026-12-10 16:00 |
-| CSI 300 | open | 4012.60 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| Shanghai Composite | open | 3350.20 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| Shenzhen Component | open | 10840.10 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| US 10-year yield | open | 4.15% | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| China 10-year yield | open | 1.98% | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| German 10-year yield | open | 2.42% | Example Market Data | 2026-12-10 13:00 | 2026-12-10 13:00 |
-| Fed funds target upper bound | open | 4.50% | Example Market Data | 2026-12-10 09:00 | 2026-12-10 09:00 |
-| ECB deposit rate | open | 3.25% | Example Market Data | 2026-12-10 09:00 | 2026-12-10 09:00 |
-| PBoC seven-day reverse repo | open | 1.50% | Example Market Data | 2026-12-10 09:00 | 2026-12-10 09:00 |
-| US dollar index | open | 103.42 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| USD/JPY | open | 151.20 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| USD/CNH | open | 7.21 | Example Market Data | 2026-12-10 16:00 | 2026-12-10 16:00 |
-| Brent | open | 76.40 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| gold | open | 2650.40 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
-| copper | unavailable | — | — | — | — |
+| Instrument | Status | Value | Change (derived) | Prior close (source, as of) | Normal-range ratio / moved (derived) | Normal-range bar (series, source, as of) | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| S&P 500 | open | 5123.45 | +23.45 | 5100.00 — Example Market Data, 2026-12-09 15:00 | 1.172 — moved | 20 — Example Market Data S&P 500 daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| Nasdaq 100 | open | 18000.25 | +80.25 | 17920.00 — Example Market Data, 2026-12-09 15:00 | 0.535 — not moved | 150 — Example Market Data Nasdaq 100 daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| STOXX 600 | open | 512.30 | +3.50 | 508.80 — Example Market Data, 2026-12-09 15:00 | 0.7 — not moved | 5 — Example Market Data STOXX 600 daily closes — Example Market Data, as of 2026-12-10 13:00 | Example Market Data | 2026-12-10 13:00 | 2026-12-10 13:00 |
+| Nikkei 225 | closed | 39100.50 | -349.50 | 39450.00 — Example Market Data, 2026-12-09 15:00 | 1.748 — moved | 200 — Example Market Data Nikkei 225 daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 14:00 | 2026-12-10 15:00 |
+| Hang Seng | open | 19850.75 | +50.75 | 19800.00 — Example Market Data, 2026-12-09 15:00 | 0.423 — not moved | 120 — Example Market Data Hang Seng daily closes — Example Market Data, as of 2026-12-10 16:00 | Example Market Data | 2026-12-10 16:00 | 2026-12-10 16:00 |
+| CSI 300 | open | 4012.60 | +22.60 | 3990.00 — Example Market Data, 2026-12-09 15:00 | 0.565 — not moved | 40 — Example Market Data CSI 300 daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| Shanghai Composite | open | 3350.20 | +15.20 | 3335.00 — Example Market Data, 2026-12-09 15:00 | 0.507 — not moved | 30 — Example Market Data Shanghai Composite daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| Shenzhen Component | open | 10840.10 | +30.10 | 10810.00 — Example Market Data, 2026-12-09 15:00 | 0.301 — not moved | 100 — Example Market Data Shenzhen Component daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| US 10-year yield | open | 4.15 | +0.05 | 4.10 — Example Market Data, 2026-12-09 15:00 | 1.0 — not moved | 0.05 — Example Market Data US 10-year yield daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| China 10-year yield | open | 1.98 | +0.01 | 1.97 — Example Market Data, 2026-12-09 15:00 | 0.5 — not moved | 0.02 — Example Market Data China 10-year yield daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| German 10-year yield | open | 2.42 | +0.02 | 2.40 — Example Market Data, 2026-12-09 15:00 | 0.5 — not moved | 0.04 — Example Market Data German 10-year yield daily closes — Example Market Data, as of 2026-12-10 13:00 | Example Market Data | 2026-12-10 13:00 | 2026-12-10 13:00 |
+| Fed funds target upper bound | open | 4.50 | 0.00 | 4.50 — Example Market Data, 2026-12-09 15:00 | 0.0 — not moved | 0.25 — Example Market Data Fed funds target upper bound daily closes — Example Market Data, as of 2026-12-10 09:00 | Example Market Data | 2026-12-10 09:00 | 2026-12-10 09:00 |
+| ECB deposit rate | open | 3.25 | 0.00 | 3.25 — Example Market Data, 2026-12-09 15:00 | 0.0 — not moved | 0.25 — Example Market Data ECB deposit rate daily closes — Example Market Data, as of 2026-12-10 09:00 | Example Market Data | 2026-12-10 09:00 | 2026-12-10 09:00 |
+| PBoC seven-day reverse repo | open | 1.50 | 0.00 | 1.50 — Example Market Data, 2026-12-09 15:00 | 0.0 — not moved | 0.1 — Example Market Data PBoC seven-day reverse repo daily closes — Example Market Data, as of 2026-12-10 09:00 | Example Market Data | 2026-12-10 09:00 | 2026-12-10 09:00 |
+| US dollar index | open | 103.42 | +1.02 | 102.40 — Example Market Data, 2026-12-09 15:00 | 1.275 — moved | 0.8 — Example Market Data US dollar index daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| USD/JPY | open | 151.20 | +0.20 | 151.00 — Example Market Data, 2026-12-09 15:00 | 0.25 — not moved | 0.8 — Example Market Data USD/JPY daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| USD/CNH | open | 7.21 | +0.01 | 7.20 — Example Market Data, 2026-12-09 15:00 | 0.333 — not moved | 0.03 — Example Market Data USD/CNH daily closes — Example Market Data, as of 2026-12-10 16:00 | Example Market Data | 2026-12-10 16:00 | 2026-12-10 16:00 |
+| Brent | open | 76.40 | -1.70 | 78.10 — Example Market Data, 2026-12-09 15:00 | 1.133 — moved | 1.5 — Example Market Data Brent daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| gold | open | 2650.40 | +30.40 | 2620.00 — Example Market Data, 2026-12-09 15:00 | 1.216 — moved | 25 — Example Market Data gold daily closes — Example Market Data, as of 2026-12-10 15:00 | Example Market Data | 2026-12-10 15:00 | 2026-12-10 15:00 |
+| copper | unavailable | — | — | — | — | — | — | — | — |
 
 The carry queue holds 3 items.
 
@@ -56,6 +56,7 @@ Each item is shown in the language its source published it. Analysis is written 
 - Channel: Policy rates and money.
 - Reacting actors: Rate-sensitive equities, the US dollar and short-dated government yields.
 - Affected: Borrowers with floating-rate debt, savers and exporters.
+- Context (derived): Fed funds target upper bound 4.50; last changed 2026-06-12 — Federal Reserve, as of 2026-12-10 09:00 (published 2026-12-10 09:00).
 - Explanation: withheld until attempted
 
 ### 2. Two example banks in early combination talks — New
@@ -71,6 +72,7 @@ Each item is shown in the language its source published it. Analysis is written 
 - Channel: Earnings and valuation.
 - Reacting actors: Investors in both banks and their bondholders.
 - Affected: Shareholders and depositors of the two banks.
+- Context (derived): US 10-year yield 4.15; last changed 2026-12-09 — Example Market Data, as of 2026-12-10 15:00 (published 2026-12-10 15:00).
 - Explanation: withheld until attempted
 
 ### 3. 示例央行公开市场净投放 — New
@@ -85,6 +87,7 @@ Each item is shown in the language its source published it. Analysis is written 
 - Channel: Policy rates and money.
 - Reacting actors: Chinese banks, bond investors and exporters.
 - Affected: Companies that borrow at floating rates and savers.
+- Context (derived): China 10-year yield 1.98; last changed 2026-12-09 — Example Market Data, as of 2026-12-10 15:00 (published 2026-12-10 15:00).
 - Explanation: withheld until attempted
 
 ### 4. Follow-up: example shares extend the policy signal — Follow-up
@@ -100,6 +103,7 @@ Each item is shown in the language its source published it. Analysis is written 
 - Channel: Policy rates and money.
 - Reacting actors: Asia-listed rate-sensitive equities and regional bond funds.
 - Affected: Regional savers and companies that borrow at floating rates.
+- Context (derived): S&P 500 5123.45; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-10 15:00 (published 2026-12-10 15:00).
 - Explanation: withheld until attempted
 
 ## Due retries and rehearsal prompts

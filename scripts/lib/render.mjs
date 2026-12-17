@@ -251,16 +251,338 @@ function dailyStatus(value) {
   return normalized;
 }
 
+/** A bounded, exception-safe rendering of a caller value for error messages. */
+function boundedValue(value, limit = 40) {
+  let text;
+  if (typeof value === 'string') text = value;
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = undefined;
+    }
+    if (text === undefined) {
+      try {
+        text = String(value);
+      } catch {
+        text = '[unprintable]';
+      }
+    }
+  }
+  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
+}
+
+function renderRound(value, places = 6) {
+  const factor = 10 ** places;
+  return Math.round(value * factor) / factor;
+}
+
+function requireContextText(value, where, field) {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new TypeError(`${where}: ${field} must be non-empty text`);
+  }
+  return value;
+}
+
+function validateTapeConflict(conflict, where) {
+  if (conflict === null || conflict === undefined) return null;
+  if (typeof conflict !== 'object' || Array.isArray(conflict)) {
+    throw new TypeError(`${where}: conflict must be an object`);
+  }
+  if (typeof conflict.ambiguous !== 'boolean') {
+    throw new TypeError(`${where}: conflict.ambiguous must be a boolean`);
+  }
+  if (!Array.isArray(conflict.readings) || conflict.readings.length === 0) {
+    throw new TypeError(`${where}: conflict.readings must be a non-empty array`);
+  }
+  const readings = conflict.readings.map((reading, index) => {
+    const field = `conflict.readings[${index}]`;
+    if (reading === null || typeof reading !== 'object') {
+      throw new TypeError(`${where}: ${field} must be an object`);
+    }
+    if (typeof reading.value !== 'number' || !Number.isFinite(reading.value)) {
+      throw new TypeError(`${where}: ${field}.value must be a finite number`);
+    }
+    return {
+      value: reading.value,
+      source: requireContextText(reading.source, where, `${field}.source`),
+      publicationTime: requireContextText(
+        reading.publicationTime,
+        where,
+        `${field}.publicationTime`,
+      ),
+      asOf: requireContextText(reading.asOf, where, `${field}.asOf`),
+    };
+  });
+  return { ambiguous: conflict.ambiguous, readings };
+}
+
+/** Validate one tape row's context and derive its display cells (FR-4, 9.8). */
+function buildDailyTapeRow(row, index) {
+  const name = row?.instrument ?? `row ${index + 1}`;
+  const where = `daily tape row ${boundedValue(name)}`;
+  const status = dailyStatus(row?.status);
+  const conflict = validateTapeConflict(row?.conflict, where);
+  if (status === 'unavailable') {
+    return {
+      instrument: name,
+      status,
+      value: null,
+      source: row?.source ?? null,
+      asOf: row?.asOf ?? null,
+      conflict,
+      cells: [
+        name,
+        status,
+        '—',
+        '—',
+        '—',
+        '—',
+        '—',
+        showValue(row?.source ?? null),
+        showTime(row?.publicationTime ?? null),
+        showTime(row?.asOf ?? null),
+      ],
+    };
+  }
+  if (typeof row?.value !== 'number' || !Number.isFinite(row.value)) {
+    throw new TypeError(`${where}: value must be a finite number`);
+  }
+  const prior = row.priorClose;
+  if (prior === null || typeof prior !== 'object') {
+    throw new TypeError(`${where}: priorClose is required`);
+  }
+  if (typeof prior.value !== 'number' || !Number.isFinite(prior.value)) {
+    throw new TypeError(`${where}: priorClose.value must be a finite number`);
+  }
+  const priorSource = requireContextText(prior.source, where, 'priorClose.source');
+  const priorPublication = requireContextText(
+    prior.publicationTime,
+    where,
+    'priorClose.publicationTime',
+  );
+  const priorAsOf = requireContextText(prior.asOf, where, 'priorClose.asOf');
+  if (
+    typeof row.normalRange !== 'number' ||
+    !Number.isFinite(row.normalRange) ||
+    row.normalRange <= 0
+  ) {
+    throw new TypeError(`${where}: normalRange must be a positive finite number`);
+  }
+  const normalRangeSource = requireContextText(row.normalRangeSource, where, 'normalRangeSource');
+  const normalRangeAsOf = requireContextText(row.normalRangeAsOf, where, 'normalRangeAsOf');
+  const series = requireContextText(row.series, where, 'series');
+  const change = renderRound(row.value - prior.value);
+  const ratio = renderRound(Math.abs(change) / row.normalRange, 3);
+  const moved = Math.abs(change) > row.normalRange;
+  const changeText =
+    change === 0 ? '0.00' : `${change > 0 ? '+' : ''}${change.toFixed(2)}`;
+  const display = (value) => boundedLabel(value, 120);
+  const priorText = `${showValue(prior.value)} — ${display(priorSource)}, ${display(priorAsOf)}`;
+  const ratioText = `${showValue(ratio)} — ${moved ? 'moved' : 'not moved'}`;
+  const barText = `${showValue(row.normalRange)} — ${display(series)} — ${display(normalRangeSource)}, as of ${display(normalRangeAsOf)}`;
+  void priorPublication;
+  return {
+    instrument: name,
+    status,
+    value: row.value,
+    source: row.source ?? null,
+    asOf: row.asOf ?? null,
+    conflict,
+    cells: [
+      name,
+      status,
+      showValue(row.value),
+      changeText,
+      priorText,
+      ratioText,
+      barText,
+      display(row.source),
+      showTime(row.publicationTime),
+      showTime(row.asOf),
+    ],
+  };
+}
+
+/** Bound a run-supplied label in a conflict/corroboration line so it cannot flood the artifact. */
+function boundedLabel(value, limit = 40) {
+  const text = String(value ?? '');
+  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
+}
+
+function conflictMarkdownLines(tapeDisplay) {
+  const lines = [];
+  for (const entry of tapeDisplay) {
+    if (entry.conflict === null) continue;
+    if (entry.conflict.ambiguous) {
+      const readings = entry.conflict.readings
+        .map(
+          (reading) =>
+            `${showValue(reading.value)} (${labelText(boundedLabel(reading.source))}, as of ${labelText(boundedLabel(reading.asOf))})`,
+        )
+        .join(' vs ');
+      lines.push(
+        `- Conflict: ${labelText(boundedLabel(entry.instrument))} — primary ${showValue(entry.value)} (${labelText(boundedLabel(entry.source ?? '—'))}, as of ${labelText(boundedLabel(entry.asOf ?? '—'))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
+      );
+    } else {
+      for (const reading of entry.conflict.readings) {
+        lines.push(
+          `- Corroboration: ${labelText(boundedLabel(entry.instrument))} — ${showValue(reading.value)} (${labelText(boundedLabel(reading.source))}, as of ${labelText(boundedLabel(reading.asOf))}); the other reading does not change qualification.`,
+        );
+      }
+    }
+  }
+  return lines;
+}
+
+function conflictHtml(tapeDisplay) {
+  const items = [];
+  for (const entry of tapeDisplay) {
+    if (entry.conflict === null) continue;
+    if (entry.conflict.ambiguous) {
+      const readings = entry.conflict.readings
+        .map(
+          (reading) =>
+            `${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source))}, as of ${escapeHtml(boundedLabel(reading.asOf))})`,
+        )
+        .join(' vs ');
+      items.push(
+        `Conflict: ${escapeHtml(boundedLabel(entry.instrument))} — primary ${escapeHtml(showValue(entry.value))} (${escapeHtml(boundedLabel(entry.source ?? '—'))}, as of ${escapeHtml(boundedLabel(entry.asOf ?? '—'))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
+      );
+    } else {
+      for (const reading of entry.conflict.readings) {
+        items.push(
+          `Corroboration: ${escapeHtml(boundedLabel(entry.instrument))} — ${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source))}, as of ${escapeHtml(boundedLabel(reading.asOf))}); the other reading does not change qualification.`,
+        );
+      }
+    }
+  }
+  return items.length === 0 ? '' : `<ul>${items.map((item) => `<li>${item}</li>`).join('')}</ul>`;
+}
+
+function validateItemContext(item, index) {
+  const name = item?.headline ?? item?.id ?? `item ${index + 1}`;
+  const where = `selected item ${boundedValue(name)}`;
+  const context = item?.context;
+  if (context === null || typeof context !== 'object' || Array.isArray(context)) {
+    throw new TypeError(`${where}: context is required`);
+  }
+  const label = requireContextText(context.label, where, 'context.label');
+  const source = requireContextText(context.source, where, 'context.source');
+  const publicationTime = requireContextText(
+    context.publicationTime,
+    where,
+    'context.publicationTime',
+  );
+  const asOf = requireContextText(context.asOf, where, 'context.asOf');
+  const range = context.range ?? null;
+  const changedAt = context.changedAt ?? null;
+  if (range === null && changedAt === null) {
+    throw new TypeError(`${where}: context requires either range or changedAt`);
+  }
+  let normalizedRange = null;
+  if (range !== null) {
+    if (typeof range !== 'object' || Array.isArray(range)) {
+      throw new TypeError(`${where}: context.range must be an object or null`);
+    }
+    if (range.window !== '60-day' && range.window !== '52-week') {
+      throw new TypeError(`${where}: context.range.window must be 60-day or 52-week`);
+    }
+    if (
+      typeof range.low !== 'number' ||
+      !Number.isFinite(range.low) ||
+      typeof range.high !== 'number' ||
+      !Number.isFinite(range.high) ||
+      !(range.low < range.high)
+    ) {
+      throw new TypeError(`${where}: context.range requires finite low < high`);
+    }
+    if (typeof context.level !== 'number' || !Number.isFinite(context.level)) {
+      throw new TypeError(`${where}: context.level must be a finite number when range is stated`);
+    }
+    normalizedRange = { window: range.window, low: range.low, high: range.high };
+  }
+  let normalizedChangedAt = null;
+  if (changedAt !== null) {
+    normalizedChangedAt = requireContextText(changedAt, where, 'context.changedAt');
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalizedChangedAt);
+    const valid =
+      match !== null &&
+      (() => {
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const day = Number(match[3]);
+        const probe = new Date(Date.UTC(year, month - 1, day));
+        return (
+          probe.getUTCFullYear() === year &&
+          probe.getUTCMonth() === month - 1 &&
+          probe.getUTCDate() === day
+        );
+      })();
+    if (!valid) {
+      throw new TypeError(`${where}: context.changedAt must be a real YYYY-MM-DD date`);
+    }
+  }
+  if (normalizedRange === null) {
+    const levelOk =
+      (typeof context.level === 'number' && Number.isFinite(context.level)) ||
+      (typeof context.level === 'string' && context.level.trim().length > 0);
+    if (!levelOk) {
+      throw new TypeError(`${where}: context.level must be a number or non-empty text`);
+    }
+  }
+  return {
+    label,
+    level: context.level,
+    source,
+    publicationTime,
+    asOf,
+    range: normalizedRange,
+    changedAt: normalizedChangedAt,
+  };
+}
+
+function itemContextParts(context) {
+  const display = (value) => boundedLabel(showValue(value), 120);
+  const pct =
+    context.range === null
+      ? null
+      : renderRound(
+          ((context.level - context.range.low) / (context.range.high - context.range.low)) * 100,
+          1,
+        );
+  return {
+    label: display(context.label),
+    level: display(context.level),
+    source: display(context.source),
+    asOf: display(context.asOf),
+    publicationTime: display(context.publicationTime),
+    changedAt: context.changedAt === null ? null : display(context.changedAt),
+    window: context.range?.window ?? null,
+    low: context.range === null ? null : showValue(context.range.low),
+    high: context.range === null ? null : showValue(context.range.high),
+    pct,
+  };
+}
+
+function itemContextText(context) {
+  const parts = itemContextParts(context);
+  if (parts.window !== null) {
+    return `${parts.label} ${parts.level}; ${parts.window} range ${parts.low}–${parts.high}, position ${parts.pct}% — ${parts.source}, as of ${parts.asOf} (published ${parts.publicationTime}).`;
+  }
+  return `${parts.label} ${parts.level}; last changed ${parts.changedAt} — ${parts.source}, as of ${parts.asOf} (published ${parts.publicationTime}).`;
+}
+
+function itemContextMarkdown(context) {
+  const parts = itemContextParts(context);
+  if (parts.window !== null) {
+    return `- Context (derived): ${labelText(parts.label)} ${labelText(parts.level)}; ${parts.window} range ${parts.low}–${parts.high}, position ${parts.pct}% — ${labelText(parts.source)}, as of ${labelText(parts.asOf)} (published ${labelText(parts.publicationTime)}).`;
+  }
+  return `- Context (derived): ${labelText(parts.label)} ${labelText(parts.level)}; last changed ${labelText(parts.changedAt)} — ${labelText(parts.source)}, as of ${labelText(parts.asOf)} (published ${labelText(parts.publicationTime)}).`;
+}
+
 function marketRows(artifact) {
-  return artifact.marketSummary.map((row) => [
-    row.instrument,
-    // The status cell renders the validated fixed word, never the raw input.
-    dailyStatus(row.status),
-    showValue(row.value),
-    showValue(row.source),
-    showTime(row.publicationTime),
-    showTime(row.asOf),
-  ]);
+  return artifact.marketSummary.map((row, index) => buildDailyTapeRow(row, index));
 }
 
 function listOrNone(values, format = (value) => String(value), emptyText = '- none due') {
@@ -296,6 +618,8 @@ function itemMarkdown(item, index) {
   ]) {
     if (item[field]) lines.push(`- ${label}: ${inlineText(item[field])}`);
   }
+  const context = validateItemContext(item, index);
+  lines.push(itemContextMarkdown(context));
   lines.push('- Explanation: withheld until attempted');
   if (item.figures && item.figures.length > 0) {
     lines.push('');
@@ -353,6 +677,8 @@ function itemHtml(item, index) {
       fields.push(`<li><strong>${label}:</strong> ${escapeHtml(item[field])}</li>`);
     }
   }
+  const context = validateItemContext(item, index);
+  fields.push(`<li>Context (derived): ${escapeHtml(itemContextText(context))}</li>`);
   fields.push('<li><strong>Explanation:</strong> withheld until attempted</li>');
   parts.push(`<ul>${fields.join('')}</ul>`);
   if (item.figures && item.figures.length > 0) {
@@ -1990,6 +2316,7 @@ export function renderArtifact(artifact = {}) {
     }
     coverage = { start, end };
   }
+  const tapeDisplay = tapeRows.map((row, index) => buildDailyTapeRow(row, index));
   const measures = instrumentNames;
 
   const markdownLines = [
@@ -2020,21 +2347,31 @@ export function renderArtifact(artifact = {}) {
         'Instrument',
         'Status',
         'Value',
+        'Change (derived)',
+        'Prior close (source, as of)',
+        'Normal-range ratio / moved (derived)',
+        'Normal-range bar (series, source, as of)',
         'Source',
         'Published (Asia/Shanghai)',
         'As of (Asia/Shanghai)',
       ],
-      marketRows(artifact).map((row) => [
-        trusted(row[0]),
-        trusted(row[1]),
-        labelCell(row[2]),
-        labelCell(row[3]),
-        labelCell(row[4]),
-        labelCell(row[5]),
+      tapeDisplay.map((entry) => [
+        trusted(entry.cells[0]),
+        trusted(entry.cells[1]),
+        labelCell(entry.cells[2]),
+        labelCell(entry.cells[3]),
+        labelCell(entry.cells[4]),
+        labelCell(entry.cells[5]),
+        labelCell(entry.cells[6]),
+        labelCell(entry.cells[7]),
+        labelCell(entry.cells[8]),
+        labelCell(entry.cells[9]),
       ]),
     ),
     '',
   );
+  const conflictLines = conflictMarkdownLines(tapeDisplay);
+  if (conflictLines.length > 0) markdownLines.push(...conflictLines, '');
   const carryItems = Array.isArray(artifact.carry?.items) ? artifact.carry.items : [];
   markdownLines.push(
     'This artifact is not trimmed to meet a reading-time target; a heavy day may run longer.',
@@ -2069,16 +2406,18 @@ export function renderArtifact(artifact = {}) {
 
   const markdown = `${markdownLines.join('\n')}\n`;
 
-  const summaryRows = marketRows(artifact)
+  const summaryRows = tapeDisplay
     .map(
-      (row) =>
-        `<tr><td>${escapeHtml(row[0])}</td><td class="${statusClass(row[1])}">${escapeHtml(
-          row[1],
-        )}</td><td>${escapeHtml(row[2])}</td><td>${escapeHtml(row[3])}</td><td>${escapeHtml(
-          row[4],
-        )}</td><td>${escapeHtml(row[5])}</td></tr>`,
+      (entry) =>
+        `<tr><td>${escapeHtml(entry.cells[0])}</td><td class="${statusClass(entry.cells[1])}">${escapeHtml(
+          entry.cells[1],
+        )}</td>${entry.cells
+          .slice(2)
+          .map((cell) => `<td>${escapeHtml(cell)}</td>`)
+          .join('')}</tr>`,
     )
     .join('');
+  const conflictsHtml = conflictHtml(tapeDisplay);
 
   const carryHtml = `<p><strong>Carry queue:</strong> ${escapeHtml(carryCount)} item(s) carried from this run (cap five); ${
     carryDeferred === 0
@@ -2146,8 +2485,8 @@ li { margin: 0.25rem 0; }
 <p>Cleared the bar: ${escapeHtml(artifact.clearedBarCount)}.</p>
 ${coverageHtml}
 <p>This artifact is not trimmed to meet a reading-time target; a heavy day may run longer.</p>
-<table><thead><tr><th>Instrument</th><th>Status</th><th>Value</th><th>Source</th><th>Published (Asia/Shanghai)</th><th>As of (Asia/Shanghai)</th></tr></thead><tbody>${summaryRows}</tbody></table>
-${carryHtml}${expectationHtml}
+<table><thead><tr><th>Instrument</th><th>Status</th><th>Value</th><th>Change (derived)</th><th>Prior close (source, as of)</th><th>Normal-range ratio / moved (derived)</th><th>Normal-range bar (series, source, as of)</th><th>Source</th><th>Published (Asia/Shanghai)</th><th>As of (Asia/Shanghai)</th></tr></thead><tbody>${summaryRows}</tbody></table>
+${conflictsHtml}${carryHtml}${expectationHtml}
 </section>
 <section>
 <h2>Selected items</h2>

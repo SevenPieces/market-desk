@@ -187,10 +187,102 @@ function requireFinite(value, label) {
   }
 }
 
+/** A bounded, exception-safe rendering of a caller value for error messages. */
+function boundedValue(value, limit = 40) {
+  let text;
+  if (typeof value === 'string') text = value;
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = undefined;
+    }
+    if (text === undefined) {
+      try {
+        text = String(value);
+      } catch {
+        text = '[unprintable]';
+      }
+    }
+  }
+  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
+}
+
+function round(value, places = 6) {
+  const factor = 10 ** places;
+  return Math.round(value * factor) / factor;
+}
+
+function requireText(value, where, field) {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new TypeError(`${where}: ${field} must be non-empty text`);
+  }
+  return value;
+}
+
+function requireReading(value, where, field) {
+  if (value === null || typeof value !== 'object') {
+    throw new TypeError(`${where}: ${field} is required`);
+  }
+  if (typeof value.value !== 'number' || !Number.isFinite(value.value)) {
+    throw new TypeError(`${where}: ${field}.value must be a finite number`);
+  }
+  return Object.freeze({
+    value: value.value,
+    source: requireText(value.source, where, `${field}.source`),
+    publicationTime: requireText(value.publicationTime, where, `${field}.publicationTime`),
+    asOf: requireText(value.asOf, where, `${field}.asOf`),
+  });
+}
+
+function validateConflict(conflict, where) {
+  if (conflict === null || conflict === undefined) return null;
+  if (typeof conflict !== 'object' || Array.isArray(conflict)) {
+    throw new TypeError(`${where}: conflict must be an object`);
+  }
+  if (typeof conflict.ambiguous !== 'boolean') {
+    throw new TypeError(`${where}: conflict.ambiguous must be a boolean`);
+  }
+  if (!Array.isArray(conflict.readings) || conflict.readings.length === 0) {
+    throw new TypeError(`${where}: conflict.readings must be a non-empty array`);
+  }
+  const readings = conflict.readings.map((reading, index) =>
+    requireReading(reading, where, `conflict.readings[${index}]`),
+  );
+  return Object.freeze({
+    ambiguous: conflict.ambiguous,
+    readings: Object.freeze(readings),
+  });
+}
+
+function tapeContext(
+  { priorClose, normalRange, normalRangeSource, normalRangeAsOf, series },
+  where,
+) {
+  const prior = requireReading(priorClose, where, 'priorClose');
+  if (
+    typeof normalRange !== 'number' ||
+    !Number.isFinite(normalRange) ||
+    normalRange <= 0
+  ) {
+    throw new TypeError(`${where}: normalRange must be a positive finite number`);
+  }
+  return {
+    priorClose: prior,
+    normalRange,
+    normalRangeSource: requireText(normalRangeSource, where, 'normalRangeSource'),
+    normalRangeAsOf: requireText(normalRangeAsOf, where, 'normalRangeAsOf'),
+    series: requireText(series, where, 'series'),
+  };
+}
+
 /**
  * One market-summary row. A closed market carries its last close, the as-of
  * time and a closed mark; an unavailable quote carries no figure and is never
- * shown as a close (FR-4, 9.10).
+ * shown as a close (FR-4, 9.10). An open or closed row carries its reference
+ * context — the prior close with its own source and as-of, the daily change
+ * and normal-range ratio derived from it, the moved flag and the normal-range
+ * bar — and may carry a conflicting market-data reading (FR-2, FR-4, 9.8).
  */
 export function tapeRow({
   instrument,
@@ -200,15 +292,28 @@ export function tapeRow({
   asOf,
   source = null,
   publicationTime = null,
+  priorClose,
+  normalRange,
+  normalRangeSource,
+  normalRangeAsOf,
+  series,
+  conflict = null,
 } = {}) {
   if (!TAPE_INDEX.has(instrument)) {
-    throw new TypeError(`unknown tape instrument: ${String(instrument)}`);
+    throw new TypeError(`unknown tape instrument: ${boundedValue(instrument)}`);
   }
+  const where = `daily tape row ${boundedValue(instrument)}`;
   if (status === TAPE_STATUS.open) {
     requireFinite(value, 'an open row');
     if (typeof asOf !== 'string' || asOf.length === 0) {
       throw new TypeError('an open row needs its as-of time');
     }
+    const context = tapeContext(
+      { priorClose, normalRange, normalRangeSource, normalRangeAsOf, series },
+      where,
+    );
+    const validatedConflict = validateConflict(conflict, where);
+    const change = round(value - context.priorClose.value);
     return Object.freeze({
       instrument,
       status,
@@ -216,6 +321,12 @@ export function tapeRow({
       asOf,
       source,
       publicationTime,
+      ...context,
+      change,
+      normalRangeRatio: round(Math.abs(change) / context.normalRange, 3),
+      moved: qualifies(change, context.normalRange),
+      conflict: validatedConflict,
+      ambiguous: Boolean(validatedConflict?.ambiguous),
     });
   }
   if (status === TAPE_STATUS.closed) {
@@ -226,6 +337,12 @@ export function tapeRow({
     if (typeof asOf !== 'string' || asOf.length === 0) {
       throw new TypeError('a closed row needs its as-of time');
     }
+    const context = tapeContext(
+      { priorClose, normalRange, normalRangeSource, normalRangeAsOf, series },
+      where,
+    );
+    const validatedConflict = validateConflict(conflict, where);
+    const change = round(lastClose - context.priorClose.value);
     return Object.freeze({
       instrument,
       status,
@@ -235,12 +352,19 @@ export function tapeRow({
       source,
       publicationTime,
       mark: 'closed',
+      ...context,
+      change,
+      normalRangeRatio: round(Math.abs(change) / context.normalRange, 3),
+      moved: qualifies(change, context.normalRange),
+      conflict: validatedConflict,
+      ambiguous: Boolean(validatedConflict?.ambiguous),
     });
   }
   if (status === TAPE_STATUS.unavailable) {
     if (value !== undefined) {
       throw new TypeError('an unavailable row cannot carry a figure');
     }
+    const validatedConflict = validateConflict(conflict, where);
     return Object.freeze({
       instrument,
       status,
@@ -249,7 +373,17 @@ export function tapeRow({
       source,
       publicationTime,
       mark: 'unavailable',
+      priorClose: null,
+      normalRange: null,
+      normalRangeSource: null,
+      normalRangeAsOf: null,
+      series: null,
+      change: null,
+      normalRangeRatio: null,
+      moved: false,
+      conflict: validatedConflict,
+      ambiguous: Boolean(validatedConflict?.ambiguous),
     });
   }
-  throw new TypeError(`unknown tape status: ${String(status)}`);
+  throw new TypeError(`unknown tape status: ${boundedValue(status)}`);
 }

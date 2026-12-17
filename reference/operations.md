@@ -44,6 +44,11 @@ A cadence runs only when the reader asks for it; any cadence the reader did not 
 When the reader asks for several cadences they run daily, weekly, monthly, quarterly and yearly in one session.
 The order is fixed, so a shorter cadence completes before the longer cadence that consumes its records.
 
+## Daily reference context and ambiguous market data
+
+The daily market summary states each open or closed row's level and reference context: the derived change from the prior close with the prior close's own source and as-of time, the derived normal-range ratio and moved flag, and the normal-range bar with one named public series supplying the quote and the bar and the bar's source and as-of. Derived figures are labelled derived. Each selected item states its current level and range position (60-day low–high, or 52-week where available) or a policy rate's level and last-change date, with source and as-of.
+When two public readings for an instrument differ in a way that could change whether it crossed its normal range, both readings are shown side by side with their sources and as-of times in a Conflict line, the row is marked ambiguous, and the row is held out from selection until the conflict is resolved; an item whose qualification depends on an ambiguous row is likewise held out per FR-30 with the gap stated. When the other reading does not change qualification, it is recorded as a Corroboration line.
+
 ## Weekly comparison provenance
 
 The weekly moved test applies the 9.8 daily normal range to each covered day's close-to-close change, using the covered days' changes from the daily records or public data; the week-over-week change is shown for context and does not drive the moved test. One named public series supplies each instrument's quote and its normal-range bar, and the bar's source and as-of time are recorded and shown with the figure.

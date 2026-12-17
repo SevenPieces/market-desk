@@ -50,7 +50,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { tapeMarkdownRows } from './helpers/tape-fixture.mjs';
+import { tapeMarkdownRows, TAPE_MARKDOWN_HEADER } from './helpers/tape-fixture.mjs';
 import { renderArtifact } from '../scripts/lib/render.mjs';
 import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
 
@@ -73,8 +73,8 @@ Decision support only, not advice. Uncertainty is stated; conflicting reports ar
 
 Cleared the bar: 6.
 
-| Instrument | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
-|---|---|---|---|---|---|
+${TAPE_MARKDOWN_HEADER}
+${'|---'.repeat(10)}|
 ${tapeMarkdownRows({
   date: DATE,
   overrides: {
@@ -104,6 +104,7 @@ The daily artifact is not trimmed to meet a reading-time target.
 - Channel: Asset prices.
 - Reacting actors: Investors.
 - Affected: Exporters and importers.
+- Context (derived): S&P 500 5123.45; 60-day range 100–300, position 25% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).
 - Explanation: withheld until attempted
 
 | Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
@@ -122,6 +123,7 @@ The daily artifact is not trimmed to meet a reading-time target.
 - Channel: Earnings and valuation.
 - Reacting actors: Analysts.
 - Affected: Shareholders.
+- Context (derived): EPS guidance 4.2; 60-day range 2–6, position 50% — Example Wire, as of 2026-12-09 15:00 (published 2026-12-09 15:00).
 - Explanation: withheld until attempted
 
 ### 3. Developing: Example merger — New
@@ -136,6 +138,7 @@ The daily artifact is not trimmed to meet a reading-time target.
 - Channel: Earnings and valuation.
 - Reacting actors: Investors.
 - Affected: Shareholders.
+- Context (derived): S&P 500 5123.45; last changed 2026-11-07 — Example Wire, as of 2026-12-09 16:00 (published 2026-12-09 16:00).
 - Explanation: withheld until attempted
 
 - Informed expectation — holder: informed observers; basis: published consensus; as of: ${DATE} 12:00 (Asia/Shanghai); recorded: ${DATE} 09:00 (Asia/Shanghai); expected: the policy rate is unchanged; scored: no.
@@ -207,7 +210,7 @@ test('the validator accepts a conforming daily sample with a due correction', ()
 test('the validator rejects a bare figure', () => {
   const bare = dailySample().replace(
     /^\| S&P 500 \| open \| 5123\.45 \|.*$/m,
-    '| S&P 500 | open | 5123.45 | — | — | — |',
+    '| S&P 500 | open | 5123.45 | — | — | — | — | — | — |',
   );
   assertRejected(runCheck(bare), 'bare figure');
 });
@@ -691,8 +694,8 @@ test('an all-dash open tape row is refused and a valid tape row passes (C-9)', (
     .split('\n')
     .map((line) => {
       const cells = line.split('|');
-      if (cells.length === 8 && cells[2].trim() === 'open') {
-        return `| ${cells[1].trim()} | open | — | — | — | — |`;
+      if (cells.length === 12 && cells[2].trim() === 'open') {
+        return `| ${cells[1].trim()} | open | — | — | — | — | — | — | — | — |`;
       }
       return line;
     })
@@ -713,8 +716,8 @@ test('a derived Statistic/Value table is not flagged while a quoted Figure/Value
 test('an unavailable tape row may not carry a value or attribution (D-3)', () => {
   const sample = dailySample();
   const withValue = sample.replace(
-    '| copper | unavailable | — | — | — | — |',
-    '| copper | unavailable | 4.2 | Example | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    '| copper | unavailable | — | — | — | — | — | — | — | — |',
+    '| copper | unavailable | 4.2 | — | — | — | — | Example | 2026-12-09 15:00 | 2026-12-09 15:00 |',
   );
   assert.notEqual(withValue, sample, 'the fixture replaced the unavailable row');
   assertRejected(runCheck(withValue), 'an unavailable row with a value and attribution');
@@ -966,4 +969,66 @@ test('the gate requires a stated coverage gap when the run is capped (F4)', () =
   assertRejected(runCheck(stripped), 'a capped daily whose coverage-gap statement omits its instants');
 
   assertAccepted(runCheck(dailySample()), 'a non-capped daily passes without a coverage gap');
+});
+
+
+test('the daily gate requires the tape reference-context columns (D7)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const headerAt = lines.findIndex((line) => /^\| Instrument \| Status \| Value \| Change \(derived\)/.test(line));
+  assert.ok(headerAt >= 0, 'the sample carries the new tape header');
+  const headerCells = lines[headerAt]
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+  const keep = ['Instrument', 'Status', 'Value', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'];
+  const oldHeader = `| ${keep.join(' | ')} |`;
+  const oldRows = [];
+  for (let index = headerAt + 2; index < lines.length && lines[index].startsWith('|'); index += 1) {
+    const cells = lines[index]
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    const byName = Object.fromEntries(headerCells.map((heading, position) => [heading, cells[position]]));
+    oldRows.push(`| ${keep.map((heading) => byName[heading] ?? '—').join(' | ')} |`);
+  }
+  const oldSample = [
+    ...lines.slice(0, headerAt),
+    oldHeader,
+    `|${'---|'.repeat(keep.length)}`,
+    ...oldRows,
+    ...lines.slice(headerAt + 2 + oldRows.length),
+  ].join('\n');
+  assert.notEqual(oldSample, sample, 'the old-header fixture was built');
+  const result = runCheck(oldSample);
+  assert.equal(result.status, 1, 'the old six-column tape header fails the gate');
+  assert.match(result.stdout, /daily-tape-context/);
+});
+
+test('the daily gate requires a Context (derived) line on every selected item (D7)', () => {
+  const sample = dailySample();
+  const without = sample.replace(/^- Context \(derived\):.*\n/m, '');
+  assert.notEqual(without, sample, 'one Context line was removed');
+  const result = runCheck(without);
+  assert.equal(result.status, 1, 'a selected item without its Context line fails the gate');
+  assert.match(result.stdout, /daily-item-context/);
+  assertAccepted(runCheck(sample), 'the sample with context passes');
+});
+
+test('the daily gate rejects a malformed conflict statement and accepts a stated conflict (D6)', () => {
+  const sample = dailySample();
+  const insertInSummary = (extra) => sample.replace('\n## Selected items', `\n${extra}\n\n## Selected items`);
+
+  for (const line of [
+    '- Conflict: S&P 500 has conflicting quotes.',
+    '- Conflict: S&P 500 primary 200 vs 150.',
+  ]) {
+    const result = runCheck(insertInSummary(line));
+    assert.equal(result.status, 1, `a malformed conflict line fails the gate: ${line}`);
+    assert.match(result.stdout, /daily-conflict/);
+  }
+
+  const stated =
+    '- Conflict: S&P 500 primary 200 — Example Market Data, as of 2026-12-09T15:00:00+08:00 vs 150 — Other Wire, as of 2026-12-09T15:00:00+08:00; marked ambiguous and held out from selection until resolved.';
+  assertAccepted(runCheck(insertInSummary(stated)), 'a fully stated conflict line passes');
 });

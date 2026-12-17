@@ -529,10 +529,18 @@ function checkDailyStructure(lines, cadence, sections) {
     const statusAt = headerIndex(header, 'status');
     if (instrumentAt < 0 || statusAt < 0) continue;
     tapeTableSeen = true;
-    const valueAt = headerIndex(header, 'value');
-    const sourceAt = headerIndex(header, 'source');
-    const publishedAt = headerIndex(header, 'published');
-    const asOfAt = headerIndex(header, 'as of');
+    const findColumn = (pattern) => header.findIndex((cell) => pattern.test(cell.trim()));
+    const valueAt = findColumn(/^value\b/i);
+    const sourceAt = findColumn(/^source\b/i);
+    const publishedAt = findColumn(/^published\b/i);
+    const asOfAt = findColumn(/^as of\b/i);
+    const changeAt = findColumn(/^change\b/i);
+    const priorAt = findColumn(/^prior close\b/i);
+    const ratioAt = findColumn(/^normal-range ratio\b/i);
+    const barAt = findColumn(/^normal-range bar\b/i);
+    if ([changeAt, priorAt, ratioAt, barAt].some((at) => at < 0)) {
+      problems.push('daily-tape-context');
+    }
     const names = [];
     for (const line of block.slice(2)) {
       const cells = cellsOf(line);
@@ -569,6 +577,14 @@ function checkDailyStructure(lines, cadence, sections) {
           break;
         }
       }
+      // Open and closed rows state their reference context: the prior close
+      // and the normal-range bar cells cannot be blank or dashes (FR-4, D7).
+      for (const index of [priorAt, barAt]) {
+        if (index >= 0 && isBlankAttribution(cells[index] ?? '')) {
+          problems.push(`daily-tape-context (${name || 'row'})`);
+          break;
+        }
+      }
     }
     if (
       names.length !== TAPE_INSTRUMENTS.length ||
@@ -586,6 +602,19 @@ function checkDailyStructure(lines, cadence, sections) {
     if (!/^###\s+\d+\.\s+/.test(heading)) problems.push('daily-item-heading');
   }
   if (itemHeadings.length > 5) problems.push(`too-many-selected-items (${itemHeadings.length})`);
+  // Each selected item states its derived reference context with source/as-of.
+  for (const block of selected.split(/(?=^###\s+)/m).filter((part) => /^###\s+/.test(part))) {
+    const contextLine = block
+      .split('\n')
+      .find((line) => /^- Context \(derived\):/.test(line.trim()));
+    if (
+      contextLine === undefined ||
+      !/\bas of\b/i.test(contextLine) ||
+      !/—\s*[^,\s]/.test(contextLine)
+    ) {
+      problems.push('daily-item-context');
+    }
+  }
 
   const text = lines.join('\n');
   // Read the carry count from the shipped sentence form or any plain phrasing
@@ -643,6 +672,22 @@ function checkDailyStructure(lines, cadence, sections) {
   // A capped run states its coverage gap inside Market summary with both
   // covered-zone instants; a coverage/capped statement missing its instants is
   // refused (F4).
+  // Conflicting/corroborating market-data lines must state both sides and the
+  // ambiguity, with their own as-of times (9.8, D6).
+  let conflictProblem = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^- Conflict:/i.test(trimmed)) {
+      const asOfCount = (trimmed.match(/\bas of\b/gi) ?? []).length;
+      if (!/\bvs\b/i.test(trimmed) || !/marked ambiguous/i.test(trimmed) || asOfCount < 2) {
+        conflictProblem = true;
+      }
+    } else if (/^- Corroboration:/i.test(trimmed)) {
+      if (!/\bas of\b/i.test(trimmed)) conflictProblem = true;
+    }
+  }
+  if (conflictProblem) problems.push('daily-conflict');
+
   const coverageLine = summaryLines.find((line) => /coverage|uncovered|capped/i.test(line));
   if (coverageLine !== undefined) {
     const instants = [

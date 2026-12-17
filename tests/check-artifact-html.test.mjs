@@ -638,3 +638,41 @@ test('the weekly example comparison header is the eleven-column form and both ex
   assertPass(markdownResult, 'weekly example Markdown gate');
   assertPass(runGate([path.join(EXAMPLES, 'sample-weekly.html')]), 'weekly example HTML gate');
 });
+
+
+test('the daily example tape header and item context match the renderer and both gates pass (D7)', () => {
+  const rendered = renderArtifact(dailyArtifact());
+  const renderedHeader = rendered.markdown
+    .split('\n')
+    .find((line) => /^\| Instrument \|/.test(line) && /Change \(derived\)/.test(line));
+  assert.ok(renderedHeader, 'the renderer emits the daily tape context header');
+  const renderedCells = renderedHeader
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+
+  const sample = fs.readFileSync(path.join(EXAMPLES, 'sample-daily.md'), 'utf8');
+  const sampleHeader = sample
+    .split('\n')
+    .find((line) => /^\| Instrument \|/.test(line) && /Change \(derived\)/.test(line));
+  assert.ok(sampleHeader, 'the shipped daily sample carries the tape context header');
+  const sampleCells = sampleHeader
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+  assert.deepEqual(sampleCells, renderedCells, 'the sample tape header matches the renderer');
+  assert.ok(sampleCells.includes('Change (derived)'));
+  assert.ok(
+    sampleCells.some((cell) => cell.startsWith('Normal-range bar')),
+    'the sample header carries the Normal-range bar column',
+  );
+  assert.match(sample, /^- Context \(derived\):/m, 'the sample selected items carry a Context (derived) line');
+
+  const markdownResult = spawnSync(
+    process.execPath,
+    [MARKDOWN_CLI_PATH, '--check', path.join(EXAMPLES, 'sample-daily.md')],
+    { encoding: 'utf8' },
+  );
+  assertPass(markdownResult, 'daily example Markdown gate');
+  assertPass(runGate([path.join(EXAMPLES, 'sample-daily.html')]), 'daily example HTML gate');
+});
