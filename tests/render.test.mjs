@@ -1423,3 +1423,104 @@ test('conflict and corroboration labels are escaped and bounded (D6)', () => {
   assert.ok(!conflictLine.includes('x'.repeat(64)), 'the long label payload is not echoed');
   assert.match(conflictLine, /Other Wire/, 'the short label prefix stays visible');
 });
+
+
+test('long timestamps in daily tape rows and items render bounded, while valid timestamps render as before (D7)', () => {
+  const longPublished = '2026-12-09T15:00:00+08:00 ' + 'x'.repeat(5000);
+  const longAsOf = '2026-12-09T15:00:00+08:00 ' + 'y'.repeat(5000);
+  const rendered = renderArtifact(
+    makeArtifact({
+      marketSummary: tapeSummaryRows({
+        'S&P 500': {
+          status: 'open',
+          value: 5123.45,
+          publicationTime: longPublished,
+          asOf: longAsOf,
+        },
+      }),
+      items: [
+        urlItem('https://example.com/a', {
+          publicationTime: longPublished,
+          asOf: longAsOf,
+        }),
+      ],
+    }),
+  );
+
+  for (const [label, text] of [
+    ['Markdown', rendered.markdown],
+    ['HTML', rendered.html],
+  ]) {
+    assert.ok(!text.includes('x'.repeat(64)), `${label} does not echo the long publicationTime`);
+    assert.ok(!text.includes('y'.repeat(64)), `${label} does not echo the long asOf`);
+    assert.ok(text.includes('2026-12-09T15:00:00+08:00'), `${label} keeps the short timestamp prefix visible`);
+  }
+
+  const rowLine = rendered.markdown.split('\n').find((line) => line.startsWith('| S&P 500 |'));
+  assert.ok(rowLine, 'the tape row renders');
+  assert.ok(rowLine.length <= 1000, `the tape row line is bounded (saw ${rowLine.length} chars)`);
+  for (const prefix of ['- Published:', '- As of:']) {
+    const line = rendered.markdown.split('\n').find((candidate) => candidate.startsWith(prefix));
+    assert.ok(line, `the item ${prefix} line renders`);
+    assert.ok(line.length <= 500, `the item ${prefix} line is bounded (saw ${line.length} chars)`);
+    assert.match(line, /2026-12-09T15:00:00\+08:00/, `the item ${prefix} line keeps the short prefix`);
+  }
+
+  // Valid timestamps still render exactly as before.
+  const valid = renderArtifact(makeArtifact({ generatedAt: '2026-12-09 20:00 (Asia/Shanghai)' }));
+  assert.ok(valid.markdown.includes('2026-12-09T15:00:00+08:00'), 'a valid tape timestamp renders in full');
+  assert.ok(valid.html.includes('2026-12-09T15:00:00+08:00'), 'a valid tape timestamp renders in HTML');
+});
+
+test('invalid cadence and carry deferred render errors are bounded (D7)', () => {
+  const longString = 'x'.repeat(5000);
+  const longObject = { toString: () => 'y'.repeat(5000) };
+
+  for (const cadence of [longString, longObject]) {
+    assert.throws(
+      () => renderArtifact(makeArtifact({ cadence })),
+      (error) => {
+        assert.ok(error instanceof TypeError, 'an invalid cadence throws a TypeError');
+        const message = String(error.message);
+        assert.ok(message.length <= 200, `cadence message bounded (saw ${message.length} chars)`);
+        assert.ok(!/x{64,}/.test(message), 'the long string cadence is not echoed');
+        assert.ok(!/y{64,}/.test(message), 'the long toString cadence is not echoed');
+        return true;
+      },
+    );
+  }
+  assert.throws(
+    () => renderArtifact(makeArtifact({ cadence: 'hourly' })),
+    (error) => {
+      assert.ok(error instanceof TypeError);
+      assert.match(String(error.message), /hourly/, 'a short invalid cadence is still named');
+      return true;
+    },
+  );
+
+  for (const deferred of [longString, longObject]) {
+    assert.throws(
+      () =>
+        renderArtifact(
+          makeArtifact({ carry: { count: 0, items: [], deferred } }),
+        ),
+      (error) => {
+        assert.ok(error instanceof TypeError, 'an invalid deferred count throws a TypeError');
+        const message = String(error.message);
+        assert.ok(message.length <= 200, `deferred message bounded (saw ${message.length} chars)`);
+        assert.ok(!/x{64,}/.test(message), 'the long string deferred value is not echoed');
+        assert.ok(!/y{64,}/.test(message), 'the long toString deferred value is not echoed');
+        return true;
+      },
+    );
+  }
+  assert.throws(
+    () =>
+      renderArtifact(makeArtifact({ carry: { count: 0, items: [], deferred: 'two' } })),
+    (error) => {
+      assert.ok(error instanceof TypeError);
+      assert.match(String(error.message), /two/, 'a short invalid deferred value is still named');
+      return true;
+    },
+  );
+});

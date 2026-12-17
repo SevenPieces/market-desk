@@ -1032,3 +1032,62 @@ test('the daily gate rejects a malformed conflict statement and accepts a stated
     '- Conflict: S&P 500 primary 200 — Example Market Data, as of 2026-12-09T15:00:00+08:00 vs 150 — Other Wire, as of 2026-12-09T15:00:00+08:00; marked ambiguous and held out from selection until resolved.';
   assertAccepted(runCheck(insertInSummary(stated)), 'a fully stated conflict line passes');
 });
+
+
+test('the daily gate requires a valid timestamp shape for tape attribution cells (D7)', () => {
+  const sample = dailySample();
+  const spLine = sample.split('\n').find((line) => line.startsWith('| S&P 500 |'));
+  assert.ok(spLine, 'the S&P 500 tape row renders');
+  const cells = spLine.split('|').slice(1, -1);
+  const replaceCell = (index, value) => {
+    const next = [...cells];
+    next[index] = ` ${value} `;
+    return sample.replace(spLine, `|${next.join('|')}|`);
+  };
+  // Columns: 0 Instrument, 1 Status, 2 Value, 3 Change, 4 Prior close,
+  // 5 Ratio, 6 Bar, 7 Source, 8 Published, 9 As of.
+  for (const [label, index] of [
+    ['published', 8],
+    ['as of', 9],
+  ]) {
+    for (const bad of ['not-a-time', 'x'.repeat(5000)]) {
+      const result = runCheck(replaceCell(index, bad));
+      assert.equal(result.status, 1, `${label} garbage fails the gate`);
+      assert.match(
+        result.stdout,
+        new RegExp(`daily-tape-attribution \\(${label}\\)`),
+        `the gate names daily-tape-attribution (${label})`,
+      );
+    }
+  }
+  assertAccepted(runCheck(replaceCell(8, '2026-12-09 15:00')), 'a display-form published cell passes');
+  assertAccepted(runCheck(replaceCell(9, '2026-12-09T15:00:00+08:00')), 'an ISO as-of cell passes');
+});
+
+test('item-level corroboration does not trip the market-data conflict rule (D6)', () => {
+  const sample = dailySample();
+  const withItem = sample.replace(
+    '- Source: Example Wire — https://example.com/a\n',
+    '- Source: Example Wire — https://example.com/a\n- Corroboration: Wire Two — https://e.com/b\n',
+  );
+  assert.notEqual(withItem, sample, 'the item corroboration line was inserted');
+  const passed = runCheck(withItem);
+  assertAccepted(passed, 'an item-level Corroboration line passes the gate');
+  assert.doesNotMatch(passed.stdout, /daily-conflict/, 'item corroboration does not trip daily-conflict');
+
+  const insertSummary = (extra) =>
+    sample.replace('\n## Selected items', `\n${extra}\n\n## Selected items`);
+
+  const badCorroboration = runCheck(
+    insertSummary('- Corroboration: S&P 500 — 150 (Other Wire, as of 2026-12-09T15:00:00+08:00).'),
+  );
+  assert.equal(badCorroboration.status, 1, 'a market-data Corroboration missing its sentence fails');
+  assert.match(badCorroboration.stdout, /daily-conflict/);
+
+  const statedCorroboration = runCheck(
+    insertSummary(
+      '- Corroboration: S&P 500 — 150 (Other Wire, as of 2026-12-09T15:00:00+08:00); the other reading does not change qualification.',
+    ),
+  );
+  assertAccepted(statedCorroboration, 'a stated market-data Corroboration line passes');
+});

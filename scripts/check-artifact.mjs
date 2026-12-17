@@ -123,6 +123,13 @@ function isBlankAttribution(cell) {
   return cell === '' || /^[—–-]+$/.test(cell.trim());
 }
 
+/** A tape timestamp cell: ISO date-time or the display form (YYYY-MM-DD HH:MM). */
+const TAPE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+
+function isTimestampCell(cell) {
+  return TAPE_TIMESTAMP.test(String(cell ?? '').trim());
+}
+
 function sectionContent(lines) {
   const sections = new Map();
   let current = null;
@@ -567,14 +574,17 @@ function checkDailyStructure(lines, cadence, sections) {
       if (!isNumericCell(value)) {
         problems.push(`daily-tape-value (${name || 'row'})`);
       }
-      for (const [index, label] of [
-        [sourceAt, 'source'],
-        [publishedAt, 'published'],
-        [asOfAt, 'as of'],
-      ]) {
-        if (index < 0 || isBlankAttribution(cells[index] ?? '')) {
-          problems.push(`daily-tape-attribution (${label})`);
-          break;
+      if (sourceAt < 0 || isBlankAttribution(cells[sourceAt] ?? '')) {
+        problems.push('daily-tape-attribution (source)');
+      } else {
+        for (const [index, label] of [
+          [publishedAt, 'published'],
+          [asOfAt, 'as of'],
+        ]) {
+          const cell = index >= 0 ? (cells[index] ?? '').trim() : '';
+          if (isBlankAttribution(cell) || !isTimestampCell(cell)) {
+            problems.push(`daily-tape-attribution (${label})`);
+          }
         }
       }
       // Open and closed rows state their reference context: the prior close
@@ -602,7 +612,8 @@ function checkDailyStructure(lines, cadence, sections) {
     if (!/^###\s+\d+\.\s+/.test(heading)) problems.push('daily-item-heading');
   }
   if (itemHeadings.length > 5) problems.push(`too-many-selected-items (${itemHeadings.length})`);
-  // Each selected item states its derived reference context with source/as-of.
+  // Each selected item states its derived reference context with source/as-of,
+  // and its Published/As of lines must carry a timestamp shape.
   for (const block of selected.split(/(?=^###\s+)/m).filter((part) => /^###\s+/.test(part))) {
     const contextLine = block
       .split('\n')
@@ -613,6 +624,12 @@ function checkDailyStructure(lines, cadence, sections) {
       !/—\s*[^,\s]/.test(contextLine)
     ) {
       problems.push('daily-item-context');
+    }
+    for (const line of block.split('\n')) {
+      const match = /^-(?:\s*)(Published|As of):\s*(.*)$/i.exec(line.trim());
+      if (match === null) continue;
+      const value = match[2].replace(/\s*\(Asia\/Shanghai\)\s*$/i, '').trim();
+      if (!isTimestampCell(value)) problems.push('daily-item-timestamp');
     }
   }
 
@@ -675,7 +692,7 @@ function checkDailyStructure(lines, cadence, sections) {
   // Conflicting/corroborating market-data lines must state both sides and the
   // ambiguity, with their own as-of times (9.8, D6).
   let conflictProblem = false;
-  for (const line of lines) {
+  for (const line of summaryLines) {
     const trimmed = line.trim();
     if (/^- Conflict:/i.test(trimmed)) {
       const asOfCount = (trimmed.match(/\bas of\b/gi) ?? []).length;
@@ -683,7 +700,12 @@ function checkDailyStructure(lines, cadence, sections) {
         conflictProblem = true;
       }
     } else if (/^- Corroboration:/i.test(trimmed)) {
-      if (!/\bas of\b/i.test(trimmed)) conflictProblem = true;
+      if (
+        !/\bas of\b/i.test(trimmed) ||
+        !/the other reading does not change qualification/i.test(trimmed)
+      ) {
+        conflictProblem = true;
+      }
     }
   }
   if (conflictProblem) problems.push('daily-conflict');

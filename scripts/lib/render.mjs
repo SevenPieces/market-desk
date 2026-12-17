@@ -321,6 +321,10 @@ function validateTapeConflict(conflict, where) {
 function buildDailyTapeRow(row, index) {
   const name = row?.instrument ?? `row ${index + 1}`;
   const where = `daily tape row ${boundedValue(name)}`;
+  const display = (value) => boundedLabel(value, 120);
+  // Timestamps keep their full valid form (ISO or display) while a hostile
+  // long value is cut to 40 chars so no long payload reaches the artifact.
+  const displayTime = (value) => boundedLabel(showTime(value), 40);
   const status = dailyStatus(row?.status);
   const conflict = validateTapeConflict(row?.conflict, where);
   if (status === 'unavailable') {
@@ -339,9 +343,9 @@ function buildDailyTapeRow(row, index) {
         '—',
         '—',
         '—',
-        showValue(row?.source ?? null),
-        showTime(row?.publicationTime ?? null),
-        showTime(row?.asOf ?? null),
+        display(showValue(row?.source ?? null)),
+        displayTime(row?.publicationTime ?? null),
+        displayTime(row?.asOf ?? null),
       ],
     };
   }
@@ -377,10 +381,9 @@ function buildDailyTapeRow(row, index) {
   const moved = Math.abs(change) > row.normalRange;
   const changeText =
     change === 0 ? '0.00' : `${change > 0 ? '+' : ''}${change.toFixed(2)}`;
-  const display = (value) => boundedLabel(value, 120);
-  const priorText = `${showValue(prior.value)} — ${display(priorSource)}, ${display(priorAsOf)}`;
+  const priorText = `${showValue(prior.value)} — ${display(priorSource)}, ${boundedLabel(priorAsOf, 40)}`;
   const ratioText = `${showValue(ratio)} — ${moved ? 'moved' : 'not moved'}`;
-  const barText = `${showValue(row.normalRange)} — ${display(series)} — ${display(normalRangeSource)}, as of ${display(normalRangeAsOf)}`;
+  const barText = `${showValue(row.normalRange)} — ${display(series)} — ${display(normalRangeSource)}, as of ${boundedLabel(normalRangeAsOf, 40)}`;
   void priorPublication;
   return {
     instrument: name,
@@ -398,8 +401,8 @@ function buildDailyTapeRow(row, index) {
       ratioText,
       barText,
       display(row.source),
-      showTime(row.publicationTime),
-      showTime(row.asOf),
+      displayTime(row.publicationTime),
+      displayTime(row.asOf),
     ],
   };
 }
@@ -544,6 +547,7 @@ function validateItemContext(item, index) {
 
 function itemContextParts(context) {
   const display = (value) => boundedLabel(showValue(value), 120);
+  const displayTime = (value) => boundedLabel(showValue(value), 40);
   const pct =
     context.range === null
       ? null
@@ -555,9 +559,9 @@ function itemContextParts(context) {
     label: display(context.label),
     level: display(context.level),
     source: display(context.source),
-    asOf: display(context.asOf),
-    publicationTime: display(context.publicationTime),
-    changedAt: context.changedAt === null ? null : display(context.changedAt),
+    asOf: displayTime(context.asOf),
+    publicationTime: displayTime(context.publicationTime),
+    changedAt: context.changedAt === null ? null : displayTime(context.changedAt),
     window: context.range?.window ?? null,
     low: context.range === null ? null : showValue(context.range.low),
     high: context.range === null ? null : showValue(context.range.high),
@@ -596,8 +600,10 @@ function itemMarkdown(item, index) {
   lines.push(`- Domain: ${inlineText(item.domain)}`);
   lines.push(`- Mark: ${mark}`);
   if (item.followsUp) lines.push(`- Follows up: ${inlineText(item.followsUp)}`);
-  lines.push(`- Published: ${labelText(showTime(item.publicationTime))} (Asia/Shanghai)`);
-  lines.push(`- As of: ${labelText(showTime(item.asOf))} (Asia/Shanghai)`);
+  lines.push(
+    `- Published: ${labelText(boundedLabel(showTime(item.publicationTime), 40))} (Asia/Shanghai)`,
+  );
+  lines.push(`- As of: ${labelText(boundedLabel(showTime(item.asOf), 40))} (Asia/Shanghai)`);
   if (item.primary) {
     lines.push(`- Source: ${linkMarkdown(item.primary.outlet, item.primary.url)}`);
   }
@@ -649,10 +655,10 @@ function itemHtml(item, index) {
     fields.push(`<li><strong>Follows up:</strong> ${escapeHtml(item.followsUp)}</li>`);
   }
   fields.push(
-    `<li><strong>Published:</strong> ${escapeHtml(showTime(item.publicationTime))} (Asia/Shanghai)</li>`,
+    `<li><strong>Published:</strong> ${escapeHtml(boundedLabel(showTime(item.publicationTime), 40))} (Asia/Shanghai)</li>`,
   );
   fields.push(
-    `<li><strong>As of:</strong> ${escapeHtml(showTime(item.asOf))} (Asia/Shanghai)</li>`,
+    `<li><strong>As of:</strong> ${escapeHtml(boundedLabel(showTime(item.asOf), 40))} (Asia/Shanghai)</li>`,
   );
   if (item.primary) {
     fields.push(
@@ -2248,7 +2254,7 @@ export function renderArtifact(artifact = {}) {
   if (artifact.cadence === 'quarterly') return renderQuarterlyArtifact(artifact);
   if (artifact.cadence !== 'daily') {
     throw new TypeError(
-      `only the daily, weekly, monthly, yearly and quarterly artifacts are rendered, saw ${String(artifact.cadence)}`,
+      `only the daily, weekly, monthly, yearly and quarterly artifacts are rendered, saw ${boundedValue(artifact.cadence)}`,
     );
   }
   const date = artifact.date;
@@ -2278,7 +2284,7 @@ export function renderArtifact(artifact = {}) {
   }
   const deferredRaw = artifact.carry?.deferred ?? 0;
   if (!Number.isInteger(deferredRaw) || deferredRaw < 0) {
-    throw new TypeError(`daily carry deferred count must be a non-negative integer, saw ${String(artifact.carry?.deferred)}`);
+    throw new TypeError(`daily carry deferred count must be a non-negative integer, saw ${boundedValue(artifact.carry?.deferred)}`);
   }
   const carryDeferred = deferredRaw;
   // A capped catch-up period states its uncovered gap inside Market summary
