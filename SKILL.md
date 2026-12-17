@@ -93,7 +93,7 @@ The monthly cadence consolidates the learning period: it checks the regime, show
 7. **Proxy set and monthly review.** Review the proxy set against `reference/proxy-set.md`: five to seven public indices spanning global and China markets, confirming or adjusting the set as the reader directs and recording the review. The set is a proxy for exposure, never the reader's holdings.
 8. **Proxy table and transmission map.** State what moved for each proxy index, the spine-mechanism driver and how it transmitted into that index; state the transmission of every spine mechanism into every proxy index. An index with no recorded move says so and carries no invented driver.
 9. **Practice exposure.** Report the FR-26 practice exposure as explained items read plus explanations attempted, and state that it is never money.
-10. **Model revision.** Ask the reader to write the model revision in their own words; the system never writes it. Store it as a `model_revision` record in state written alongside the artifact.
+10. **Model revision.** Ask the reader to write the model revision in their own words; the system never writes it. Store it as a `model_revision` record in state written alongside the artifact. The monthly builder requires non-empty reader-written text and refuses otherwise.
 11. **Close against the monthly artifact content contract.** Confirm the nine required sections in order and add a Corrections section whenever a correction is due.
 
 ## Monthly artifact content contract
@@ -120,7 +120,7 @@ The yearly answers "what changed in how I think?" and runs last when several cad
 2. **Framework diff.** Compare the year's framework with the previous year's framework entry by entry: added, removed, changed and unchanged, matched by entry id. The diff is computed; the reader's what-changed prose is carried alongside it.
 3. **Annual calibration review.** Compare the main beliefs — the system expectations and the reader's claims recorded during the year — with the outcomes. System beliefs are compared but never scored; the reader's claims are scored.
 4. **Spine unchanged.** State that the spine is unchanged: the same twelve 9.9 mechanisms, closed at twelve.
-5. **Letter to self.** The reader writes the letter to self and sets the next year's focus; the system stores it and never writes it.
+5. **Letter to self.** The reader writes the letter to self and sets the next year's focus; the system stores it and never writes it. The yearly builder requires non-empty reader-written text and next-year focus and refuses otherwise.
 6. **New framework version.** Record a new `framework_version` in state `written` stating the year, the version, the previous version and what changed.
 7. **Close against the yearly artifact content contract.** Confirm the four required sections in order, add a `Corrections` section only when a correction is due, and store the dated Markdown/HTML pair as one entry in the date-addressable archive.
 

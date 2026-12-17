@@ -223,6 +223,21 @@ export function buildYearlyArtifact({
   letter,
   corrections,
 } = {}) {
+  // Never write the reader's words: the letter to self must carry non-empty
+  // reader-written text and next-year focus, and the builder refuses before
+  // creating the framework_version record or any section (F1 guard).
+  if (
+    letter === null ||
+    typeof letter !== 'object' ||
+    typeof letter.text !== 'string' ||
+    letter.text.trim().length === 0 ||
+    typeof letter.nextYearFocus !== 'string' ||
+    letter.nextYearFocus.trim().length === 0
+  ) {
+    throw new TypeError(
+      'yearly letter to self requires non-empty reader-written text and next-year focus',
+    );
+  }
   const yearValue = isObject(year) ? Object.freeze({ ...year }) : year;
   const yearKey = yearKeyOf(year?.start);
   const diff = frameworkDiff(framework);

@@ -386,6 +386,7 @@ test('an expectation with no recorded outcome is not counted as matched (A-7)', 
     date: '2026-12-11',
     year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
     recordedAt: '2026-12-11T09:00:00+08:00',
+    letter: letter(),
     calibration: {
       systemExpectations: [
         {
@@ -422,6 +423,7 @@ test('the yearly review does not compare, match or score unresolved, voided or d
     date: '2026-12-11',
     year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
     recordedAt: '2026-12-11T09:00:00+08:00',
+    letter: letter(),
     calibration: { readerClaims },
   });
   const review = artifact.sections['Annual calibration review'];
@@ -439,6 +441,7 @@ test('the yearly compared count excludes claims with no outcome (C-10)', () => {
     date: '2026-12-11',
     year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
     recordedAt: '2026-12-11T09:00:00+08:00',
+    letter: letter(),
     calibration: {
       readerClaims: [
         {
@@ -493,6 +496,7 @@ test('the yearly not-compared count is stated with correct singular/plural (NEW-
         date: '2026-12-11',
         year,
         recordedAt: '2026-12-11T09:00:00+08:00',
+        letter: letter(),
         calibration: { readerClaims },
       }),
     );
@@ -505,4 +509,29 @@ test('the yearly not-compared count is stated with correct singular/plural (NEW-
 
   const one = statement([entry('claim-a')]);
   assert.match(one, /1 entry was not compared/i, 'one not-compared entry uses the singular form');
+});
+
+
+test('a missing or incomplete reader letter is refused before any framework version is produced (F1)', () => {
+  for (const letter of [
+    null,
+    undefined,
+    {},
+    { text: '', nextYearFocus: '' },
+    { text: 'only text' },
+    { text: 'text', nextYearFocus: '  ' },
+  ]) {
+    assert.throws(
+      () => artifact({ letter }),
+      TypeError,
+      `letter ${JSON.stringify(letter)} is refused with a TypeError`,
+    );
+  }
+
+  // A valid letter still renders.
+  const valid = artifact();
+  const section = valid.sections['Letter to self'];
+  assert.equal(section.writtenBy, 'reader');
+  assert.match(section.text, /\S/);
+  assert.match(section.nextYearFocus, /\S/);
 });

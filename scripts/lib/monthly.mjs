@@ -251,7 +251,18 @@ function claimsDueNextMonth({ claims, monthKey }) {
 }
 
 function modelRevisionSection({ modelRevision, monthKey }) {
-  const input = modelRevision !== null && typeof modelRevision === 'object' ? modelRevision : {};
+  // Never write the reader's words: the model revision must carry non-empty
+  // reader-written text, and the builder refuses before creating any record
+  // (F1 guard).
+  if (
+    modelRevision === null ||
+    typeof modelRevision !== 'object' ||
+    typeof modelRevision.text !== 'string' ||
+    modelRevision.text.trim().length === 0
+  ) {
+    throw new TypeError('monthly model revision requires non-empty reader-written text');
+  }
+  const input = modelRevision;
   const record = createRecord({
     kind: 'model_revision',
     now: input.recordedAt,

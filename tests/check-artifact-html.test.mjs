@@ -120,6 +120,11 @@ function renderedHtmlByCadence() {
     date: DATE,
     month: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
     proxy: { indices: proposeProxySet().indices },
+    modelRevision: {
+      text: 'I now think the policy rate stays higher for longer than I assumed last month.',
+      asOf: '2026-12-09T09:00:00+08:00',
+      recordedAt: '2026-12-09T09:05:00+08:00',
+    },
   });
 
   const quarterly = buildQuarterlyArtifact({
@@ -130,6 +135,10 @@ function renderedHtmlByCadence() {
     date: DATE,
     year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
     recordedAt: `${DATE}T09:00:00+08:00`,
+    letter: {
+      text: 'Dear self, this year taught me to write the channel before the conclusion.',
+      nextYearFocus: 'Trace how a credit impulse reaches China property prices.',
+    },
   });
 
   return {

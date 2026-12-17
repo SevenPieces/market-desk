@@ -860,3 +860,24 @@ test('run-supplied monthly labels containing link syntax do not form Markdown li
   );
   assert.doesNotMatch(rendered.html, /href\s*=\s*["']\s*javascript:/i);
 });
+
+
+test('a missing or empty reader model revision is refused before any record is produced (F1)', () => {
+  for (const modelRevision of [null, undefined, {}, { text: '' }, { text: '   ' }]) {
+    assert.throws(
+      () => artifact({ modelRevision }),
+      TypeError,
+      `modelRevision ${JSON.stringify(modelRevision)} is refused with a TypeError`,
+    );
+  }
+
+  // A valid model revision still renders and records exactly as before.
+  const valid = artifact();
+  const section = valid.sections['Model revision'];
+  assert.equal(section.record.kind, 'model_revision');
+  assert.equal(section.record.content.writtenBy, 'reader');
+  assert.ok(
+    valid.records.some((record) => record.kind === 'model_revision'),
+    'the valid revision is still among the artifact records',
+  );
+});

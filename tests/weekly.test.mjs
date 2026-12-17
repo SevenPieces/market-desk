@@ -662,3 +662,10 @@ test('run-supplied weekly comparison labels containing link syntax do not form M
     'no Markdown link is formed from a weekly comparison instrument or source label',
   );
 });
+
+
+test('a missing weekly unaided account is refused like an unverified one (F1)', () => {
+  assert.throws(() => artifact({ account: null }), TypeError, 'a null account is refused');
+  assert.throws(() => artifact({ account: undefined }), TypeError, 'a missing account is refused');
+  assert.throws(() => artifact({ account: {} }), TypeError, 'an account without the verification flag is refused');
+});
