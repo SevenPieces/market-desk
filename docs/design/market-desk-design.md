@@ -226,6 +226,7 @@ Each cadence has a completion marker and the catch-up windows of FR-33. Cadences
 - Conflicting sources: both shown.
 - Personal data offered: refused with a request to rephrase.
 - Nothing due for a cadence: nothing rendered. A held-out item is recorded as unavailable when its period closes.
+- Future completion marker: a completion marker later than the run date leaves the cadence not due.
 - Interrupted run: completion marker does not advance.
 
 ### 9.8 Fixed parameters
