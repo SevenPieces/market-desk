@@ -98,9 +98,11 @@ function assess(indices) {
       problems.push(`invalid-index-name (${displayName(index.name)})`);
     }
     if (!PROXY_MARKETS.includes(index.market)) {
-      problems.push(`unknown-market (${index.name})`);
+      problems.push(`unknown-market (${displayName(index.name)})`);
     }
-    if (index.kind !== 'public_index') problems.push(`not-a-public-index (${index.name})`);
+    if (index.kind !== 'public_index') {
+      problems.push(`not-a-public-index (${displayName(index.name)})`);
+    }
   }
   const spansGlobal = list.some((index) => index?.market === 'global');
   const spansChina = list.some((index) => index?.market === 'china');

@@ -907,3 +907,47 @@ test('monthly attribution errors stay bounded for a long instrument name (D3)', 
     );
   }
 });
+
+test('invalid proxy index names produce bounded error messages that name a short index (D3)', () => {
+  const baseIndices = [
+    { name: 'S&P 500', market: 'global', kind: 'public_index' },
+    { name: 'Nasdaq 100', market: 'global', kind: 'public_index' },
+    { name: 'STOXX 600', market: 'global', kind: 'public_index' },
+    { name: 'Nikkei 225', market: 'global', kind: 'public_index' },
+    { name: 'CSI 300', market: 'china', kind: 'public_index' },
+    { name: 'Hang Seng', market: 'china', kind: 'public_index' },
+  ];
+  const longName = 'S&P 500 ' + 'x'.repeat(5000);
+  const cases = [
+    ['unknown market', (name) => ({ name, market: 'bogus', kind: 'public_index' })],
+    ['non-public kind', (name) => ({ name, market: 'global', kind: 'not_a_public_index' })],
+  ];
+
+  for (const [label, buildIndex] of cases) {
+    for (const name of [longName, 'S&P 500']) {
+      const indices = baseIndices.map((index, position) =>
+        position === 0 ? buildIndex(name) : index,
+      );
+      assert.throws(
+        () => artifact({ proxy: { indices, moves: [] } }),
+        (error) => {
+          assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+          const message = String(error.message);
+          if (name === longName) {
+            assert.ok(
+              message.length <= 300,
+              `${label}: message bounded (saw ${message.length} chars)`,
+            );
+            assert.ok(
+              !message.includes('x'.repeat(64)),
+              `${label}: the long name payload is not echoed`,
+            );
+          } else {
+            assert.match(message, /S&P 500/, `${label}: a short index name appears in the message`);
+          }
+          return true;
+        },
+      );
+    }
+  }
+});

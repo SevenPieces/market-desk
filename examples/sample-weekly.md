@@ -56,14 +56,14 @@ Covered week: 2026-12-07T00:00:00+08:00 to 2026-12-13T23:59:59+08:00; previous w
 
 | Instrument | Previous | Current | Change | Direction | Series | Normal-range bar | Driver | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| S&P 500 | 5090 | 5123.45 | 33.45 | up | Example market data S&P 500 daily closes | 20 — Example Range Authority, as of 2026-12-11T14:00:00+08:00 | Asset prices | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
-| Nasdaq 100 | 17920 | 18000.25 | 80.25 | up | Example market data Nasdaq 100 daily closes | 150 — Example Range Authority, as of 2026-12-11T14:00:00+08:00 | Earnings and valuation | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
-| STOXX 600 | 508.8 | 512.3 | 3.5 | up | Example market data STOXX 600 daily closes | 5 — Example Range Authority, as of 2026-12-11T14:00:00+08:00 | Currency | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
-| Nikkei 225 | 39450 | 39100.5 | -349.5 | down | Example market data Nikkei 225 daily closes | 200 — Example Range Authority, as of 2026-12-11T14:00:00+08:00 | Currency | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
-| US dollar index | 102.4 | 103.4 | 1 | up | Example market data US dollar index daily closes | 0.8 — Example Range Authority, as of 2026-12-11T14:00:00+08:00 | Policy rates and money | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
-| Brent | 78.1 | 76.4 | -1.7 | down | Example market data Brent daily closes | 1.5 — Example Range Authority, as of 2026-12-11T14:00:00+08:00 | Commodity supply shocks | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
-| gold | 2620 | 2650.4 | 30.4 | up | Example market data gold daily closes | 25 — Example Range Authority, as of 2026-12-11T14:00:00+08:00 | Commodity supply shocks | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
-| copper | 4.2 | 4.25 | 0.05 | up | Example market data copper daily closes | 0.1 — Example Range Authority, as of 2026-12-11T14:00:00+08:00 | Commodity supply shocks | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| S&P 500 | 5090 | 5123.45 | 33.45 | up | Example market data S&P 500 daily closes | 20 — Example market data, as of 2026-12-11T14:00:00+08:00 | Asset prices | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| Nasdaq 100 | 17920 | 18000.25 | 80.25 | up | Example market data Nasdaq 100 daily closes | 150 — Example market data, as of 2026-12-11T14:00:00+08:00 | Earnings and valuation | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| STOXX 600 | 508.8 | 512.3 | 3.5 | up | Example market data STOXX 600 daily closes | 5 — Example market data, as of 2026-12-11T14:00:00+08:00 | Currency | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| Nikkei 225 | 39450 | 39100.5 | -349.5 | down | Example market data Nikkei 225 daily closes | 200 — Example market data, as of 2026-12-11T14:00:00+08:00 | Currency | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| US dollar index | 102.4 | 103.4 | 1 | up | Example market data US dollar index daily closes | 0.8 — Example market data, as of 2026-12-11T14:00:00+08:00 | Policy rates and money | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| Brent | 78.1 | 76.4 | -1.7 | down | Example market data Brent daily closes | 1.5 — Example market data, as of 2026-12-11T14:00:00+08:00 | Commodity supply shocks | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| gold | 2620 | 2650.4 | 30.4 | up | Example market data gold daily closes | 25 — Example market data, as of 2026-12-11T14:00:00+08:00 | Commodity supply shocks | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
+| copper | 4.2 | 4.25 | 0.05 | up | Example market data copper daily closes | 0.1 — Example market data, as of 2026-12-11T14:00:00+08:00 | Commodity supply shocks | Example market data | 2026-12-11T15:00:00+08:00 | 2026-12-11T15:00:00+08:00 |
 
 Moved beyond normal range: S&P 500; Nikkei 225; US dollar index; Brent; gold (5 of 8).
 Drivers: Asset prices; Earnings and valuation; Currency; Policy rates and money; Commodity supply shocks.
