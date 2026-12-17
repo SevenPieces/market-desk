@@ -962,14 +962,26 @@ function hasWeeklyPriorCloseAttribution(text) {
   const markerAt = text.indexOf(marker);
   if (markerAt < 0) return false;
   const rest = text.slice(markerAt + marker.length);
-  // The prior-close part ends at the ')' before ' — primary' or ' — ' (the
-  // reading value); locate that boundary from the structure, not the first ')'.
-  let boundary = rest.indexOf(') — primary ');
-  if (boundary < 0) boundary = rest.indexOf(') vs ');
-  if (boundary < 0) {
-    boundary = rest.indexOf(' — primary ');
-    if (boundary < 0) boundary = rest.indexOf(' — ');
+  // Right-anchor the end of the prior-close parenthetical so an em dash inside
+  // the source ('Example Market Data — desk note') or a literal ') — primary '
+  // inside a source is not mistaken for the boundary: a Conflict line ends at
+  // ') — primary <number>' (or ') vs'), and a Corroboration line ends at the
+  // closing ')' followed by ' — <number>' (the reading value).
+  const trimmedLine = text.trim();
+  let boundary = -1;
+  if (/^-\s*Conflict:/i.test(trimmedLine)) {
+    const primaryPattern = /\) — primary [+-]?\d/g;
+    let match;
+    while ((match = primaryPattern.exec(rest)) !== null) boundary = match.index;
+    if (boundary < 0) boundary = rest.lastIndexOf(') — primary ');
+    if (boundary < 0) boundary = rest.lastIndexOf(') vs ');
   }
+  const numberPattern = /\) — [+-]?\d/g;
+  if (boundary < 0) {
+    let match;
+    while ((match = numberPattern.exec(rest)) !== null) boundary = match.index;
+  }
+  if (boundary < 0) boundary = rest.lastIndexOf(') — ');
   if (boundary < 0) return false;
   let segment = rest.slice(0, boundary);
   if (segment.endsWith(')')) segment = segment.slice(0, -1);

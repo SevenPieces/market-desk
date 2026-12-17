@@ -854,7 +854,7 @@ test('weekly and daily sources containing commas and parentheses render and pass
 
 test('weekly conflict accepts parenthesised, plain, comma and em-dash sources and rejects malformed prior-close attribution (weekly-conflict)', () => {
   const series = 'Example Market Data S&P 500 daily closes';
-  const buildWeekly = (priorSource, readingSource) =>
+  const buildWeekly = (priorSource, readingSource, { ambiguous = true, readingValue = 5150 } = {}) =>
     buildWeeklyArtifact({
       date: '2026-12-13',
       week: { start: '2026-12-07T00:00:00+08:00', end: '2026-12-13T23:59:59+08:00' },
@@ -895,10 +895,10 @@ test('weekly conflict accepts parenthesised, plain, comma and em-dash sources an
               series,
             },
             conflict: {
-              ambiguous: true,
+              ambiguous,
               readings: [
                 {
-                  value: 5150,
+                  value: readingValue,
                   source: readingSource,
                   publicationTime: '2026-12-11T15:00:00+08:00',
                   asOf: '2026-12-11T16:00:00+08:00',
@@ -943,6 +943,29 @@ test('weekly conflict accepts parenthesised, plain, comma and em-dash sources an
       assertPass(gates.md, `${label}: weekly conflict Markdown gate`);
       assertPass(gates.html, `${label}: weekly conflict HTML gate`);
     }
+
+    // A valid non-ambiguous corroboration with em-dash sources passes both gates.
+    const corroboration = renderArtifact(
+      buildWeekly('Example Market Data — desk note', 'Other Wire — desk note', {
+        ambiguous: false,
+        readingValue: 5124,
+      }),
+    );
+    assertPass(runBoth(corroboration.markdown, corroboration.html).md, 'corroboration with em-dash sources Markdown gate');
+    assertPass(runBoth(corroboration.markdown, corroboration.html).html, 'corroboration with em-dash sources HTML gate');
+
+    // A prior source containing a literal ') — primary ' stays intact (right-anchored boundary).
+    const boundary = renderArtifact(buildWeekly('Desk ) — primary note', 'Example (Inc.)'));
+    assertPass(runBoth(boundary.markdown, boundary.html).md, 'boundary prior source passes Markdown gate');
+    assertPass(runBoth(boundary.markdown, boundary.html).html, 'boundary prior source passes HTML gate');
+    const boundaryLines = boundary.markdown.split('\n');
+    const boundaryAt = boundaryLines.findIndex((line) => /Conflict:/.test(line));
+    assert.ok(boundaryAt >= 0, 'the boundary conflict line renders');
+    const strippedBoundary = [...boundaryLines];
+    strippedBoundary[boundaryAt] = boundaryLines[boundaryAt].replace('Desk ) — primary note', '');
+    const badBoundary = runBoth(strippedBoundary.join('\n'), boundary.html);
+    assert.equal(badBoundary.md.status, 1, 'a conflict line missing the boundary prior source fails');
+    assert.match(badBoundary.md.stdout, /weekly-conflict/);
 
     const parens = renderArtifact(buildWeekly('Yahoo Finance (COMEX copper HG=F)', 'Example (Inc.)'));
     const lines = parens.markdown.split('\n');
