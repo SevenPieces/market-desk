@@ -1692,3 +1692,43 @@ test('daily item and carry labels are bounded while content fields stay full (AD
     assert.ok(text.includes('ZZZZ'), `${name}: a short label prefix stays visible`);
   }
 });
+
+test('daily item, figure and context placeholder sources are refused with a bounded TypeError naming the item (ADV5-2)', () => {
+  for (const placeholder of ['—', 'N/A', 'none', 'unknown', 'TBD', 'no source']) {
+    const base = makeArtifact({
+      items: [
+        urlItem('https://example.com/a', {
+          headline: 'Item headline',
+          figures: [
+            {
+              label: 'S&P 500',
+              value: 5123.45,
+              unit: 'points',
+              source: 'Example Market Data',
+              publicationTime: '2026-12-09T15:00:00+08:00',
+              asOf: '2026-12-09T15:00:00+08:00',
+            },
+          ],
+        }),
+      ],
+    });
+    const variants = [
+      ['outlet', { primary: { outlet: placeholder, url: 'https://example.com/a' } }],
+      ['corroboration outlet', { corroboration: [{ outlet: placeholder, url: 'https://example.com/b' }] }],
+      ['figure source', { figures: [{ ...base.items[0].figures[0], source: placeholder }] }],
+      ['context source', { context: { ...base.items[0].context, source: placeholder } }],
+    ];
+    for (const [label, overrides] of variants) {
+      const item = { ...base.items[0], ...overrides };
+      assert.throws(
+        () => renderArtifact({ ...base, items: [item] }),
+        (error) => {
+          assert.ok(error instanceof TypeError, `${label} ${placeholder}: throws TypeError`);
+          assert.match(String(error.message), /Item headline/, `${label}: names the item`);
+          assert.ok(String(error.message).length <= 300, `${label}: message bounded`);
+          return true;
+        },
+      );
+    }
+  }
+});

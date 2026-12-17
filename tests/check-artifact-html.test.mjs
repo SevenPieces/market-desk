@@ -1454,3 +1454,142 @@ test('conflict gate tests reject nonnumeric/missing extra readings and malformed
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('weekly Corroboration validates its reading and placeholder sources are refused by builder and gate (ADV5-1, ADV5-2)', () => {
+  const series = 'Example Market Data S&P 500 daily closes';
+  const build = (overrides = {}) => {
+    const reading = {
+      value: overrides.readingValue ?? 5124,
+      source: overrides.readingSource ?? 'Other Wire',
+      publicationTime: '2026-12-11T15:00:00+08:00',
+      asOf: '2026-12-11T16:00:00+08:00',
+      ...(overrides.readingOverrides ?? {}),
+    };
+    return buildWeeklyArtifact({
+      date: '2026-12-13',
+      week: { start: '2026-12-07T00:00:00+08:00', end: '2026-12-13T23:59:59+08:00' },
+      previousWeek: { start: '2026-11-30T00:00:00+08:00', end: '2026-11-30T00:00:00+08:00'.replace('2026-11-30', '2026-12-06') },
+      recordedAt: '2026-12-13T20:00:00+08:00',
+      claims: [],
+      deepTreatment: null,
+      calendar: { retrieved: false, statement: 'The calendar could not be retrieved.' },
+      gaps: [],
+      items: [],
+      account: {
+        writtenWithoutArtifacts: true,
+        explanations: [{ instrument: 'S&P 500', mechanism: 'Asset prices' }],
+        domainMechanisms: [],
+        whatWouldChangeMyMind: 'A different week would change my mind.',
+      },
+      tape: {
+        current: [
+          {
+            instrument: 'S&P 500',
+            value: 5123.45,
+            driver: 'Asset prices',
+            series,
+            dailyChanges: [30, 5],
+            dailyChangeDates: ['2026-12-07', '2026-12-08'],
+            normalRange: 20,
+            normalRangeSource: overrides.barSource ?? 'Example Range',
+            normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+            normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+            source: overrides.currentSource ?? 'Example Market Data',
+            publicationTime: '2026-12-11T15:00:00+08:00',
+            asOf: '2026-12-11T15:00:00+08:00',
+            priorClose: {
+              value: 5120,
+              source: overrides.priorSource ?? 'Example Market Data',
+              publicationTime: '2026-12-10T15:00:00+08:00',
+              asOf: '2026-12-10T16:00:00+08:00',
+              series,
+            },
+            conflict: { ambiguous: overrides.ambiguous ?? false, readings: [reading] },
+          },
+        ],
+        previous: [
+          {
+            instrument: 'S&P 500',
+            value: 5090,
+            source: overrides.previousSource ?? 'Example Previous',
+            publicationTime: '2026-12-04T15:00:00+08:00',
+            asOf: '2026-12-04T16:00:00+08:00',
+            series,
+          },
+        ],
+      },
+    });
+  };
+
+  const rendered = renderArtifact(build());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-corr-'));
+  const runBoth = (prefix, markdown, html) => {
+    const mdFile = path.join(dir, `${prefix}.md`);
+    const htmlFile = path.join(dir, `${prefix}.html`);
+    fs.writeFileSync(mdFile, markdown, 'utf8');
+    fs.writeFileSync(htmlFile, html, 'utf8');
+    return {
+      md: spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      html: runGate([htmlFile]),
+    };
+  };
+  try {
+    assertPass(runBoth('corr-valid', rendered.markdown, rendered.html).md, 'valid weekly corroboration Markdown gate');
+    assertPass(runBoth('corr-valid', rendered.markdown, rendered.html).html, 'valid weekly corroboration HTML gate');
+
+    const lines = rendered.markdown.split('\n');
+    const at = lines.findIndex((line) => /Corroboration:/.test(line));
+    assert.ok(at >= 0, 'the weekly Corroboration line renders');
+    const line = lines[at];
+    const badCases = [
+      ['extra nonnumeric reading', line.replace(/; the other reading does not change qualification\./, ` vs abc (Bad, as of 2026-12-11T16:00:00+08:00); the other reading does not change qualification.`)],
+      ['extra missing-value reading', line.replace(/; the other reading does not change qualification\./, ` vs (Bad, as of 2026-12-11T16:00:00+08:00); the other reading does not change qualification.`)],
+      ['placeholder reading source', line.replace('Other Wire', '—')],
+      ['nonnumeric reading value', line.replace('5124', 'abc')],
+      ['bad reading as-of', line.replace('2026-12-11T16:00:00+08:00', 'banana')],
+    ];
+    for (const [label, replacement] of badCases) {
+      assert.notEqual(replacement, line, `${label}: line mutated`);
+      const next = [...lines];
+      next[at] = replacement;
+      const out = runBoth('corr-bad', next.join('\n'), rendered.html).md;
+      assert.equal(out.status, 1, `${label}: fails the weekly gate`);
+      assert.match(out.stdout, /weekly-conflict/, `${label}: weekly-conflict`);
+    }
+
+    // Builder refuses placeholder sources naming the instrument.
+    for (const placeholder of ['—', 'N/A', 'none', 'unknown', 'TBD', 'no source']) {
+      for (const [label, overrides] of [
+        ['current source', { currentSource: placeholder }],
+        ['bar source', { barSource: placeholder }],
+        ['previous source', { previousSource: placeholder }],
+        ['prior source', { priorSource: placeholder }],
+        ['reading source', { readingSource: placeholder }],
+      ]) {
+        assert.throws(
+          () => build({ ...overrides, ambiguous: true, readingValue: 5150 }),
+          (error) => {
+            assert.ok(error instanceof TypeError, `${label} ${placeholder}: throws TypeError`);
+            assert.match(String(error.message), /S&P 500/, `${label}: names the instrument`);
+            assert.ok(String(error.message).length <= 300, `${label}: message bounded`);
+            return true;
+          },
+        );
+      }
+    }
+
+    // Gate rejects a weekly current Source placeholder.
+    const headers = lines[lines.findIndex((l) => /^\| Instrument \| Previous \| Current \|/.test(l))].split('|').slice(1, -1).map((c) => c.trim());
+    const rowAt = lines.findIndex((l, i) => i > 0 && l.startsWith('| S&P 500 |'));
+    const sourceAt = headers.findIndex((h) => /^source$/i.test(h));
+    assert.ok(sourceAt >= 0, 'the weekly Source column exists');
+    const cells = lines[rowAt].split('|').slice(1, -1).map((c) => c.trim());
+    cells[sourceAt] = 'N/A';
+    const next = [...lines];
+    next[rowAt] = `| ${cells.join(' | ')} |`;
+    const placeholderGate = runBoth('corr-src', next.join('\n'), rendered.html).md;
+    assert.equal(placeholderGate.status, 1, 'a weekly current Source placeholder fails the gate');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -220,6 +220,20 @@ function requireText(value, where, field) {
   return value;
 }
 
+function isPlaceholderSource(value) {
+  const text = String(value ?? '').trim();
+  if (text.length === 0) return true;
+  if (/^[—–\-\s]+$/.test(text)) return true;
+  return /^(?:n\/?a|na|none|null|nil|unknown|tbd|todo|placeholder|not available|no source)$/i.test(text);
+}
+
+function requireSource(value, where, field) {
+  if (typeof value !== 'string' || isPlaceholderSource(value)) {
+    throw new TypeError(`${where}: ${field} must be a real source, not a placeholder`);
+  }
+  return value;
+}
+
 function requireReading(value, where, field) {
   if (value === null || typeof value !== 'object') {
     throw new TypeError(`${where}: ${field} is required`);
@@ -227,7 +241,7 @@ function requireReading(value, where, field) {
   if (typeof value.value !== 'number' || !Number.isFinite(value.value)) {
     throw new TypeError(`${where}: ${field}.value must be a finite number`);
   }
-  const source = requireText(value.source, where, `${field}.source`);
+  const source = requireSource(value.source, where, `${field}.source`);
   const publicationTime = requireText(value.publicationTime, where, `${field}.publicationTime`);
   const asOf = requireText(value.asOf, where, `${field}.asOf`);
   if (!isTimestamp(publicationTime)) {
@@ -286,7 +300,7 @@ function tapeContext(
   ) {
     throw new TypeError(`${where}: normalRange must be a non-negative finite number`);
   }
-  const barSource = requireText(normalRangeSource, where, 'normalRangeSource');
+  const barSource = requireSource(normalRangeSource, where, 'normalRangeSource');
   const barPublication = requireText(
     normalRangePublicationTime,
     where,
@@ -366,6 +380,7 @@ export function tapeRow({
   const where = `daily tape row ${boundedValue(instrument)}`;
   if (status === TAPE_STATUS.open) {
     requireFinite(value, 'an open row');
+    const quoteSource = requireSource(source, where, 'source');
     if (typeof asOf !== 'string' || asOf.length === 0) {
       throw new TypeError('an open row needs its as-of time');
     }
@@ -398,7 +413,7 @@ export function tapeRow({
       status,
       value,
       asOf,
-      source,
+      source: quoteSource,
       publicationTime,
       ...context,
       change,
@@ -413,6 +428,7 @@ export function tapeRow({
       throw new TypeError('build a closed row from lastClose, not from a live value');
     }
     requireFinite(lastClose, 'a closed row');
+    const quoteSource = requireSource(source, where, 'source');
     if (typeof asOf !== 'string' || asOf.length === 0) {
       throw new TypeError('a closed row needs its as-of time');
     }
@@ -446,7 +462,7 @@ export function tapeRow({
       value: lastClose,
       lastClose,
       asOf,
-      source,
+      source: quoteSource,
       publicationTime,
       mark: 'closed',
       ...context,

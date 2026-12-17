@@ -1436,3 +1436,110 @@ test('the daily gate rejects a multi-reading Conflict line with a reading attrib
   assert.equal(missingPrimary.status, 1, 'a primary without attribution fails the daily gate');
   assert.match(missingPrimary.stdout, /daily-conflict/);
 });
+
+test('daily Corroboration lines validate their reading attribution (ADV5-1)', () => {
+  const sample = dailySample();
+  const insert = (line) => sample.replace('\n## Selected items', `\n${line}\n\n## Selected items`);
+  const valid =
+    '- Corroboration: S&P 500 — 5110 (Other Wire, as of 2026-12-09T16:00:00+08:00); the other reading does not change qualification.';
+  assertAccepted(runCheck(insert(valid)), 'a valid daily Corroboration line passes');
+  assertAccepted(
+    runCheck(
+      insert(
+        '- Corroboration: S&P 500 — 5110 (Other vs Wire; Inc., as of 2026-12-09T16:00:00+08:00); the other reading does not change qualification.',
+      ),
+    ),
+    'a Corroboration line with vs/semicolon sources passes',
+  );
+  for (const [label, line] of [
+    ['placeholder source', '- Corroboration: S&P 500 — 5110 (—, as of 2026-12-09T16:00:00+08:00); the other reading does not change qualification.'],
+    ['nonnumeric value', '- Corroboration: S&P 500 — abc (Other Wire, as of 2026-12-09T16:00:00+08:00); the other reading does not change qualification.'],
+    ['bad as-of', '- Corroboration: S&P 500 — 5110 (Other Wire, as of banana); the other reading does not change qualification.'],
+    ['missing attribution', '- Corroboration: S&P 500 — 5110; the other reading does not change qualification.'],
+  ]) {
+    const result = runCheck(insert(line));
+    assert.equal(result.status, 1, `${label}: fails the daily gate`);
+    assert.match(result.stdout, /daily-conflict/, `${label}: daily-conflict`);
+  }
+});
+
+test('the daily gate rejects placeholder sources in the tape row, item figures and item Source outlets (ADV5-2)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const header = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const sourceAt = header.indexOf('Source');
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const setSource = (value) => {
+    const cells = spLine.split('|').slice(1, -1).map((c) => c.trim());
+    cells[sourceAt] = value;
+    return sample.replace(spLine, `| ${cells.join(' | ')} |`);
+  };
+  const figureLine = lines.find((line) => line.startsWith('| S&P 500 | 5123.45 |'));
+  assert.ok(figureLine, 'the figure row exists');
+  for (const placeholder of ['N/A', 'none', 'unknown', 'TBD', 'no source', '—']) {
+    const tape = runCheck(setSource(placeholder));
+    assert.equal(tape.status, 1, `tape source ${placeholder} fails`);
+    assert.match(tape.stdout, /daily-tape-attribution|source/i);
+    const figure = runCheck(sample.replace(figureLine, figureLine.replace('Example Market Data', placeholder)));
+    assert.equal(figure.status, 1, `figure source ${placeholder} fails`);
+    assert.match(figure.stdout, /source|figure|bare-figure/i);
+    const outlet = runCheck(
+      sample.replace(
+        '- Source: Example Wire — https://example.com/a',
+        `- Source: ${placeholder} — https://example.com/a`,
+      ),
+    );
+    assert.equal(outlet.status, 1, `item outlet ${placeholder} fails`);
+    assert.match(outlet.stdout, /source|item/i);
+  }
+  const outletControl = runCheck(
+    sample.replace(
+      '- Source: Example Wire — https://example.com/a',
+      '- Source: Example Wire (research) — https://example.com/a',
+    ),
+  );
+  assertAccepted(outletControl, 'an ordinary item outlet passes');
+});
+
+test('daily Context accepts non-empty policy-rate level strings while range levels stay numeric (ADV5-3, ADV5-4)', () => {
+  const sample = dailySample();
+  const contextLine = /^- Context \(derived\):.*$/m;
+  const withContext = (line) => sample.replace(contextLine, line);
+  for (const level of ['4.50 percent', '4.50 pct', '4.50 per cent.', 'easing bias 4.50']) {
+    assertAccepted(
+      runCheck(
+        withContext(
+          `- Context (derived): Fed funds target upper bound ${level}; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).`,
+        ),
+      ),
+      `a policy-rate level "${level}" passes`,
+    );
+  }
+  for (const [label, line] of [
+    ['placeholder level', '- Context (derived): Fed funds target upper bound N/A; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['missing level', '- Context (derived): Fed funds target upper bound; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['bare tape instrument no level', '- Context (derived): S&P 500; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+    ['range nonnumeric level', '- Context (derived): S&P 500 abc; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).'],
+  ]) {
+    const result = runCheck(withContext(line));
+    assert.equal(result.status, 1, `${label}: fails the daily gate`);
+    assert.match(result.stdout, /daily-item-context/);
+  }
+  // The context head is <label> <level>: US 10 is label "US" + numeric level 10.
+  assertAccepted(
+    runCheck(
+      withContext(
+        '- Context (derived): US 10; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+      ),
+    ),
+    'US 10 is accepted as label US + level 10',
+  );
+  assertAccepted(
+    runCheck(
+      withContext(
+        '- Context (derived): S&P 5000; 60-day range 4900–5200, position 74.5% — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+      ),
+    ),
+    'S&P 5000 is accepted as label S&P + level 5000',
+  );
+});

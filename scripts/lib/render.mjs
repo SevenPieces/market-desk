@@ -286,6 +286,20 @@ function requireContextText(value, where, field) {
   return value;
 }
 
+function isPlaceholderSource(value) {
+  const text = String(value ?? '').trim();
+  if (text.length === 0) return true;
+  if (/^[—–\-\s]+$/.test(text)) return true;
+  return /^(?:n\/?a|na|none|null|nil|unknown|tbd|todo|placeholder|not available|no source)$/i.test(text);
+}
+
+function requireSource(value, where, field) {
+  if (typeof value !== 'string' || isPlaceholderSource(value)) {
+    throw new TypeError(`${where}: ${field} must be a real source, not a placeholder`);
+  }
+  return value;
+}
+
 function validateTapeConflict(conflict, where) {
   if (conflict === null || conflict === undefined) return null;
   if (typeof conflict !== 'object' || Array.isArray(conflict)) {
@@ -307,7 +321,7 @@ function validateTapeConflict(conflict, where) {
     }
     return {
       value: reading.value,
-      source: requireContextText(reading.source, where, `${field}.source`),
+      source: requireSource(reading.source, where, `${field}.source`),
       publicationTime: requireContextText(
         reading.publicationTime,
         where,
@@ -354,6 +368,7 @@ function buildDailyTapeRow(row, index) {
   if (typeof row?.value !== 'number' || !Number.isFinite(row.value)) {
     throw new TypeError(`${where}: value must be a finite number`);
   }
+  requireSource(row?.source, where, 'source');
   const prior = row.priorClose;
   if (prior === null || typeof prior !== 'object') {
     throw new TypeError(`${where}: priorClose is required`);
@@ -361,7 +376,7 @@ function buildDailyTapeRow(row, index) {
   if (typeof prior.value !== 'number' || !Number.isFinite(prior.value)) {
     throw new TypeError(`${where}: priorClose.value must be a finite number`);
   }
-  const priorSource = requireContextText(prior.source, where, 'priorClose.source');
+  const priorSource = requireSource(prior.source, where, 'priorClose.source');
   const priorPublication = requireContextText(
     prior.publicationTime,
     where,
@@ -376,7 +391,7 @@ function buildDailyTapeRow(row, index) {
   ) {
     throw new TypeError(`${where}: normalRange must be a non-negative finite number`);
   }
-  const normalRangeSource = requireContextText(row.normalRangeSource, where, 'normalRangeSource');
+  const normalRangeSource = requireSource(row.normalRangeSource, where, 'normalRangeSource');
   const normalRangePublication = requireContextText(
     row.normalRangePublicationTime,
     where,
@@ -486,7 +501,7 @@ function validateItemContext(item, index) {
     throw new TypeError(`${where}: context is required`);
   }
   const label = requireContextText(context.label, where, 'context.label');
-  const source = requireContextText(context.source, where, 'context.source');
+  const source = requireSource(context.source, where, 'context.source');
   const publicationTime = requireContextText(
     context.publicationTime,
     where,
@@ -618,7 +633,28 @@ function listOrNone(values, format = (value) => String(value), emptyText = '- no
   return values.map((value) => `- ${inlineText(format(value))}`);
 }
 
+function validateItemSources(item, index) {
+  const where = `selected item ${boundedValue(item?.headline ?? item?.id ?? `item ${index + 1}`)}`;
+  if (item?.primary) {
+    requireSource(item.primary.outlet, where, 'primary.outlet');
+  }
+  if (Array.isArray(item?.corroboration)) {
+    item.corroboration.forEach((report, position) => {
+      requireSource(report?.outlet, where, `corroboration[${position}].outlet`);
+    });
+  }
+  if (Array.isArray(item?.figures)) {
+    item.figures.forEach((figure, position) => {
+      requireSource(figure?.source, where, `figures[${position}].source`);
+    });
+  }
+  if (item?.context !== null && typeof item?.context === 'object' && !Array.isArray(item.context)) {
+    requireSource(item.context.source, where, 'context.source');
+  }
+}
+
 function itemMarkdown(item, index) {
+  validateItemSources(item, index);
   const mark = item.mark === 'follow_up' ? 'Follow-up' : 'New';
   const lines = [`### ${index + 1}. ${inlineText(item.headline)} — ${mark}`, ''];
   lines.push(`- Domain: ${inlineText(weeklyText(item.domain))}`);
@@ -675,6 +711,7 @@ function itemMarkdown(item, index) {
 }
 
 function itemHtml(item, index) {
+  validateItemSources(item, index);
   const mark = item.mark === 'follow_up' ? 'Follow-up' : 'New';
   const parts = [`<h3>${index + 1}. ${escapeHtml(item.headline)} — ${mark}</h3>`];
   const fields = [`<li><strong>Domain:</strong> ${escapeHtml(weeklyText(item.domain))}</li>`];

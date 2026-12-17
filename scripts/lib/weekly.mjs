@@ -183,6 +183,13 @@ function hasText(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+function isPlaceholderSource(value) {
+  if (!hasText(value)) return true;
+  const text = value.trim();
+  if (/^[—–\-\s]+$/.test(text)) return true;
+  return /^(?:n\/?a|na|none|null|nil|unknown|tbd|todo|placeholder|not available|no source)$/i.test(text);
+}
+
 /** A rendered numeric figure carries its source, publication time and as-of time (FR-1). */
 function requireFigureAttribution(label, value) {
   const missing = [];
@@ -214,8 +221,8 @@ function comparisonSection({ tape, week, previousWeek }) {
   const weekEndDay = declaredDayOf(toMillis(isObject(week) ? week.end : null, 'week.end'));
   const rows = current.map((row) => {
     const where = `weekly comparison ${boundedValue(row.instrument)}`;
-    if (typeof row.source !== 'string' || row.source.trim().length === 0) {
-      throw new TypeError(`${where}: source must be non-empty text`);
+    if (typeof row.source !== 'string' || isPlaceholderSource(row.source)) {
+      throw new TypeError(`${where}: source must be a real source, not a placeholder`);
     }
     if (!isTimestamp(row.publicationTime)) {
       throw new TypeError(`${where}: publicationTime must be a valid timestamp`);
@@ -226,8 +233,8 @@ function comparisonSection({ tape, week, previousWeek }) {
     const previousRow = previousByInstrument.get(row.instrument);
     const previousValue = previousRow === undefined ? null : (previousRow.value ?? null);
     if (Number.isFinite(previousValue)) {
-      if (typeof previousRow.source !== 'string' || previousRow.source.trim().length === 0) {
-        throw new TypeError(`${where}: previous source must be non-empty text`);
+      if (typeof previousRow.source !== 'string' || isPlaceholderSource(previousRow.source)) {
+        throw new TypeError(`${where}: previous source must be a real source, not a placeholder`);
       }
       if (!isTimestamp(previousRow.publicationTime)) {
         throw new TypeError(`${where}: previous publicationTime must be a valid timestamp`);
@@ -281,9 +288,9 @@ function comparisonSection({ tape, week, previousWeek }) {
       if (typeof rawRange !== 'number' || !Number.isFinite(rawRange)) {
         throw new TypeError(`weekly comparison ${boundedValue(row.instrument)}: normalRange must be a finite number`);
       }
-      if (typeof row.normalRangeSource !== 'string' || row.normalRangeSource.trim().length === 0) {
+      if (typeof row.normalRangeSource !== 'string' || isPlaceholderSource(row.normalRangeSource)) {
         throw new TypeError(
-          `weekly comparison ${boundedValue(row.instrument)}: normalRangeSource must be non-empty text`,
+          `weekly comparison ${boundedValue(row.instrument)}: normalRangeSource must be a real source, not a placeholder`,
         );
       }
       if (!isTimestamp(row.normalRangeAsOf)) {
@@ -368,8 +375,8 @@ function comparisonSection({ tape, week, previousWeek }) {
         if (typeof reading.value !== 'number' || !Number.isFinite(reading.value)) {
           throw new TypeError(`${where}: ${field}.value must be a finite number`);
         }
-        if (typeof reading.source !== 'string' || reading.source.trim().length === 0) {
-          throw new TypeError(`${where}: ${field}.source must be non-empty text`);
+        if (typeof reading.source !== 'string' || isPlaceholderSource(reading.source)) {
+          throw new TypeError(`${where}: ${field}.source must be a real source, not a placeholder`);
         }
         if (!isTimestamp(reading.publicationTime)) {
           throw new TypeError(`${where}: ${field}.publicationTime must be a valid timestamp`);
@@ -394,8 +401,8 @@ function comparisonSection({ tape, week, previousWeek }) {
       if (typeof row.series !== 'string' || priorClose.series !== row.series) {
         throw new TypeError(`${where}: priorClose.series must equal the current series`);
       }
-      if (typeof priorClose.source !== 'string' || priorClose.source.trim().length === 0) {
-        throw new TypeError(`${where}: priorClose.source must be non-empty text`);
+      if (typeof priorClose.source !== 'string' || isPlaceholderSource(priorClose.source)) {
+        throw new TypeError(`${where}: priorClose.source must be a real source, not a placeholder`);
       }
       if (!isTimestamp(priorClose.publicationTime)) {
         throw new TypeError(`${where}: priorClose.publicationTime must be a valid timestamp`);

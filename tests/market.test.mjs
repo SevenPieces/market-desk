@@ -734,3 +734,27 @@ test('tape rows reject invalid reference-context timestamps and blank sources (A
     },
   );
 });
+
+test('tapeRow refuses placeholder sources with a bounded TypeError naming the instrument (ADV5-2)', () => {
+  const placeholders = ['—', 'N/A', 'none', 'unknown', 'TBD', 'no source'];
+  for (const placeholder of placeholders) {
+    const cases = [
+      ['row source', { source: placeholder }],
+      ['prior source', { priorClose: { ...referenceRow().priorClose, source: placeholder } }],
+      ['bar source', { normalRangeSource: placeholder }],
+    ];
+    for (const [label, overrides] of cases) {
+      assert.throws(
+        () => tapeRow(referenceRow(overrides)),
+        (error) => {
+          assert.ok(error instanceof TypeError, `${label} ${placeholder}: throws TypeError`);
+          assert.match(String(error.message), /S&P 500/, `${label}: names the instrument`);
+          assert.ok(String(error.message).length <= 200, `${label}: message bounded`);
+          return true;
+        },
+      );
+    }
+  }
+  const unavailable = tapeRow({ instrument: 'copper', status: 'unavailable' });
+  assert.equal(unavailable.status, 'unavailable', 'an unavailable row with no source still builds');
+});

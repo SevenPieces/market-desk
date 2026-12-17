@@ -222,15 +222,14 @@ function isStructuredContextHead(head) {
   const lastChanged = /^last changed (.+)$/i.exec(rest);
   if (lastChanged !== null) {
     if (!isRealCalendarDate(lastChanged[1].trim())) return false;
-    // A policy-rate level may be a numeric string with a unit ("4.50 per
-    // cent", "4.50%"): label followed by a numeric-leading level token/phrase.
-    const levelMatch = /^(.*\S)\s+([+-]?\d+(?:\.\d+)?(?:\s*%|\s+per\s+cent)?)$/i.exec(
-      labelLevel,
-    );
-    if (levelMatch === null) return false;
-    const label = levelMatch[1].trim();
-    const level = levelMatch[2].trim();
-    if (label.length === 0 || level.length === 0 || isPlaceholderSource(level)) return false;
+    // A policy-rate level is any non-empty non-placeholder level text: the
+    // head before '; last changed' must carry at least two whitespace tokens
+    // (label + level) and its trailing level text must not be a placeholder.
+    const tokens = labelLevel.split(/\s+/);
+    if (tokens.length < 2) return false;
+    const trailing = tokens[tokens.length - 1];
+    if (trailing.length === 0 || isPlaceholderSource(trailing)) return false;
+    if (/(?:^|\s)(?:not\s+available|no\s+source)\s*$/i.test(labelLevel)) return false;
     return true;
   }
   const windowMatch = /^(60-day|52-week) range /i.exec(rest);
@@ -318,61 +317,79 @@ function conflictPieceValid(piece) {
   return !isPlaceholderSource(source) && isTimestampCell(asOf);
 }
 
-/**
- * A Conflict line's source/reading part, split at structural ' vs ' separators
- * (followed by a numeric value and ' (') before the structural ';' tail, must
- * validate every piece: primary plus each reading carries a numeric value, a
- * non-placeholder source and a calendar-valid as-of time. A source containing
- * ' vs ' or ';' is tolerated by trying candidate splits with bounded
- * backtracking within the 4000-char cap.
- */
-function conflictSidesValid(text) {
-  if (text.length > 4000) return false;
+function stripStructuralTail(text) {
   const lower = text.toLowerCase();
   let tailAt = lower.lastIndexOf('; marked ambiguous');
   if (tailAt < 0) tailAt = lower.lastIndexOf('; the other reading');
-  const bodyText = tailAt >= 0 ? text.slice(0, tailAt) : text;
+  return tailAt >= 0 ? text.slice(0, tailAt) : text;
+}
+
+/**
+ * Validate a sequence of structural pieces in a region: structural separators
+ * are ' vs ' followed by a numeric value and ' ('; pieces are validated with
+ * conflictPieceValid, trying candidate splits with bounded memoized
+ * backtracking within the 4000-char cap. A remainder is accepted as the final
+ * piece only when no earlier piece validated as a structural split.
+ */
+function pieceSequenceValid(region, minimumPieces) {
+  const text = region.trim();
+  const candidates = [];
+  let from = 0;
+  while (from <= text.length) {
+    const separator = text.indexOf(' vs ', from);
+    if (separator < 0) break;
+    const after = text.slice(separator + 4);
+    if (/^[+-]?\d+(?:\.\d+)? \(/.test(after)) candidates.push(separator);
+    from = separator + 1;
+  }
+  const failed = new Set();
+  const validFrom = (startIndex, pieceStart, count) => {
+    const key = `${startIndex}:${pieceStart}:${count}`;
+    if (failed.has(key)) return false;
+    let anyValidPiece = false;
+    for (let index = startIndex; index < candidates.length; index += 1) {
+      const piece = text.slice(pieceStart, candidates[index]);
+      if (!conflictPieceValid(piece)) continue;
+      anyValidPiece = true;
+      if (validFrom(index + 1, candidates[index] + 4, count + 1)) return true;
+    }
+    if (!anyValidPiece && count >= minimumPieces && conflictPieceValid(text.slice(pieceStart))) {
+      return true;
+    }
+    failed.add(key);
+    return false;
+  };
+  return validFrom(0, 0, 1);
+}
+
+/**
+ * A Conflict line's source/reading part, split at structural ' vs ' separators
+ * before the structural ';' tail, must validate every piece: primary plus each
+ * reading carries a numeric value, a non-placeholder source and a
+ * calendar-valid as-of time.
+ */
+function conflictSidesValid(text) {
+  if (text.length > 4000) return false;
+  const bodyText = stripStructuralTail(text);
   const marker = 'primary ';
   let searchFrom = bodyText.length;
   while (searchFrom >= 0) {
     const at = bodyText.lastIndexOf(marker, searchFrom);
     if (at < 0) return false;
-    const region = bodyText.slice(at + marker.length).trimEnd();
-    const candidates = [];
-    let from = 0;
-    while (from <= region.length) {
-      const separator = region.indexOf(' vs ', from);
-      if (separator < 0) break;
-      const after = region.slice(separator + 4);
-      if (/^[+-]?\d+(?:\.\d+)? \(/.test(after)) candidates.push(separator);
-      from = separator + 1;
-    }
-    if (candidates.length > 0) {
-      const failed = new Set();
-      const validFrom = (startIndex, pieceStart, count) => {
-        const key = `${startIndex}:${pieceStart}:${count}`;
-        if (failed.has(key)) return false;
-        let anyValidPiece = false;
-        for (let index = startIndex; index < candidates.length; index += 1) {
-          const piece = region.slice(pieceStart, candidates[index]);
-          if (!conflictPieceValid(piece)) continue;
-          anyValidPiece = true;
-          if (validFrom(index + 1, candidates[index] + 4, count + 1)) return true;
-        }
-        // Treat the remainder as one final piece only when no earlier piece
-        // validated as a structural split (so a source containing ' vs 5 ('
-        // stays one reading, while a malformed extra reading is refused).
-        if (!anyValidPiece && count >= 2 && conflictPieceValid(region.slice(pieceStart))) {
-          return true;
-        }
-        failed.add(key);
-        return false;
-      };
-      if (validFrom(0, 0, 1)) return true;
-    }
+    const region = bodyText.slice(at + marker.length);
+    if (pieceSequenceValid(region, 2)) return true;
     searchFrom = at - 1;
   }
   return false;
+}
+
+/** A daily Corroboration line's reading piece(s) (after the instrument dash). */
+function dailyCorroborationPiecesValid(text) {
+  if (text.length > 4000) return false;
+  const body = stripStructuralTail(text);
+  const dash = body.indexOf(' — ');
+  if (dash < 0) return false;
+  return pieceSequenceValid(body.slice(dash + 3), 1);
 }
 
 function hasAttributedCells(cell) {
@@ -551,7 +568,8 @@ function checkFigures(lines) {
         [publishedAt, 'published'],
         [asOfAt, 'as of'],
       ]) {
-        if (isBlankAttribution(cells[index] ?? '')) {
+        const cell = cells[index] ?? '';
+        if (name === 'source' ? isPlaceholderSource(cell) : isBlankAttribution(cell)) {
           problems.push(`bare-figure (${name})`);
           break;
         }
@@ -833,7 +851,11 @@ function checkDailyStructure(lines, cadence, sections) {
       if (!isNumericCell(value)) {
         problems.push(`daily-tape-value (${name || 'row'})`);
       }
-      if (sourceAt < 0 || isBlankAttribution(cells[sourceAt] ?? '')) {
+      if (
+        sourceAt < 0 ||
+        isBlankAttribution(cells[sourceAt] ?? '') ||
+        isPlaceholderSource(cells[sourceAt] ?? '')
+      ) {
         problems.push('daily-tape-attribution (source)');
       } else {
         for (const [index, label] of [
@@ -918,10 +940,27 @@ function checkDailyStructure(lines, cadence, sections) {
       problems.push('daily-item-context');
     }
     for (const line of block.split('\n')) {
-      const match = /^-(?:\s*)(Published|As of):\s*(.*)$/i.exec(line.trim());
+      const trimmedLine = line.trim();
+      const match = /^-(?:\s*)(Published|As of):\s*(.*)$/i.exec(trimmedLine);
       if (match === null) continue;
       const value = match[2].replace(/\s*\(Asia\/Shanghai\)\s*$/i, '').trim();
       if (!isTimestampCell(value)) problems.push('daily-item-timestamp');
+    }
+    for (const line of block.split('\n')) {
+      const trimmedLine = line.trim();
+      const outletMatch = /^-(?:\s*)(Source|Corroboration):\s*(.*)$/i.exec(trimmedLine);
+      if (outletMatch === null) continue;
+      const segments =
+        outletMatch[1].toLowerCase() === 'corroboration'
+          ? outletMatch[2].split('; ')
+          : [outletMatch[2]];
+      for (const segment of segments) {
+        const outlet = segment.split(' — ')[0].trim();
+        if (isPlaceholderSource(outlet)) {
+          problems.push('daily-item-source');
+          break;
+        }
+      }
     }
   }
 
@@ -1007,7 +1046,8 @@ function checkDailyStructure(lines, cadence, sections) {
       }
     } else if (
       !/\bas of\b/i.test(trimmed) ||
-      !/the other reading does not change qualification/i.test(trimmed)
+      !/the other reading does not change qualification/i.test(trimmed) ||
+      !dailyCorroborationPiecesValid(trimmed)
     ) {
       conflictProblem = true;
     }
@@ -1068,34 +1108,22 @@ function attributionOpenBefore(text, asOfAt) {
 
 /** Every "(<source>, as of <time>)" part in the suffix has a real source and time. */
 function hasValidAttributionParts(text) {
-  let from = 0;
-  let seen = 0;
-  while (from <= text.length) {
-    const at = text.indexOf(', as of ', from);
-    if (at < 0) break;
-    seen += 1;
-    // Tolerate parentheses and commas inside a source (including an unbalanced
-    // ")" such as "Other ) — primary 9") by anchoring the opening '(' to the
-    // numeric value before it.
-    const open = attributionOpenBefore(text, at);
-    if (open < 0) return false;
-    const source = text.slice(open + 1, at).trim();
-    if (isPlaceholderSource(source)) return false;
-    const close = text.indexOf(')', at + 8);
-    if (close < 0) return false;
-    const asOf = text.slice(at + 8, close).trim();
-    if (!isTimestampCell(asOf)) return false;
-    from = at + 8;
+  if (text.length > 4000) return false;
+  const body = stripStructuralTail(text);
+  const dash = body.indexOf(' — ');
+  const trimmed = (dash >= 0 ? body.slice(dash + 3) : body).trim();
+  if (/^primary\s+/i.test(trimmed)) {
+    return pieceSequenceValid(trimmed.replace(/^primary\s+/i, ''), 2);
   }
-  return seen > 0;
+  return pieceSequenceValid(trimmed, 1);
 }
 
-/** The weekly Conflict/Corroboration prior-close part: value (source, published, as of). */
-function hasWeeklyPriorCloseAttribution(text) {
-  if (text.length > 4000) return false;
+/** Absolute index of the valid prior-close closing ')' boundary, or -1. */
+function findWeeklyPriorCloseBoundary(text) {
+  if (text.length > 4000) return -1;
   const marker = 'prior close ';
   const markerAt = text.indexOf(marker);
-  if (markerAt < 0) return false;
+  if (markerAt < 0) return -1;
   const restStart = markerAt + marker.length;
   const rest = text.slice(restStart);
   // Restrict the boundary scan to the part before the structural reading
@@ -1109,9 +1137,9 @@ function hasWeeklyPriorCloseAttribution(text) {
     // scan; a prior-close source containing ' vs ' stays whole.
     const primaryPattern = / — primary [+-]?\d+(?:\.\d+)? \(/g;
     let match;
-    let markerAt = -1;
-    while ((match = primaryPattern.exec(rest)) !== null) markerAt = match.index;
-    if (markerAt >= 0) region = rest.slice(0, markerAt + 3);
+    let markerAt2 = -1;
+    while ((match = primaryPattern.exec(rest)) !== null) markerAt2 = match.index;
+    if (markerAt2 >= 0) region = rest.slice(0, markerAt2 + 3);
     else {
       const vsPattern = / vs [+-]?\d+(?:\.\d+)? \(/g;
       let vsMatch;
@@ -1123,8 +1151,6 @@ function hasWeeklyPriorCloseAttribution(text) {
     const tailAt = rest.lastIndexOf('; the other reading');
     if (tailAt >= 0) region = rest.slice(0, tailAt);
   }
-  // Iterate the prior-close closing ')' candidates from right to left and
-  // accept the first whose prefix parses as a valid attribution.
   const candidates = [];
   let from = 0;
   while (from <= region.length) {
@@ -1135,12 +1161,27 @@ function hasWeeklyPriorCloseAttribution(text) {
   }
   for (let index = candidates.length - 1; index >= 0; index -= 1) {
     if (!parseWeeklyPriorCloseSegment(region.slice(0, candidates[index]))) continue;
-    // The remaining primary/reading attributions must also carry real sources
-    // and valid as-of times (a stripped or placeholder reading source fails).
-    const suffix = text.slice(restStart + candidates[index] + 1);
-    return hasValidAttributionParts(suffix);
+    return restStart + candidates[index];
   }
-  return false;
+  return -1;
+}
+
+/** The weekly Conflict/Corroboration prior-close part: value (source, published, as of). */
+function hasWeeklyPriorCloseAttribution(text) {
+  return findWeeklyPriorCloseBoundary(text) >= 0;
+}
+
+/** A weekly Corroboration line's reading piece(s) after the prior-close part. */
+function weeklyCorroborationPiecesValid(text) {
+  if (text.length > 4000) return false;
+  const boundary = findWeeklyPriorCloseBoundary(text);
+  if (boundary < 0) return false;
+  const body = stripStructuralTail(text);
+  if (boundary >= body.length) return false;
+  const after = body.slice(boundary + 1);
+  const dash = after.indexOf(' — ');
+  if (dash < 0) return false;
+  return pieceSequenceValid(after.slice(dash + 3), 1);
 }
 
 /** The weekly comparison must carry the named series and the normal-range bar columns. */
@@ -1167,6 +1208,7 @@ function checkWeeklyComparison(cadence, sections) {
     return problems;
   }
   const seriesAt = header.findIndex((cell) => /\bseries\b/i.test(cell));
+  const sourceAt = header.findIndex((cell) => /^source\b/i.test(cell));
   const barAt = header.findIndex((cell) => /\bnormal-range bar\b/i.test(cell));
   const previousAt = header.findIndex((cell) => /^previous\b/i.test(cell));
   const publishedAt = header.findIndex((cell) => /^published\b/i.test(cell));
@@ -1180,6 +1222,7 @@ function checkWeeklyComparison(cadence, sections) {
     let rowProblem = false;
     if (!TAPE_INSTRUMENTS.includes(name)) rowProblem = true;
     if (seriesAt < 0 || isBlankAttribution(cells[seriesAt] ?? '')) rowProblem = true;
+    if (sourceAt < 0 || isPlaceholderSource(cells[sourceAt] ?? '')) rowProblem = true;
     const barCell = barAt >= 0 ? (cells[barAt] ?? '') : '';
     if (!parseBarCell(barCell)) rowProblem = true;
     const previousCell = previousAt >= 0 ? (cells[previousAt] ?? '').trim() : '';
@@ -1259,7 +1302,8 @@ function checkWeeklyComparison(cadence, sections) {
       }
     } else if (
       !/\bas of\b/i.test(trimmed) ||
-      !/the other reading does not change qualification/i.test(trimmed)
+      !/the other reading does not change qualification/i.test(trimmed) ||
+      !weeklyCorroborationPiecesValid(trimmed)
     ) {
       conflictProblem = true;
     }
