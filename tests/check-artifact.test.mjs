@@ -3093,9 +3093,9 @@ test('mixed figure/comparison tables validate their Current cells (ADV12-2)', ()
   }
 
   const unavailableCurrent = runCheck(
-    append('| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| Policy stance | unavailable | 4.75 | — | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'),
+    append('| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |\n|---|---|---|---|---|---|---|\n| Policy stance | unavailable | — | — | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |'),
   );
-  assertAccepted(unavailableCurrent, 'a narrative/unavailable Current cell is allowed');
+  assertAccepted(unavailableCurrent, 'a narrative/unavailable Current cell with dash siblings and valid attribution is allowed');
 });
 
 test('value-optional comparison/trend anchors accept Metric/Reading/Index and synonyms while Instrument/Figure direction tables fail (ADV12-3, ADV12-4)', () => {
@@ -3395,5 +3395,170 @@ test('overflowing numeric magnitudes are refused everywhere while finite forms p
       `comparison Current ${finite} passes`,
     );
   }
+  assertAccepted(runCheck(sample), 'the ordinary sample is unchanged');
+});
+
+test('Dimension|Value|Current variants report missing attribution and value failures together (ADV14-1, residual)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const table = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return `${header}\n|${'---|'.repeat(cols)}\n| ${row.join(' | ')} |`;
+  };
+  const checkBoth = (label, tableText, expectValue = true) => {
+    const result = runCheck(append(tableText));
+    assert.equal(result.status, 1, `${label}: fails`);
+    assert.match(result.stdout, /bare-figure \(missing-attribution-columns\)/, `${label}: missing-attribution-columns`);
+    if (expectValue) assert.match(result.stdout, /bare-figure \(value\)/, `${label}: reports value`);
+    return result;
+  };
+
+  checkBoth(
+    'Dimension|Value|Current banana no attribution',
+    table('| Dimension | Value | Current |', ['Policy stance', '5', 'banana']),
+  );
+  for (const bad of ['5%%', '1,000', '1e309', 'N/A']) {
+    checkBoth(
+      `Dimension|Value|Current ${bad} no attribution`,
+      table('| Dimension | Value | Current |', ['Policy stance', '5', bad]),
+    );
+  }
+  checkBoth(
+    'Dimension|Value|Current|Source only',
+    table('| Dimension | Value | Current | Source |', ['Policy stance', '5', 'banana', 'Example Market Data']),
+  );
+  checkBoth(
+    'Dimension|Value|Current|Previous',
+    table('| Dimension | Value | Current | Previous |', ['Policy stance', '5', 'banana', '4.75']),
+  );
+  checkBoth(
+    'Instrument|Value|Current',
+    table('| Instrument | Value | Current |', ['S&P 500', '5', 'banana']),
+  );
+
+  const missingOnly = checkBoth(
+    'Dimension|Value|Current numeric values',
+    table('| Dimension | Value | Current |', ['Policy stance', '5', '4.5']),
+    false,
+  );
+  assert.doesNotMatch(missingOnly.stdout, /bare-figure \(value\)/, 'valid numeric values do not report value');
+
+  const withAttribution = runCheck(
+    append(table('| Dimension | Value | Current | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |', ['Policy stance', '5', 'banana', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'])),
+  );
+  assert.equal(withAttribution.status, 1, 'banana Current with attribution fails');
+  assert.match(withAttribution.stdout, /bare-figure \(value\)/);
+
+  const instrumentAllBanana = runCheck(
+    append('| Instrument | Current | Previous | Change |\n|---|---|---|---|\n| S&P 500 | banana | banana | banana |'),
+  );
+  assert.equal(instrumentAllBanana.status, 1, 'Instrument all-banana without attribution fails');
+  assert.match(instrumentAllBanana.stdout, /bare-figure \(missing-attribution-columns\)/);
+  assert.match(instrumentAllBanana.stdout, /bare-figure \(value\)/);
+});
+
+test('unavailable Current cells allow dashes or lone narrative but reject sibling numeric cells (ADV14-2)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const row = (header, cells) => {
+    const cols = header.split('|').length - 2;
+    return `${header}\n|${'---|'.repeat(cols)}\n| ${cells.join(' | ')} |`;
+  };
+  const comparisonHeader = '| Dimension | Current | Previous | Change | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const withPreviousNumeric = runCheck(
+    append(row(comparisonHeader, ['Policy stance', 'unavailable', '4.75', '-0.25', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'])),
+  );
+  assert.equal(withPreviousNumeric.status, 1, 'unavailable Current with numeric Previous/Change fails');
+  assert.match(withPreviousNumeric.stdout, /bare-figure|unavailable/);
+
+  const figureBase = (header, cells) => append(row(header, cells));
+  const baseRate = runCheck(
+    figureBase(
+      '| Figure | Value | Current | Base rate | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['S&P 500', '—', 'unavailable', '50%', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'],
+    ),
+  );
+  assert.equal(baseRate.status, 1, 'unavailable Current with Base rate 50% fails');
+  assert.match(baseRate.stdout, /bare-figure \(unavailable\)/);
+
+  const reading = runCheck(
+    figureBase(
+      '| Figure | Value | Current | Reading | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['S&P 500', '—', 'unavailable', '5', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'],
+    ),
+  );
+  assert.equal(reading.status, 1, 'unavailable Current with Reading 5 fails');
+  assert.match(reading.stdout, /bare-figure \(unavailable\)/);
+
+  assertAccepted(
+    runCheck(
+      append(row(comparisonHeader, ['Policy stance', 'unavailable', '—', '—', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'])),
+    ),
+    'unavailable Current with all other cells dash and valid attribution passes',
+  );
+
+  const previousBanana = runCheck(
+    append(row(comparisonHeader, ['Policy stance', 'unavailable', 'banana', '-0.25', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'])),
+  );
+  assert.equal(previousBanana.status, 1, 'unavailable Current with Previous banana fails');
+  assert.match(previousBanana.stdout, /bare-figure \(value\)/);
+});
+
+test('metric/reading/measure/series value-optional tables validate comparison columns (ADV14-3)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const row = (header, cells) => {
+    const cols = header.split('|').length - 2;
+    return `${header}\n|${'---|'.repeat(cols)}\n| ${cells.join(' | ')} |`;
+  };
+  const attributed = [
+    'Example Market Data',
+    '2026-12-09 15:00',
+    '2026-12-09 15:00',
+  ];
+  const cases = [
+    [
+      'Metric|Current|Direction Current banana',
+      '| Metric | Current | Direction | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['Policy stance', 'banana', 'up', ...attributed],
+    ],
+    [
+      'Metric|Previous|Regime label Previous banana',
+      '| Metric | Previous | Regime label | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['Policy stance', 'banana', 'neutral', ...attributed],
+    ],
+    [
+      'Reading|Change|Shifted Change banana',
+      '| Reading | Change | Shifted | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['Policy stance', 'banana', 'no', ...attributed],
+    ],
+    [
+      'Measure|Delta|Direction Delta banana',
+      '| Measure | Delta | Direction | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['Policy stance', 'banana', 'up', ...attributed],
+    ],
+    [
+      'Series|Current|Direction Current banana',
+      '| Series | Current | Direction | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      ['S&P 500', 'banana', 'up', ...attributed],
+    ],
+  ];
+  for (const [label, header, cells] of cases) {
+    const result = runCheck(append(row(header, cells)));
+    assert.equal(result.status, 1, `${label}: fails`);
+    assert.match(result.stdout, /bare-figure \(value\)/, `${label}: reports value`);
+  }
+
+  const noAttribution = runCheck(
+    append('| Metric | Current | Direction |\n|---|---|---|\n| Policy stance | banana | up |'),
+  );
+  assert.equal(noAttribution.status, 1, 'no-attribution Metric Current banana fails');
+  assert.match(noAttribution.stdout, /bare-figure \(missing-attribution-columns\)/);
+  assert.match(noAttribution.stdout, /bare-figure \(value\)/);
+
+  assertAccepted(
+    runCheck(append(row('| Metric | Current | Direction | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |', ['Policy stance', '4.5', 'up', ...attributed]))),
+    'a valid Metric|Current|Direction table passes',
+  );
   assertAccepted(runCheck(sample), 'the ordinary sample is unchanged');
 });

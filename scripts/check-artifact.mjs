@@ -670,17 +670,23 @@ function checkFigures(lines) {
     ) {
       continue;
     }
-    const validateComparisonCells =
-      comparisonColumns.length > 0 && (hasValueColumn || hasComparisonShape);
+    const validateComparisonCells = comparisonColumns.length > 0;
     const comparisonCellValid = (index, trimmed) => {
       if (trimmed === '' || /^[—–-]+$/.test(trimmed)) return true;
       const percentNumeric = trimmed.endsWith('%') && isNumericText(trimmed.slice(0, -1).trim());
       if (isNumericText(trimmed) || percentNumeric) return true;
       const header = headerCells[index] ?? '';
-      if (/^current(?:\b|\s|\(|%|$)/i.test(header) && trimmed.toLowerCase() === 'unavailable') {
-        return true;
-      }
       if (/^previous(?:\b|\s|\(|%|$)/i.test(header) && parsePreviousCell(trimmed)) return true;
+      return false;
+    };
+    const comparisonCellsBad = () => {
+      for (const line of block.slice(2)) {
+        const cells = cellsOf(line);
+        if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
+        for (const index of comparisonColumns) {
+          if (!comparisonCellValid(index, String(cells[index] ?? '').trim())) return true;
+        }
+      }
       return false;
     };
     const hasComparisonContent = rows.some((line) => {
@@ -711,21 +717,7 @@ function checkFigures(lines) {
         if (!hasAttribution) {
           if (hasOtherFigureColumns || hasNumericCell || hasComparisonContent) {
             problems.push('bare-figure (missing-attribution-columns)');
-            if (hasComparisonContent) {
-              let comparisonValueBad = false;
-              for (const line of block.slice(2)) {
-                const cells = cellsOf(line);
-                if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
-                for (const index of comparisonColumns) {
-                  if (!comparisonCellValid(index, String(cells[index] ?? '').trim())) {
-                    comparisonValueBad = true;
-                    break;
-                  }
-                }
-                if (comparisonValueBad) break;
-              }
-              if (comparisonValueBad) problems.push('bare-figure (value)');
-            }
+            if (comparisonCellsBad()) problems.push('bare-figure (value)');
           }
           continue;
         }
@@ -736,6 +728,7 @@ function checkFigures(lines) {
       }
     } else if (!hasAttribution) {
       problems.push('bare-figure (missing-attribution-columns)');
+      if (comparisonCellsBad()) problems.push('bare-figure (value)');
       continue;
     }
     const attributionColumns = [...new Set([...sourceColumns, ...publishedColumns, ...asOfColumns])];
@@ -785,20 +778,53 @@ function checkFigures(lines) {
         }
         continue;
       }
-      // A comparison-table row whose Current cell is the weekly `unavailable`
-      // marker and whose every other non-label cell is dash/blank passes (the
-      // weekly gate enforces the unavailable-row shape separately).
-      const currentUnavailableAt = comparisonColumns.find(
-        (index) =>
-          /^current(?:\b|\s|\(|%|$)/i.test(headerCells[index] ?? '') &&
-          cellText(index).toLowerCase() === 'unavailable',
+      // Whenever any comparison cell is the `unavailable` marker, every other
+      // non-label/non-Status cell must be dash/blank (the weekly unavailable
+      // row passes); otherwise non-dash comparison → (value), non-dash
+      // value/unit/extra → (unavailable), non-dash attribution → matching rule.
+      const unavailableComparisonAt = comparisonColumns.find(
+        (index) => cellText(index).toLowerCase() === 'unavailable',
       );
-      if (
-        currentUnavailableAt !== undefined &&
-        unavailableCheckColumns.every(
-          (index) => index === currentUnavailableAt || blankOrDash(index),
-        )
-      ) {
+      if (unavailableComparisonAt !== undefined) {
+        const otherCells = unavailableCheckColumns.filter(
+          (index) =>
+            index !== unavailableComparisonAt && !attributionColumns.includes(index),
+        );
+        const otherComparisonBad = otherCells
+          .filter((index) => comparisonColumns.includes(index))
+          .some((index) => !blankOrDash(index));
+        const otherNonComparisonBad = otherCells
+          .filter((index) => !comparisonColumns.includes(index))
+          .some((index) => !blankOrDash(index));
+        if (otherComparisonBad) problems.push('bare-figure (value)');
+        if (otherNonComparisonBad) problems.push('bare-figure (unavailable)');
+        // Attribution is validated normally; a fully dash/blank attribution
+        // set is allowed (the weekly unavailable row), and valid attribution
+        // is allowed beside the unavailable Current marker.
+        const attributionAllBlankOrDash = attributionColumns.every((index) =>
+          blankOrDash(index),
+        );
+        if (!attributionAllBlankOrDash) {
+          for (const [columns, name] of [
+            [sourceColumns, 'source'],
+            [publishedColumns, 'published'],
+            [asOfColumns, 'as of'],
+          ]) {
+            for (const index of columns) {
+              const cell = cells[index] ?? '';
+              const invalid =
+                name === 'source'
+                  ? isPlaceholderSource(cell)
+                  : isBlankAttribution(cell) ||
+                    isPlaceholderSource(cell) ||
+                    !isTimestampCell(String(cell).trim());
+              if (invalid) {
+                problems.push(`bare-figure (${name})`);
+                break;
+              }
+            }
+          }
+        }
         continue;
       }
       // Every non-unavailable figure row is validated. A fully dash/blank row
