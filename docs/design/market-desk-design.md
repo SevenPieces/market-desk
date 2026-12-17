@@ -110,7 +110,7 @@ FR-20. The first run, and any run after an absence of more than thirty days, sha
 
 **Practice**
 
-FR-21. A claim is accepted when it states the proposition, a settling source that can be consulted without breaking access terms, the resolution time, the confidence, the reader's reasoning written at claim time, and a falsifier. A claim whose outcome is already announced, or whose stated probability exceeds ninety-five per cent, is refused. A claim concerns a public event that a stated source can settle - a data release, a policy decision, a market level or a company result. Incomplete claims are drafts and are not scored. Where no scored claim is intended, the system shall, when the reader offers one, record an unscored reasoning entry - a view and the reasoning behind it - clearly distinguished from a scored forecast and never counted in calibration. Before resolution a claim may be superseded; the original remains and only the latest version is scored. Contradictory claims may coexist, are scored separately and are surfaced at the next weekly or quarterly review.
+FR-21. A claim is accepted when it states the proposition, a settling source that can be consulted without breaking access terms, the resolution time, the confidence, the reader's reasoning written at claim time, and a falsifier. The confidence is a probability from 0 to 0.95 inclusive; it is stored as that probability and rendered in artifacts as a whole per cent. A claim whose outcome is already announced, or whose stated probability exceeds ninety-five per cent, is refused. A claim concerns a public event that a stated source can settle - a data release, a policy decision, a market level or a company result. Incomplete claims are drafts and are not scored. Where no scored claim is intended, the system shall, when the reader offers one, record an unscored reasoning entry - a view and the reasoning behind it - clearly distinguished from a scored forecast and never counted in calibration. Before resolution a claim may be superseded; the original remains and only the latest version is scored. Contradictory claims may coexist, are scored separately and are surfaced at the next weekly or quarterly review.
 
 FR-22. Due claims are settled automatically at the start of every run against the named source, with the evidence retained. A revised figure settles on the revised figure, and the revision and the version used are recorded as an amendment; a post-settlement revision re-settles the claim against the revised figure, with the original kept as an amendment record. An unavailable source voids the claim under the thirty-day rule, and so is a source that published but whose figure cannot be read; ambiguity or conflicting sources are recorded as an open outcome with a stated reason, excluded from calibration until resolved and never resolved silently; a source that has not published within thirty days voids the claim, which is recorded as void and excluded from calibration. The reader may dispute with evidence; the claim is re-settled if the source confirms, otherwise voided after thirty days. A dispute is recorded with its own kept record, marks the claim disputed and excludes it from calibration until it is resolved. A source that publishes after the void does not reopen the claim; a new claim may be recorded. An open outcome not resolved within thirty days of the run in which it was opened is voided, and the reason is recorded. A settled claim's source is read again only when a revision is reported by the source or by the reader.
 
@@ -136,9 +136,9 @@ FR-31. On a day when no item clears the bar, the artifact reports the tape and s
 
 FR-32. Coverage is the seven domains in 9.8, fixed for this revision; adding a domain is a scope change that requires a design revision.
 
-FR-33. Catch-up covers the time since the last completion, capped at 72 hours for the daily, four weeks for the weekly, three months for the monthly, two quarters for the quarterly and two years for the yearly; beyond the cap the uncovered period is stated, and a run that reaches the cap completes, advances its completion marker to the covered end, and records the uncovered period as a stated gap.
+FR-33. Catch-up covers the time since the last completion - on a first run, from the start of the cadence's current calendar unit - capped at 72 hours for the daily, four weeks for the weekly, three months for the monthly, two quarters for the quarterly and two years for the yearly; beyond the cap the uncovered period is stated, and a run that reaches the cap completes, advances its completion marker to the covered end, and records the uncovered period as a stated gap.
 
-FR-34. A cadence begins when the reader asks for it rather than on a fixed schedule; the daily run is typically taken before the working day begins. A cadence is due when it has not completed in its current period: daily today, weekly within seven days, monthly within the calendar month, quarterly within thirteen weeks, yearly within twelve months. On opening, the system states which cadences are due; nothing is pushed. When several are due they run daily, weekly, monthly, quarterly, yearly, in one session.
+FR-34. A cadence begins when the reader asks for it rather than on a fixed schedule; the daily run is typically taken before the working day begins. A cadence is due when its current calendar unit has no completed run: for the daily the calendar day, for the weekly the ISO week (Monday 00:00 to the next Monday 00:00), for the monthly the calendar month, for the quarterly the calendar quarter (starting 1 January, 1 April, 1 July or 1 October), and for the yearly the calendar year; the current unit is the one containing the run date, and every unit boundary is midnight in the declared time zone. On opening, the system states which cadences are due; nothing is pushed. When several are due they run daily, weekly, monthly, quarterly, yearly, in one session.
 
 FR-35. The reader may defer any concept except one that a pending concept depends on, recording a reason; a deferred concept is deprioritised, is not counted as demonstrated, and is re-offered at the next monthly cadence with the original reason shown. A concept that a pending concept depends on cannot be deferred: the prerequisite must be attempted first. If a dependent concept becomes pending after a deferral, the deferral is suspended and the prerequisite is re-offered at the next run. The reader may claim prior knowledge only as FR-20 allows.
 
@@ -210,7 +210,7 @@ Claims are the centre of practice: proposition, consultable source, resolution t
 
 ### 9.5 Records and outputs
 
-A run's period runs from the previous completion marker, or from the point where an interrupted run stopped, to the run's end; the first run's period begins at first use. A catch-up cap truncates the window from its start, keeping the most recent part. The completion marker advances only when a run completes. Records are the durable memory and the only input to longer cadences, except forward-looking public data and public historical material, both cited and dated as read. Rendered artifacts are outputs. A correction never overwrites a record.
+A run's period runs from the previous completion marker, or from the point where an interrupted run stopped, to the run's end; a first run, having no previous completion marker, begins at the start of the cadence's current calendar unit. A catch-up cap truncates the window from its start, keeping the most recent part. The completion marker advances only when a run completes. Records are the durable memory and the only input to longer cadences, except forward-looking public data and public historical material, both cited and dated as read. Rendered artifacts are outputs. A correction never overwrites a record.
 
 ### 9.6 Triggers and boundaries
 
@@ -254,6 +254,7 @@ Each cadence has a completion marker and the catch-up windows of FR-33. Cadences
 | Dispute timeout | 30 days after raised |
 | Diagnostic repeat | After 30 days' absence |
 | Catch-up caps | Daily 72 hours; weekly 4 weeks; monthly 3 months; quarterly 2 quarters; yearly 2 years |
+| Calendar units | In the declared time zone: the day is 00:00 to the next 00:00; the week is the ISO week, Monday 00:00 to the next Monday 00:00; the month is the 1st to the next 1st; the quarter starts 1 January, 1 April, 1 July or 1 October; the year is 1 January to the next 1 January; a cadence's current unit is the one containing the run date. |
 | Policy surprise | A decision or official communication differing from the published consensus, or from the last stated guidance where none exists |
 | Calendar | Federal Reserve, US Bureau of Labor Statistics, ECB, Eurostat, PBoC, NBS of China, Bank of Japan |
 
@@ -386,6 +387,7 @@ S-4. Conflicting reports are shown side by side rather than resolved silently.
 - **Brier score.** The mean squared difference between stated probabilities and outcomes; lower is better.
 - **Cadence.** One of the five periodic runs.
 - **Calendar source.** The public release calendar named in D-4 and listed in 9.8, which supplies scheduled releases and their impact ratings.
+- **Calendar unit.** For a cadence, the calendar day, ISO week (Monday 00:00 to the next Monday 00:00), calendar month, calendar quarter (starting 1 January, 1 April, 1 July or 1 October) or calendar year, in the declared time zone, containing the run date.
 - **Calibration.** The correspondence between stated confidence and observed hit rate.
 - **Channel.** The transmission path through which a change reaches prices, costs or activity.
 - **Claim.** A recorded forecast about a public event, with source, resolution time, confidence, reasoning and falsifier.
@@ -396,7 +398,7 @@ S-4. Conflicting reports are shown side by side rather than resolved silently.
 - **Deferred.** A concept set aside with a reason, re-offered monthly.
 - **Demonstrated.** A concept passed twice on separate days, or by prior-knowledge test, or by diagnostic.
 - **Driver.** A mechanism in the spine whose change moves the proxy set.
-- **Due.** A cadence is due when it has not completed in its current period, as FR-34 defines.
+- **Due.** A cadence is due when its current calendar unit has no completed run, as FR-34 defines.
 - **Evidence snapshot.** Retained public source material used to settle a claim.
 - **Expected decision.** A scheduled decision by a named body, drawn from the calendar in D-4.
 - **Explain-back.** The reader's short written explanation of a mechanism, compared by the system with the stated mechanism.
@@ -428,7 +430,7 @@ S-4. Conflicting reports are shown side by side rather than resolved silently.
 - **Retry.** A queued revisit of a concept whose explanation was incomplete (FR-17) or whose quarterly re-check failed (FR-19).
 - **Review.** The next weekly or quarterly artifact that contains a review section.
 - **Run.** One execution of one cadence.
-- **Run's period.** For a cadence, the window between the last completion marker and the run's own end, capped by FR-33.
+- **Run's period.** For a cadence, the window from the last completion marker (or, on a first run, from the start of the cadence's current calendar unit, or from the point where an interrupted run stopped) to the run's own end, capped by FR-33.
 - **Settlement.** Resolving a due claim against its named source.
 - **Significance bar.** A market move beyond its normal range, a rule or budget change, or a dependency of another item.
 - **System expectation.** A stated expectation formed by the system from recorded observations, with basis and as-of time.
@@ -436,7 +438,7 @@ S-4. Conflicting reports are shown side by side rather than resolved silently.
 - **Transmission.** The process by which a change in one variable reaches another through the channel.
 - **Concept.** A named mechanism in the spine with its statement and prerequisites; the unit of learning.
 - **Amendment record.** The record of a settlement changed by a source revision.
-- **Practice exposure.** The count of distinct tape instruments the reader explained in the period.
+- **Practice exposure.** Explained items read plus explanations attempted in the period, never measured by money; the distinct tape instruments among the explained items are reported alongside as a component, not as a replacement.
 
 ## Appendix A. Parameters and thresholds (normative)
 
@@ -508,7 +510,7 @@ This appendix carries the operational parameters and data-source decisions this 
 ### A.8 Resolved defaults
 
 - Coverage: the daily artifact carries at most five items; the weekly account covers every bar item of the week; the monthly and quarterly artifacts aggregate and never re-list daily items; no cadence repeats another's content.
-- Nothing due means no cadence has an open period for the current date. A cadence's current period is the period of its nominal length ending at the run date - the day, the week, the calendar month, the calendar quarter or the calendar year - and a cadence with no completed run in that period is due.
+- Nothing due means every cadence has a completed run in its current calendar unit. A cadence's current calendar unit is the calendar day, the ISO week (Monday 00:00 to the next Monday 00:00), the calendar month, the calendar quarter or the calendar year containing the run date, with every boundary at midnight in the declared time zone; a cadence with no completed run in that unit is due.
 - Retention: records stay on the reader's device indefinitely; nothing is stored off-device; personal financial data is excluded; deleting a rendered artifact does not delete records.
 - Cost: free sources are tried first; paid sources only where C-9 permits; the quarterly budget review decides renewals; a lapse is handled as in A.2.
 - Calibration: bands and minima are those of A.3; disputed claims are excluded until resolved; samples below the minimum are reported as insufficient.
