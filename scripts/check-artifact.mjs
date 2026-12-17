@@ -552,9 +552,10 @@ function checkFigures(lines) {
       });
       return indices;
     };
-    // Fallback substring terms only apply when no exact/suffix canonical
-    // column exists; they include the canonical name and common attribution
-    // aliases so decoy/legacy headers cannot hide the real attribution column.
+    // Column collection always unions the exact canonical column, every
+    // parenthetical-suffix match and every fallback alias match (deduped, exact
+    // canonical first so it is preferred for per-row value/status checks); a
+    // decoy/alias column can never hide a bad canonical column or vice versa.
     const FALLBACK_TERMS = {
       source: ['source'],
       published: ['published', 'publication'],
@@ -563,21 +564,22 @@ function checkFigures(lines) {
       unit: ['unit'],
     };
     const columnsFor = (canonical, pattern) => {
-      const exact = exactColumn(canonical);
-      if (exact >= 0) {
-        const all = matchingColumns(pattern);
-        if (!all.includes(exact)) all.unshift(exact);
-        return all;
-      }
-      const matched = matchingColumns(pattern);
-      if (matched.length > 0) return matched;
+      const indices = [];
+      const add = (index) => {
+        if (index >= 0 && !indices.includes(index)) indices.push(index);
+      };
+      add(exactColumn(canonical));
+      matchingColumns(pattern).forEach(add);
       const terms = FALLBACK_TERMS[canonical] ?? [canonical];
-      const fallbackMatches = [];
       headerCells.forEach((cell, index) => {
-        const lower = cell.toLowerCase();
-        if (terms.some((term) => lower.includes(term))) fallbackMatches.push(index);
+        // Alias fallback matches the header outside any parenthetical context,
+        // so a context column like "Prior close (source, as of)" or
+        // "Normal-range bar (series, source, as of)" is not mistaken for a
+        // Source/As-of attribution column.
+        const lower = cell.replace(/\([^)]*\)/g, ' ').toLowerCase();
+        if (terms.some((term) => lower.includes(term))) add(index);
       });
-      return fallbackMatches;
+      return indices;
     };
     // Status is resolved from the exact canonical header first, else a
     // parenthetical suffix (Status (note)/(derived)); a decoy "Status note"

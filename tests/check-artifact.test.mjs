@@ -2302,3 +2302,93 @@ test('figure-table alias columns keep the real Source/Published/As of/Value chec
   );
   assertAccepted(runCheck(sourceUrlOnly), 'a Source URL-only valid table still passes');
 });
+
+test('every source-like, date-like and value-like figure column is validated while all-valid alias tables pass (all figure columns)', () => {
+  const sample = dailySample();
+  const figureHeader = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const figureSep = '|---|---|---|---|---|';
+  const figureRow = '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  const block = `${figureHeader}\n${figureSep}\n${figureRow}`;
+  assert.ok(sample.includes(block), 'the figure table block exists');
+  const withTable = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+  const failsWith = (label, header, row, pattern) => {
+    const result = runCheck(withTable(header, row));
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, pattern, `${label}: reports the expected rule`);
+  };
+
+  failsWith(
+    'Source (note) valid + Primary source N/A',
+    '| Figure | Value | Source (note) | Primary source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | note ok | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    /bare-figure \(source\)/,
+  );
+  failsWith(
+    'exact Source valid + Primary source N/A',
+    '| Figure | Value | Source | Primary source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | Example Market Data | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    /bare-figure \(source\)/,
+  );
+  failsWith(
+    'exact Source valid + Source URL N/A',
+    '| Figure | Value | Source | Source URL | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | Example Market Data | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    /bare-figure \(source\)/,
+  );
+  failsWith(
+    'Published (note) text + Publication date blank',
+    '| Figure | Value | Source | Published (note) | Publication date | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | Example Market Data | note text |  | 2026-12-09 15:00 |',
+    /bare-figure \(published\)/,
+  );
+  failsWith(
+    'exact Published valid + Publication blank',
+    '| Figure | Value | Source | Published | Publication | As of (Asia/Shanghai) |',
+    '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 |  | 2026-12-09 15:00 |',
+    /bare-figure \(published\)/i,
+  );
+  failsWith(
+    'As of (note) text + Timestamp blank',
+    '| Figure | Value | Source | Published (Asia/Shanghai) | As of (note) | Timestamp |',
+    '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | note text |  |',
+    /bare-figure \(as of\)/,
+  );
+  failsWith(
+    'exact As of valid + Timestamp blank',
+    '| Figure | Value | Source | Published (Asia/Shanghai) | As of | Timestamp |',
+    '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |  |',
+    /bare-figure \(as of\)/i,
+  );
+  failsWith(
+    'Value (note) dash + Value dash + Amount 4.2 unavailable',
+    '| Figure | Value (note) | Value | Amount | Status | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | — | — | 4.2 | unavailable | — | — | — |',
+    /bare-figure \(source\)/,
+  );
+
+  assertAccepted(
+    runCheck(withTable(
+      '| Figure | Value | Amount | Status | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | 4.2 | 4.3 | ok | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    )),
+    'Value + Amount both valid passes',
+  );
+  assertAccepted(
+    runCheck(withTable(
+      '| Figure | Value | Source | Source URL | Published (Asia/Shanghai) | Publication date | As of (Asia/Shanghai) | Timestamp |',
+      '| S&P 500 | 5123.45 | Example Market Data | https://ok.example/data | 2026-12-09 15:00 | 2026-12-09 14:00 | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    )),
+    'all-valid suffix columns pass',
+  );
+  assertAccepted(
+    runCheck(withTable(
+      '| Figure | Value | Primary source | Source URL | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+      '| S&P 500 | 5123.45 | Example Market Data | https://ok.example/data | 2026-12-09 15:00 | 2026-12-09 15:00 |',
+    )),
+    'all-valid alias-both tables pass',
+  );
+  assertAccepted(runCheck(sample), 'the standard valid table passes');
+});
