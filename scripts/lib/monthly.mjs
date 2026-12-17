@@ -34,6 +34,27 @@ const REGIME_DIMENSIONS = Object.freeze([
   Object.freeze({ dimension: 'Credit', key: 'credit' }),
 ]);
 
+/** A bounded, exception-safe rendering of a caller value for error messages. */
+function boundedValue(value, limit = 40) {
+  let text;
+  if (typeof value === 'string') text = value;
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = undefined;
+    }
+    if (text === undefined) {
+      try {
+        text = String(value);
+      } catch {
+        text = '[unprintable]';
+      }
+    }
+  }
+  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
+}
+
 function round(value, places = 6) {
   const factor = 10 ** places;
   return Math.round(value * factor) / factor;
@@ -53,7 +74,7 @@ function safeMonthKey(iso) {
 
 function parseMonth(month) {
   const match = MONTH_PATTERN.exec(String(month));
-  if (!match) throw new TypeError(`invalid month: ${String(month)}`);
+  if (!match) throw new TypeError(`invalid month: ${boundedValue(month)}`);
   return { year: Number(match[1]), monthIndex: Number(match[2]) };
 }
 
@@ -163,7 +184,7 @@ function monthOverMonth({ tape, monthKey }) {
       direction = change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
     }
     if (Number.isFinite(row.value) || Number.isFinite(previousValue)) {
-      requireFigureAttribution(`month-over-month ${row.instrument}`, row);
+      requireFigureAttribution(`month-over-month ${boundedValue(row.instrument)}`, row);
     }
     return Object.freeze({
       instrument: row.instrument,

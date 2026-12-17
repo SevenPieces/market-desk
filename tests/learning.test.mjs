@@ -1209,3 +1209,64 @@ test('the quarterly recheck of an unadmitted concept reports it and changes no s
   assert.equal(admitted.reopened, false);
   assert.equal(admitted.retry, null);
 });
+
+
+test('learning order validation errors stay bounded for a long conceptOrder (D5)', () => {
+  const longString = 'x'.repeat(5000);
+  const longObject = { toString: () => 'y'.repeat(5000) };
+  const calls = [
+    ['retryPlan', (bad) => LEARNING.retryPlan({ conceptOrder: bad, now: NOW })],
+    [
+      'assessDemonstration',
+      (bad) => LEARNING.assessDemonstration({ conceptOrder: bad, explanations: [] }),
+    ],
+    [
+      'quarterlyRecheck',
+      (bad) =>
+        LEARNING.quarterlyRecheck({
+          conceptOrder: bad,
+          route: 'two_explanations',
+          passed: true,
+          at: '2027-04-01T10:00:00+08:00',
+          concepts: [],
+        }),
+    ],
+    [
+      'priorKnowledgeTest claimedOrder',
+      (bad) =>
+        LEARNING.priorKnowledgeTest({
+          claimedOrder: bad,
+          nextOrder: 2,
+          attempts: 0,
+          passed: true,
+          now: NOW,
+        }),
+    ],
+    [
+      'priorKnowledgeTest nextOrder',
+      (bad) =>
+        LEARNING.priorKnowledgeTest({
+          claimedOrder: 2,
+          nextOrder: bad,
+          attempts: 0,
+          passed: true,
+          now: NOW,
+        }),
+    ],
+  ];
+  for (const bad of [longString, longObject]) {
+    for (const [label, call] of calls) {
+      assert.throws(
+        () => call(bad),
+        (error) => {
+          assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+          const message = String(error.message);
+          assert.ok(message.length <= 250, `${label}: bounded message (saw ${message.length} chars)`);
+          assert.ok(!/x{64,}/.test(message), `${label}: the long string payload is not echoed`);
+          assert.ok(!/y{64,}/.test(message), `${label}: the long toString payload is not echoed`);
+          return true;
+        },
+      );
+    }
+  }
+});

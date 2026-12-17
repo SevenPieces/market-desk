@@ -881,3 +881,29 @@ test('a missing or empty reader model revision is refused before any record is p
     'the valid revision is still among the artifact records',
   );
 });
+
+
+test('monthly attribution errors stay bounded for a long instrument name (D3)', () => {
+  for (const instrument of [
+    'S&P 500 ' + 'x'.repeat(5000),
+    { toString: () => 'S&P 500 ' + 'y'.repeat(5000) },
+  ]) {
+    assert.throws(
+      () =>
+        artifact({
+          tape: {
+            current: [{ instrument, value: 5123.45, driver: 'Asset prices' }],
+            previous: [{ instrument, value: 5090 }],
+          },
+        }),
+      (error) => {
+        assert.ok(error instanceof TypeError, 'a monthly attribution error is a TypeError');
+        const message = String(error.message);
+        assert.ok(message.length <= 250, `monthly attribution message bounded (saw ${message.length} chars)`);
+        assert.ok(!/x{64,}/.test(message), 'the long string payload is not echoed');
+        assert.ok(!/y{64,}/.test(message), 'the long toString payload is not echoed');
+        return true;
+      },
+    );
+  }
+});

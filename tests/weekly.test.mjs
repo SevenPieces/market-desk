@@ -852,3 +852,102 @@ test('the weekly comparison shows the series and the bar source and as-of with t
     assert.ok(text.includes('5123.45'), `${label} shows the figure`);
   }
 });
+
+
+test('weekly comparison validation errors stay bounded for a long instrument name (D3)', () => {
+  const base = {
+    value: 5123.45,
+    driver: 'Asset prices',
+    series: 'Example Market Data S&P 500 daily closes',
+    dailyChanges: [30, 5],
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+  };
+  const longString = 'S&P 500 ' + 'x'.repeat(5000);
+  const longObject = { toString: () => 'S&P 500 ' + 'y'.repeat(5000) };
+  const cases = [
+    ['missing dailyChanges', (row) => delete row.dailyChanges],
+    ['missing series', (row) => delete row.series],
+    ['missing normalRangeSource', (row) => delete row.normalRangeSource],
+    ['missing source attribution', (row) => delete row.source],
+  ];
+
+  for (const instrument of [longString, longObject]) {
+    for (const [label, mutate] of cases) {
+      const row = { ...base, instrument };
+      mutate(row);
+      const run = () =>
+        artifact({
+          tape: { current: [row], previous: [{ instrument, value: 5090 }] },
+        });
+      assert.throws(run, (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.ok(message.length <= 250, `${label}: message bounded (saw ${message.length} chars)`);
+        assert.ok(!/x{64,}/.test(message), `${label}: the long string payload is not echoed`);
+        assert.ok(!/y{64,}/.test(message), `${label}: the long toString payload is not echoed`);
+        return true;
+      });
+    }
+  }
+
+  // A normal instrument is still named in its error message.
+  const normalRow = { ...base, instrument: 'S&P 500' };
+  delete normalRow.dailyChanges;
+  assert.throws(
+    () =>
+      artifact({
+        tape: { current: [normalRow], previous: [{ instrument: 'S&P 500', value: 5090 }] },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError);
+      assert.match(String(error.message), /S&P 500/, 'a normal instrument is still named');
+      return true;
+    },
+  );
+});
+
+test('the static gate rejects an old nine-column weekly comparison header and accepts the eleven-column form (NEW-1)', () => {
+  const rendered = renderArtifact(artifact());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-header-'));
+  const check = (markdown) => {
+    const file = path.join(dir, 'weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    const fresh = check(rendered.markdown);
+    assert.equal(
+      fresh.status,
+      0,
+      `the eleven-column weekly comparison passes the gate:\n${fresh.stdout}${fresh.stderr}`,
+    );
+
+    const dropColumns = (line) => {
+      const cells = line.split('|').slice(1, -1);
+      return `|${cells.filter((_, index) => index !== 5 && index !== 6).join('|')}|`;
+    };
+    const lines = rendered.markdown.split('\n');
+    const headerAt = lines.findIndex((line) =>
+      /^\| Instrument \| Previous \| Current \| Change \| Direction \| Series \| Normal-range bar \|/.test(line),
+    );
+    assert.ok(headerAt >= 0, 'the rendered comparison header is the eleven-column form');
+    lines[headerAt] =
+      '| Instrument | Previous | Current | Change | Direction | Driver | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+    lines[headerAt + 1] = dropColumns(lines[headerAt + 1]);
+    for (let index = headerAt + 2; index < lines.length && lines[index].startsWith('|'); index += 1) {
+      lines[index] = dropColumns(lines[index]);
+    }
+
+    const old = check(lines.join('\n'));
+    assert.equal(old.status, 1, `the old nine-column header fails the gate:\n${old.stdout}${old.stderr}`);
+    assert.match(old.stdout, /FAIL/);
+    assert.match(old.stdout, /(weekly|comparison|header)/i, 'the gate reports a weekly comparison header rule');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

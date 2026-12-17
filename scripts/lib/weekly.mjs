@@ -37,6 +37,27 @@ const DEEP_TREATMENT_PARTS = Object.freeze([
   'falsifier',
 ]);
 
+/** A bounded, exception-safe rendering of a caller value for error messages. */
+function boundedValue(value, limit = 40) {
+  let text;
+  if (typeof value === 'string') text = value;
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = undefined;
+    }
+    if (text === undefined) {
+      try {
+        text = String(value);
+      } catch {
+        text = '[unprintable]';
+      }
+    }
+  }
+  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
+}
+
 function round(value, places = 6) {
   const factor = 10 ** places;
   return Math.round(value * factor) / factor;
@@ -182,23 +203,23 @@ function comparisonSection({ tape, week, previousWeek }) {
         row.dailyChanges.some((value) => typeof value !== 'number' || !Number.isFinite(value))
       ) {
         throw new TypeError(
-          `weekly comparison ${row.instrument}: dailyChanges must be an array of finite numbers`,
+          `weekly comparison ${boundedValue(row.instrument)}: dailyChanges must be an array of finite numbers`,
         );
       }
       if (typeof row.series !== 'string' || row.series.trim().length === 0) {
-        throw new TypeError(`weekly comparison ${row.instrument}: series must be non-empty text`);
+        throw new TypeError(`weekly comparison ${boundedValue(row.instrument)}: series must be non-empty text`);
       }
       if (typeof rawRange !== 'number' || !Number.isFinite(rawRange)) {
-        throw new TypeError(`weekly comparison ${row.instrument}: normalRange must be a finite number`);
+        throw new TypeError(`weekly comparison ${boundedValue(row.instrument)}: normalRange must be a finite number`);
       }
       if (typeof row.normalRangeSource !== 'string' || row.normalRangeSource.trim().length === 0) {
         throw new TypeError(
-          `weekly comparison ${row.instrument}: normalRangeSource must be non-empty text`,
+          `weekly comparison ${boundedValue(row.instrument)}: normalRangeSource must be non-empty text`,
         );
       }
       if (typeof row.normalRangeAsOf !== 'string' || row.normalRangeAsOf.trim().length === 0) {
         throw new TypeError(
-          `weekly comparison ${row.instrument}: normalRangeAsOf must be non-empty text`,
+          `weekly comparison ${boundedValue(row.instrument)}: normalRangeAsOf must be non-empty text`,
         );
       }
       dailyChanges = row.dailyChanges;
@@ -208,7 +229,7 @@ function comparisonSection({ tape, week, previousWeek }) {
         row.dailyChanges.some((value) => typeof value !== 'number' || !Number.isFinite(value))
       ) {
         throw new TypeError(
-          `weekly comparison ${row.instrument}: dailyChanges must be an array of finite numbers`,
+          `weekly comparison ${boundedValue(row.instrument)}: dailyChanges must be an array of finite numbers`,
         );
       }
       dailyChanges = row.dailyChanges;
@@ -217,7 +238,7 @@ function comparisonSection({ tape, week, previousWeek }) {
     const moved =
       normalRange !== null && dailyChanges.some((dailyChange) => qualifies(dailyChange, normalRange));
     if (Number.isFinite(currentValue) || Number.isFinite(previousValue)) {
-      requireFigureAttribution(`week-over-week ${row.instrument}`, row);
+      requireFigureAttribution(`week-over-week ${boundedValue(row.instrument)}`, row);
     }
     return Object.freeze({
       instrument: row.instrument,

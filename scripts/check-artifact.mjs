@@ -660,6 +660,28 @@ function checkDailyStructure(lines, cadence, sections) {
   return problems;
 }
 
+/** The weekly comparison must carry the named series and the normal-range bar columns. */
+function checkWeeklyComparison(cadence, sections) {
+  const problems = [];
+  if (cadence !== 'weekly') return problems;
+  const section = sections.get('Week-over-week comparison') ?? '';
+  const table = tableBlocks(section.split('\n')).find(
+    (block) => block.length >= 2 && headerIndex(cellsOf(block[0]), 'instrument') >= 0,
+  );
+  if (table === undefined) {
+    problems.push('weekly-comparison-table');
+    return problems;
+  }
+  const header = cellsOf(table[0]).map((cell) => cell.trim());
+  const missing = [];
+  if (!header.some((cell) => /\bseries\b/i.test(cell))) missing.push('Series');
+  if (!header.some((cell) => /\bnormal-range\s+bar\b/i.test(cell))) missing.push('Normal-range bar');
+  if (missing.length > 0) {
+    problems.push(`weekly-comparison-header (missing ${missing.join(', ')})`);
+  }
+  return problems;
+}
+
 function checkArtifact(text) {
   const lines = text.split('\n');
   const { problems: headerProblems, correctionDue, cadence } = checkHeader(lines);
@@ -671,6 +693,7 @@ function checkArtifact(text) {
     ...sectionProblems,
     ...checkHeadingSet(lines, requiredSections, correctionDue),
     ...checkDailyStructure(lines, cadence, sections),
+    ...checkWeeklyComparison(cadence, sections),
     ...checkCorrections(correctionDue, sections),
     ...checkFigures(lines),
     ...checkTableColumns(lines),

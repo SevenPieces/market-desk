@@ -586,3 +586,55 @@ test('the monthly sample intro matches its views and its expectations carry expe
   const mdExpected = expectationLines[0].match(/expected:\s*([^;]+)/i)[1].trim();
   assert.ok(html.includes(mdExpected), 'the HTML pair carries the same expected value as the Markdown');
 });
+
+
+test('the weekly example comparison header is the eleven-column form and both examples pass the gates (NEW-1)', () => {
+  const expected = [
+    'Instrument',
+    'Previous',
+    'Current',
+    'Change',
+    'Direction',
+    'Series',
+    'Normal-range bar',
+    'Driver',
+    'Source',
+    'Published (Asia/Shanghai)',
+    'As of (Asia/Shanghai)',
+  ];
+
+  const markdown = fs.readFileSync(path.join(EXAMPLES, 'sample-weekly.md'), 'utf8');
+  const lines = markdown.split('\n');
+  const headerAt = lines.findIndex((line) => /^\| Instrument \| Previous \| Current \|/.test(line));
+  assert.ok(headerAt >= 0, 'the weekly Markdown carries a comparison table header');
+  const headerCells = lines[headerAt]
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+  assert.deepEqual(headerCells, expected, 'the Markdown comparison header is the eleven-column form');
+  assert.ok(headerCells.includes('Series'), 'the Markdown header carries the Series column');
+  assert.ok(headerCells.includes('Normal-range bar'), 'the Markdown header carries the Normal-range bar column');
+
+  const barRow = lines
+    .slice(headerAt + 2)
+    .find((line) => line.startsWith('|') && /as of 2026-/.test(line));
+  assert.ok(barRow, 'a Markdown comparison row carries the bar source and as-of');
+  assert.match(barRow, / — .+ as of 2026-/, 'the bar cell states value — source, as of time');
+
+  const html = fs.readFileSync(path.join(EXAMPLES, 'sample-weekly.html'), 'utf8');
+  const theads = [...html.matchAll(/<thead><tr>(.*?)<\/tr><\/thead>/gs)].map((match) =>
+    [...match[1].matchAll(/<th>(.*?)<\/th>/g)].map((cell) => cell[1]),
+  );
+  const comparisonThead = theads.find((cells) => cells.includes('Normal-range bar'));
+  assert.ok(comparisonThead, 'the weekly HTML carries the comparison table header');
+  assert.deepEqual(comparisonThead, expected, 'the HTML comparison header is the eleven-column form');
+  assert.match(html, /as of 2026-/, 'the HTML carries the bar source and as-of');
+
+  const markdownResult = spawnSync(
+    process.execPath,
+    [MARKDOWN_CLI_PATH, '--check', path.join(EXAMPLES, 'sample-weekly.md')],
+    { encoding: 'utf8' },
+  );
+  assertPass(markdownResult, 'weekly example Markdown gate');
+  assertPass(runGate([path.join(EXAMPLES, 'sample-weekly.html')]), 'weekly example HTML gate');
+});

@@ -36,10 +36,30 @@ const INTRODUCED_STATES = Object.freeze(['admitted', 'demonstrated', 'deferred']
  * twelve mechanisms. An order outside it is refused with a descriptive error
  * instead of being treated as a prerequisite-free or ungraded concept.
  */
+/** A bounded, exception-safe rendering of a caller value for error messages. */
+function boundedValue(value, limit = 40) {
+  if (Number.isInteger(value)) return String(value);
+  if (typeof value === 'string') return value.length <= limit ? value : `${value.slice(0, limit)}...`;
+  let text;
+  try {
+    text = JSON.stringify(value);
+  } catch {
+    text = undefined;
+  }
+  if (text === undefined) {
+    try {
+      text = String(value);
+    } catch {
+      text = '[unprintable]';
+    }
+  }
+  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
+}
+
 function assertSpineOrder(order) {
   if (!Number.isInteger(order) || order < 1 || order > SPINE.length) {
     throw new TypeError(
-      `invalid spine concept order: ${String(order)}; the spine is closed at ${SPINE.length} (orders 1..${SPINE.length})`,
+      `invalid spine concept order: ${boundedValue(order)}; the spine is closed at ${SPINE.length} (orders 1..${SPINE.length})`,
     );
   }
 }
@@ -95,7 +115,7 @@ function addSpacing(now, spacer) {
       fromZoned(targetYear, targetMonth, targetDay, hours, minutes, seconds, millis),
     );
   }
-  throw new TypeError(`unknown retry spacing unit: ${String(spacer.unit)}`);
+  throw new TypeError(`unknown retry spacing unit: ${boundedValue(spacer.unit)}`);
 }
 
 function conceptFor(concepts, order) {
