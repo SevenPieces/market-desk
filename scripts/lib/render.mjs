@@ -12,9 +12,18 @@ import { boundedValue } from './time.mjs';
 import { TAPE_INSTRUMENTS } from './parameters.mjs';
 import { containsPlaceholderToken, isRealSource, policyRateHeadIssue } from './source.mjs';
 
+/** Exception-safe text coercion: uncoercible values become [unprintable]. */
+function safeString(value) {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
+
 // Adapted from the family renderer's HTML-escape chain; see reuse.md (same escape order keeps rendered HTML safe).
 function escapeHtml(value) {
-  return String(value)
+  return safeString(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -24,12 +33,12 @@ function escapeHtml(value) {
 
 function showValue(value) {
   if (value === null || value === undefined || value === '') return '—';
-  return String(value);
+  return safeString(value);
 }
 
 function showTime(value) {
   if (value === null || value === undefined || value === '') return '—';
-  return String(value);
+  return safeString(value);
 }
 
 /**
@@ -63,19 +72,19 @@ export function projectSettledClaim(claim, lesson = null) {
 }
 
 function claimText(entry) {
-  if (entry === null || typeof entry !== 'object') return String(entry);
+  if (entry === null || typeof entry !== 'object') return safeString(entry);
   const isClaimRecord = entry.state !== undefined || entry.kind === 'claim';
   if (isClaimRecord) {
     const projected = projectSettledClaim(entry, entry.lesson ?? null);
-    return `Claim: ${projected.proposition} · Confidence: ${projected.confidence}% · Settled: ${projected.settled} · Lesson: ${projected.lesson}`;
+    return `Claim: ${safeString(projected.proposition)} · Confidence: ${safeString(projected.confidence)}% · Settled: ${safeString(projected.settled)} · Lesson: ${safeString(projected.lesson)}`;
   }
   const settled = entry.settled === true || entry.settled === 'yes' ? 'yes' : 'no';
-  return `Claim: ${entry.proposition ?? ''} · Confidence: ${entry.confidence}% · Settled: ${settled} · Lesson: ${entry.lesson ?? ''}`;
+  return `Claim: ${safeString(entry.proposition ?? '')} · Confidence: ${safeString(entry.confidence)}% · Settled: ${settled} · Lesson: ${safeString(entry.lesson ?? '')}`;
 }
 
 /** The family's green/amber state accents for a market status. */
 function statusClass(status) {
-  const value = String(status ?? '').toLowerCase();
+  const value = safeString(status ?? '').toLowerCase();
   if (value === 'open' || value === 'confirmed') return 'status status-ok';
   if (value === 'unavailable' || value === 'developing' || value === 'unconfirmed' || value === 'missing') {
     return 'status status-warn';
@@ -89,7 +98,7 @@ function statusClass(status) {
  * `file:`, `vbscript:` or any other scheme is not a link and renders as text.
  */
 function safeHref(value) {
-  const url = String(value ?? '').trim();
+  const url = safeString(value ?? '').trim();
   if (url === '') return null;
   if (/[\u0000-\u0020]/u.test(url)) return null;
   if (/^https?:\/\//i.test(url)) return url;
@@ -114,7 +123,7 @@ function anchorHtml(label, url) {
  * heading/structure line (FR-28, NFR-2).
  */
 function inlineText(value) {
-  return String(value ?? '')
+  return safeString(value ?? '')
     .replace(/\r\n|\r|\n/g, ' ')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -129,7 +138,7 @@ function inlineText(value) {
  * source-controlled text keeps full inlineText/tableText escaping.
  */
 function proseText(value) {
-  return String(value ?? '')
+  return safeString(value ?? '')
     .replace(/\r\n|\r|\n/g, ' ')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
@@ -143,7 +152,7 @@ function proseText(value) {
  * label cannot become a Markdown link or raw HTML (NEW-1).
  */
 function labelText(value) {
-  return String(value ?? '')
+  return safeString(value ?? '')
     .replace(/\r\n|\r|\n/g, ' ')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -157,14 +166,14 @@ const LABEL_CELL = Symbol('label-cell');
 
 /** Mark a table cell as a run-supplied label rather than renderer prose. */
 function labelCell(value) {
-  return { [LABEL_CELL]: true, value: String(value ?? '') };
+  return { [LABEL_CELL]: true, value: safeString(value ?? '') };
 }
 
 const TRUSTED_CELL = Symbol('trusted-cell');
 
 /** Mark a table cell as trusted generated prose rather than untrusted text. */
 function trusted(value) {
-  return { [TRUSTED_CELL]: true, value: String(value ?? '') };
+  return { [TRUSTED_CELL]: true, value: safeString(value ?? '') };
 }
 
 /** Untrusted text inside a Markdown table cell: pipes are escaped too. */
@@ -180,7 +189,7 @@ function tableText(value) {
 
 /** Untrusted block prose (a blockquote): angle brackets escaped, newlines kept. */
 function blockText(value) {
-  return String(value ?? '')
+  return safeString(value ?? '')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/([\[\]()!])/g, '\\$1');
@@ -206,7 +215,7 @@ function linkMarkdown(label, url) {
   // The outlet label is a run-supplied label (parentheses stay readable, link
   // syntax escaped); the URL stays untrusted text (F5/NEW-1).
   const bounded = boundedLabel(label, 120);
-  return url === null || url === undefined || String(url).trim() === ''
+  return url === null || url === undefined || safeString(url).trim() === ''
     ? labelText(bounded)
     : `${labelText(bounded)} — ${inlineText(url)}`;
 }
@@ -219,7 +228,7 @@ function markdownTable(headers, rows) {
   lines.push(
     `| ${headers
       .map((header) =>
-        boundedLabel(String(header ?? ''), 120)
+        boundedLabel(safeString(header ?? ''), 120)
           .replace(/\r\n|\r|\n/g, ' ')
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
@@ -234,7 +243,7 @@ function markdownTable(headers, rows) {
 }
 
 function htmlTable(headers, rows) {
-  const head = headers.map((header) => `<th>${escapeHtml(boundedLabel(String(header ?? ''), 120))}</th>`).join('');
+  const head = headers.map((header) => `<th>${escapeHtml(boundedLabel(safeString(header ?? ''), 120))}</th>`).join('');
   const body = rows
     .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`)
     .join('');
@@ -400,7 +409,7 @@ function buildDailyTapeRow(row, index) {
 
 /** Bound a run-supplied label in a conflict/corroboration line so it cannot flood the artifact. */
 function boundedLabel(value, limit = 40) {
-  const text = String(value ?? '');
+  const text = safeString(value ?? '');
   if (text.length <= limit) return text;
   const collapsed = text.replace(/(.)\1{31,}/g, (match, ch) => `${ch.repeat(16)}...`);
   return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit)}...`;
@@ -605,7 +614,7 @@ function marketRows(artifact) {
   return artifact.marketSummary.map((row, index) => buildDailyTapeRow(row, index));
 }
 
-function listOrNone(values, format = (value) => String(value), emptyText = '- none due') {
+function listOrNone(values, format = (value) => safeString(value), emptyText = '- none due') {
   if (!Array.isArray(values) || values.length === 0) return [emptyText];
   return values.map((value) => `- ${inlineText(format(value))}`);
 }
@@ -770,7 +779,7 @@ function baseRateCell(rate) {
 }
 
 function expectationLine(entry) {
-  const label = /system/i.test(String(entry.holder)) ? 'System expectation' : 'Informed expectation';
+  const label = /system/i.test(safeString(entry.holder)) ? 'System expectation' : 'Informed expectation';
   const expected = entry.expected ?? entry.expectation ?? null;
   const expectedText = expected === null ? '' : showValue(expected);
   // An expectation with no content states that gap rather than silently
@@ -2200,7 +2209,7 @@ function quarterlyClaimRecordLines(section) {
 }
 
 function quarterlyExpectationLabel(holder) {
-  const value = String(holder ?? '');
+  const value = safeString(holder ?? '');
   if (/system/i.test(value)) return 'System expectation';
   if (/reader/i.test(value)) return 'Reader expectation';
   if (/fact/i.test(value)) return 'Fact';
@@ -2209,7 +2218,7 @@ function quarterlyExpectationLabel(holder) {
 
 /** Whether an expectation carries real (non-placeholder) attribution. */
 function hasRealAttribution(value) {
-  const text = String(value ?? '').trim();
+  const text = safeString(value ?? '').trim();
   return text.length > 0 && !/^(?:[—–-]+|none|n\/a|unknown|tbd|not recorded|not available|no view|nil)$/i.test(text);
 }
 
@@ -2758,7 +2767,7 @@ ${correctionsHtml(artifact.corrections)}
 }
 
 function archiveEntryAnchor(entry, defaultOpen) {
-  const id = `artifact-${entry.date}-${entry.cadence}`;
+  const id = `artifact-${safeString(entry.date)}-${safeString(entry.cadence)}`;
   const defaultAttr = defaultOpen ? ' data-default-open="true"' : '';
   const htmlHref = safeHref(entry.htmlPath);
   const mdHref = safeHref(entry.markdownPath);
@@ -2779,13 +2788,13 @@ function archiveEntryAnchor(entry, defaultOpen) {
  */
 export function renderArchive({ entries } = {}) {
   const list = Array.isArray(entries) ? [...entries] : [];
-  const sorted = list.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const sorted = list.sort((a, b) => safeString(a.date).localeCompare(safeString(b.date)));
   const dailyEntries = sorted.filter((entry) => entry.cadence === 'daily');
   const openEntry =
     dailyEntries.length === 0
       ? null
       : dailyEntries.reduce((latest, entry) =>
-          String(entry.date) > String(latest.date) ? entry : latest,
+          safeString(entry.date) > safeString(latest.date) ? entry : latest,
         );
 
   const markdownLines = ['# Market Desk — Archive', '', 'Entries by date:', ''];

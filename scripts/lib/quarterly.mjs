@@ -22,6 +22,17 @@ import { toMillis } from './time.mjs';
  * audit can only read the recorded words, so a causal/transmission cue in the
  * reasoning is what "names a channel" means for a recorded claim.
  */
+/** Exception-safe text for audit analysis; uncoercible values read as empty. */
+function analysisText(value) {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  try {
+    return String(value);
+  } catch {
+    return '';
+  }
+}
+
 const CHANNEL_CUES =
   /\b(?:because|since|through|via|transmit(?:s|ted|ting|smission)?|channel(?:s|led|ing)?|mechanism(?:s)?|lead(?:s|ing)?\s+to|driv(?:e|es|en|ing)|push(?:es|ed|ing)?|feed(?:s|ing)?|caus(?:e|es|ed|ing)|reflect(?:s|ed|ing)?|pressur(?:e|es|ed|ing)?|reduc(?:e|es|ed|ing)|rais(?:e|es|ed|ing)|lift(?:s|ed|ing)?|weigh(?:s|ed|ing)?|keep(?:s|ing)?|forc(?:e|es|ed|ing)|send(?:s|ing)?)\b/i;
 
@@ -39,7 +50,7 @@ const STOP_WORDS = new Set([
 
 /** The significant tokens of a phrase: words and figures, stop words removed. */
 function keyTokens(text) {
-  const matches = String(text ?? '').toLowerCase().match(/[a-z]+|\d+(?:[.,]\d+)?/g) ?? [];
+  const matches = analysisText(text).toLowerCase().match(/[a-z]+|\d+(?:[.,]\d+)?/g) ?? [];
   return new Set(
     matches.filter((token) => (/^\d/.test(token) ? true : token.length > 2 && !STOP_WORDS.has(token))),
   );
@@ -57,7 +68,7 @@ function derivesChannelNamed(reasoning) {
  * not the threshold (F-1).
  */
 function thresholdFigure(text) {
-  const value = String(text ?? '');
+  const value = analysisText(text);
   // Times and dates are not claim levels: a "cut at 14:00 to 3.0" claims 3.0,
   // not 14 (G-2). Mask them to equal-length spaces so indexes stay aligned.
   const masked = value
@@ -84,7 +95,7 @@ function thresholdFigure(text) {
 /** The numeric figures in a phrase, normalized for comparison. */
 function figuresIn(text) {
   return new Set(
-    (String(text ?? '').match(/-?\d+(?:[.,]\d+)?/g) ?? []).map((figure) =>
+    (analysisText(text).match(/-?\d+(?:[.,]\d+)?/g) ?? []).map((figure) =>
       figure.replace(',', '.'),
     ),
   );
@@ -92,7 +103,7 @@ function figuresIn(text) {
 
 /** The comparison side a phrase states, when it names one. */
 function comparatorIn(text) {
-  const value = String(text ?? '');
+  const value = analysisText(text);
   if (/\b(?:below|under|less\s+than|at\s+or\s+below)\b/i.test(value)) return 'below';
   if (/\b(?:above|over|more\s+than|at\s+or\s+above)\b/i.test(value)) return 'above';
   if (/\b(?:at|exactly|equal(?:s|\s+to)?)\b/i.test(value)) return 'exact';
@@ -200,13 +211,13 @@ function derivesFalsifierConsistent(proposition, falsifier) {
   // a falsifier at all (NEW-33/B-10).
   const propositionCues = new Set(
     CONTRAST_CUES.filter((cue) =>
-      new RegExp(`\\b${cue.replace(/\s+/g, '\\s+')}\\b`, 'i').test(String(proposition ?? '')),
+      new RegExp(`\\b${cue.replace(/\s+/g, '\\s+')}\\b`, 'i').test(analysisText(proposition)),
     ),
   );
   const newContrastCue = CONTRAST_CUES.some(
     (cue) =>
       !propositionCues.has(cue) &&
-      new RegExp(`\\b${cue.replace(/\s+/g, '\\s+')}\\b`, 'i').test(String(falsifier ?? '')),
+      new RegExp(`\\b${cue.replace(/\s+/g, '\\s+')}\\b`, 'i').test(analysisText(falsifier)),
   );
   return shared.length > 0 && (extra.length > 0 || oppositeSide || newContrastCue);
 }
@@ -224,7 +235,7 @@ export function judgementAudit({ claims = [] } = {}) {
       const explicitChannel =
         claim.channel !== undefined &&
         claim.channel !== null &&
-        String(claim.channel).trim().length > 0;
+        analysisText(claim.channel).trim().length > 0;
       const channelNamed =
         claim.channel === undefined ? derivesChannelNamed(claim.reasoning) : explicitChannel;
       const falsifierConsistent =

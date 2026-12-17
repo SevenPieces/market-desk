@@ -95,8 +95,24 @@ function round(value, places = 6) {
   return Math.round(value * factor) / factor;
 }
 
+/** Exception-safe text coercion for a month value. */
+function monthText(value) {
+  if (typeof value === 'string') return value;
+  try {
+    return String(value);
+  } catch {
+    throw new TypeError(`invalid month: ${boundedValue(value)}`);
+  }
+}
+
 function parseMonth(month) {
-  const match = MONTH_PATTERN.exec(String(month));
+  let text;
+  try {
+    text = monthText(month);
+  } catch {
+    throw new TypeError(`invalid month: ${boundedValue(month)}`);
+  }
+  const match = MONTH_PATTERN.exec(text);
   if (!match) throw new TypeError(`invalid month: ${boundedValue(month)}`);
   return { year: Number(match[1]), monthIndex: Number(match[2]) };
 }
@@ -123,9 +139,10 @@ function monthsBefore(month, count) {
  * silently taking a default label.
  */
 export function regimeAreaForSeries(series) {
-  const area = AREA_BY_SERIES[series];
-  if (area === undefined) throw new TypeError(`unknown series: ${boundedValue(series)}`);
-  return area;
+  if (typeof series !== 'string' || !Object.prototype.hasOwnProperty.call(AREA_BY_SERIES, series)) {
+    throw new TypeError(`unknown series: ${boundedValue(series)}`);
+  }
+  return AREA_BY_SERIES[series];
 }
 
 /**
@@ -135,10 +152,10 @@ export function regimeAreaForSeries(series) {
  * domains.
  */
 function areaForTrendSeries(series) {
-  if (Object.prototype.hasOwnProperty.call(AREA_BY_SERIES, series)) {
+  if (typeof series === 'string' && Object.prototype.hasOwnProperty.call(AREA_BY_SERIES, series)) {
     return regimeAreaForSeries(series);
   }
-  const domain = DOMAINS.find((entry) => entry.label === series);
+  const domain = typeof series === 'string' ? DOMAINS.find((entry) => entry.label === series) : undefined;
   if (domain !== undefined && domain.market !== true) {
     return domain.id === 'china_macro_and_policy' ? 'CNY' : 'USD';
   }
@@ -151,6 +168,7 @@ function recognisedDecisions(decisions, area) {
       decision !== null &&
       typeof decision === 'object' &&
       decision.area === area &&
+      typeof decision.action === 'string' &&
       Object.prototype.hasOwnProperty.call(ACTION_LABEL, decision.action),
     // Tightening if the rate was raised, easing if cut, neutral otherwise
     // (design 9.8): every recorded policy-rate decision, including a hold,
@@ -181,7 +199,7 @@ function labelForMonth(decisions, month) {
  */
 export function regimeLabel({ decisions = [], area, month } = {}) {
   if (!REGIME_AREAS.includes(area)) throw new TypeError(`unknown area: ${boundedValue(area)}`);
-  const monthKey = String(month);
+  const monthKey = monthText(month);
   parseMonth(monthKey);
   const recognised = recognisedDecisions(decisions, area);
   const own = [...recognised].filter((decision) => decision.month === monthKey).pop() ?? null;
@@ -231,7 +249,7 @@ function directionOf(change) {
  * month is recorded.
  */
 export function monthlyDirection({ history = [], series, month } = {}) {
-  const monthKey = String(month);
+  const monthKey = monthText(month);
   const values = historyByMonth(history, series);
   const previousMonthKey = previousMonth(monthKey);
   const value = values.has(monthKey) ? values.get(monthKey) : null;
@@ -292,7 +310,7 @@ function baseRateStatement({
  * supplement and never as a probability.
  */
 export function baseRate({ history = [], decisions = [], series, month } = {}) {
-  const monthKey = String(month);
+  const monthKey = monthText(month);
   const area = areaForTrendSeries(series);
   const resolved = regimeLabel({ decisions, area, month: monthKey });
   const { label } = resolved;
@@ -356,7 +374,7 @@ export function baseRate({ history = [], decisions = [], series, month } = {}) {
  * domains for one month. Nothing is invented: an empty domain counts zero.
  */
 export function countBarClearingItems({ items = [], month, domains = DOMAINS } = {}) {
-  const monthKey = String(month);
+  const monthKey = monthText(month);
   const source = Array.isArray(items) ? items : [];
   return Object.freeze(
     domains.map((domain) => {
@@ -496,7 +514,7 @@ export function buildTrendView({
   decisions = [],
   expectations = [],
 } = {}) {
-  const monthKey = String(month);
+  const monthKey = monthText(month);
   parseMonth(monthKey);
   const covered = Array.isArray(domains) ? domains : DOMAINS;
   const views = covered.map((domain) => {

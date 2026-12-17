@@ -1338,3 +1338,79 @@ test('blockCadence refuses a hostile cadence object with a bounded safe error (A
     },
   );
 });
+
+test('state completion, lock, run and record functions are exception-safe with hostile objects (ADV20-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'hostile') });
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const hostile = {
+    toString() {
+      throw new Error(long);
+    },
+    toJSON() {
+      throw new Error(long);
+    },
+  };
+  const hostileContent = {};
+  Object.defineProperty(hostileContent, 'proposition', {
+    enumerable: true,
+    get() {
+      throw new Error(long);
+    },
+  });
+  const assertSafe = (label, fn) => {
+    let result;
+    let error = null;
+    try {
+      result = fn();
+    } catch (caught) {
+      error = caught;
+    }
+    if (error !== null) {
+      const message = String(error.message);
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent from error`);
+      assert.ok(!/A{64}/.test(message), `${label}: no 64-char run in error`);
+      return;
+    }
+    let text = '';
+    try {
+      text = JSON.stringify(result) ?? '';
+    } catch {
+      text = String(result?.reason ?? result?.message ?? '');
+    }
+    assert.ok(!text.includes(canary), `${label}: canary absent from result`);
+    assert.ok(!/A{64}/.test(text), `${label}: no 64-char run in result`);
+  };
+
+  assertSafe('blockCadence hostile cadence', () => STATE.blockCadence({ desk, cadence: hostile, now: NOW }));
+  assertSafe('writeCompletionMarker hostile cadence', () =>
+    STATE.writeCompletionMarker({ desk, cadence: hostile, marker: NOW, uncovered: null }),
+  );
+  assertSafe('writeCompletionMarker hostile marker', () =>
+    STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: hostile, uncovered: null }),
+  );
+  assertSafe('writeCompletionMarker hostile uncovered', () =>
+    STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: NOW, uncovered: { start: hostile, end: hostile } }),
+  );
+  assertSafe('writeRecord hostile content getter', () =>
+    STATE.writeRecord({ desk, record: { id: 'r-hostile', kind: 'claim', state: 'draft', createdAt: NOW, content: hostileContent } }),
+  );
+  assertSafe('acquireLock hostile cadence', () =>
+    STATE.acquireLock({ desk, owner: 'owner-1', now: NOW, cadence: hostile }),
+  );
+  assertSafe('beginRun hostile cadence', () => STATE.beginRun({ desk, cadence: hostile, owner: 'owner-1', now: NOW }));
+
+  const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-1', now: NOW });
+  const run = begun.run ?? begun;
+  assertSafe('failRun hostile run.cadence', () =>
+    STATE.failRun({ desk, run: { ...run, cadence: hostile }, reason: hostile, stoppedAt: NOW }),
+  );
+  const begun2 = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-2', now: NOW2 });
+  const run2 = begun2.run ?? begun2;
+  assertSafe('finishRun hostile run.cadence', () =>
+    STATE.finishRun({ desk, run: { ...run2, cadence: hostile }, period: { start: NOW, end: NOW2 } }),
+  );
+});

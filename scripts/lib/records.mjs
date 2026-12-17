@@ -100,12 +100,18 @@ function defaultState(kind) {
  * `recorded`.
  */
 export function createRecord({ kind, content = {}, now, id }) {
+  let cloned;
+  try {
+    cloned = structuredClone(content);
+  } catch {
+    throw new TypeError('record content could not be copied: invalid or unprintable content');
+  }
   return Object.freeze({
     id: id ?? freshId('record'),
     kind,
     state: defaultState(kind),
     createdAt: now,
-    content: deepFreeze(structuredClone(content)),
+    content: deepFreeze(cloned),
   });
 }
 

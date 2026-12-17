@@ -76,19 +76,33 @@ export function largeMoveThreshold(changes) {
   return LARGE_MOVE_PARAMS.standardDeviations * Math.sqrt(variance);
 }
 
+/** Exception-safe numeric coercion for arithmetic helpers. */
+function coerceNumber(value, label) {
+  try {
+    return Number(value);
+  } catch {
+    throw new TypeError(`${label} must be a finite number`);
+  }
+}
+
 /** Whether a close-to-close change is a large move under FR-24's definition. */
 export function isLargeMove(change, changes) {
-  return Math.abs(change) >= largeMoveThreshold(changes);
+  const c = coerceNumber(change, 'change');
+  return Math.abs(c) >= largeMoveThreshold(changes);
 }
 
 /** An item's size of move: absolute change divided by the normal range. */
 export function sizeRatio(change, normalRangeValue) {
-  return Math.abs(change) / normalRangeValue;
+  const c = coerceNumber(change, 'change');
+  const r = coerceNumber(normalRangeValue, 'normalRange');
+  return Math.abs(c) / r;
 }
 
 /** Qualification is strict: the absolute change must exceed the normal range. */
 export function qualifies(change, normalRangeValue) {
-  return Math.abs(change) > normalRangeValue;
+  const c = coerceNumber(change, 'change');
+  const r = coerceNumber(normalRangeValue, 'normalRange');
+  return Math.abs(c) > r;
 }
 
 function timeOf(value, label) {

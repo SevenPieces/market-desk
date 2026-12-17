@@ -56,16 +56,27 @@ function round(value, places = 6) {
   return Math.round(value * factor) / factor;
 }
 
+/** Exception-safe numeric coercion for calibration arithmetic. */
+function coerceNumber(value, label) {
+  try {
+    return Number(value);
+  } catch {
+    throw new TypeError(`${label} must be a finite number`);
+  }
+}
+
 /** The band a stated probability falls in: 0.6 and 0.8 lie in 60-80. */
 export function bandFor(confidence) {
-  if (confidence < 0.6) return 'below_60';
-  if (confidence <= 0.8) return '60_80';
+  const value = coerceNumber(confidence, 'confidence');
+  if (value < 0.6) return 'below_60';
+  if (value <= 0.8) return '60_80';
   return 'above_80';
 }
 
 /** The Brier score of one resolved claim: the squared error of the forecast. */
 export function brierScore({ confidence, outcome } = {}) {
-  return round((confidence - (outcome === true ? 1 : 0)) ** 2);
+  const value = coerceNumber(confidence, 'confidence');
+  return round((value - (outcome === true ? 1 : 0)) ** 2);
 }
 
 function resolvedClaims(claims) {

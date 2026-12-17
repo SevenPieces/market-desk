@@ -826,11 +826,17 @@ export function shouldReReadSource({ claim, revisionReported = false, reportedBy
 
 /** The claim invitation of FR-39: one or two claims a week, chosen by the reader. */
 export function claimInvitation({ acceptedThisWeek = 0 } = {}) {
+  let accepted;
+  try {
+    accepted = Number(acceptedThisWeek);
+  } catch {
+    throw new TypeError('acceptedThisWeek must be a finite number');
+  }
   return Object.freeze({
     minimum: CLAIM_INVITATION.minimum,
     maximum: CLAIM_INVITATION.maximum,
-    acceptedThisWeek,
-    remaining: Math.max(0, CLAIM_INVITATION.maximum - acceptedThisWeek),
+    acceptedThisWeek: accepted,
+    remaining: Math.max(0, CLAIM_INVITATION.maximum - accepted),
     chosenBy: CLAIM_INVITATION.chosenBy,
     pressForMore: false,
   });

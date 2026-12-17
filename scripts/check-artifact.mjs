@@ -1815,7 +1815,7 @@ function checkQuarterlyClaimRecord(cadence, sections) {
   if (contentLines.length !== 1) return ['quarterly-claim-record'];
   const line = contentLines[0];
   if (
-    !/^(?:(?:[-*+]|\d+\.)\s+)?Recorded\s*:\s*\d+\s*;\s*accepted\s*:\s*\d+\s*;\s*self-selected\s*:\s*(?:yes|no)\.$/.test(
+    !/^(?:(?:[-*+]|\d+[.)])\s+)?Recorded\s*:\s*\d+\s*;\s*accepted\s*:\s*\d+\s*;\s*self-selected\s*:\s*(?:yes|no)\.$/.test(
       line,
     )
   ) {

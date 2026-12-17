@@ -96,6 +96,17 @@ function leadingNaState(rawTokens) {
   return { variant: false, remainder: rawTokens };
 }
 
+/** Exception-safe token text; null means the token could not be coerced. */
+function safeTokenText(token) {
+  if (typeof token === 'string') return token;
+  if (token === null || token === undefined) return '';
+  try {
+    return String(token);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The shared placeholder-token check for a token list. With allowNamedPrefix
  * (source validation) the unified NA-prefix carve-out is honoured; without it
@@ -103,7 +114,12 @@ function leadingNaState(rawTokens) {
  */
 export function containsPlaceholderToken(tokens, { allowNamedPrefix = false } = {}) {
   if (!Array.isArray(tokens)) return null;
-  const list = tokens.map((token) => String(token ?? '')).filter((token) => token.length > 0);
+  const list = [];
+  for (const token of tokens) {
+    const text = safeTokenText(token);
+    if (text === null) return 'contains a placeholder';
+    if (text.length > 0) list.push(text);
+  }
   if (list.length === 0) return null;
 
   let namedPrefixAllowed = false;
@@ -218,14 +234,23 @@ export function isRealSource(value) {
  */
 export function policyRateHeadIssue(tokens) {
   if (!Array.isArray(tokens) || tokens.length < 2) return 'needs a label and level';
-  if (/^[—–-]/.test(String(tokens[0] ?? ''))) return 'label must not start with a dash';
+  const firstText = safeTokenText(tokens[0]);
+  if (firstText === null) return 'contains a placeholder';
+  if (/^[—–-]/.test(firstText)) return 'label must not start with a dash';
   const phraseIssue = containsPlaceholderToken(tokens);
   if (phraseIssue !== null) return phraseIssue;
-  if (!tokens.some((token) => /[0-9]/.test(token))) return 'level must contain a digit';
+  let hasDigit = false;
+  for (const rawToken of tokens) {
+    const text = safeTokenText(rawToken);
+    if (text === null) return 'contains a placeholder';
+    if (/[0-9]/.test(text)) hasDigit = true;
+  }
+  if (!hasDigit) return 'level must contain a digit';
   for (let index = 0; index < tokens.length; index += 1) {
-    const token = String(tokens[index] ?? '');
-    const previous = String(tokens[index - 1] ?? '');
-    const next = String(tokens[index + 1] ?? '');
+    const token = safeTokenText(tokens[index]);
+    const previous = safeTokenText(tokens[index - 1]);
+    const next = safeTokenText(tokens[index + 1]);
+    if (token === null || previous === null || next === null) return 'contains a placeholder';
     const dashOnly = /^[—–-]+$/.test(token);
     if (dashOnly) {
       if (index === 0) return 'label must not start with a dash';

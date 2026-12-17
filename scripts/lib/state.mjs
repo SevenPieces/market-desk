@@ -19,6 +19,41 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { boundedValue, isTimestamp, toMillis } from './time.mjs';
+/** Validate a cadence key without coercing hostile objects. */
+function cadenceKey(value, where) {
+  if (typeof value !== 'string' || !CADENCE_KEYS.includes(value)) {
+    throw new TypeError(`${where}: invalid cadence ${boundedValue(value)}`);
+  }
+  return value;
+}
+
+/** Read a run's cadence safely, mapping getter/throwing values to bounded TypeErrors. */
+function runCadenceKey(run, where) {
+  let value;
+  try {
+    value = run === null || run === undefined ? undefined : run.cadence;
+  } catch {
+    throw new TypeError(`${where}: invalid run cadence [unprintable]`);
+  }
+  if (typeof value !== 'string' || !CADENCE_KEYS.includes(value)) {
+    throw new TypeError(`${where}: invalid run cadence ${boundedValue(value)}`);
+  }
+  return value;
+}
+
+/** Describe a caught lock-write error without echoing its message payload. */
+function lockErrorReason(error) {
+  let code;
+  try {
+    code = error !== null && typeof error === 'object' ? error.code : undefined;
+  } catch {
+    code = undefined;
+  }
+  return typeof code === 'string'
+    ? `lock could not be created (${boundedValue(code)})`
+    : 'lock could not be created';
+}
+
 
 /** The environment variable that overrides the records directory. */
 export const RECORDS_DIR_ENV = 'MARKET_DESK_RECORDS_DIR';
@@ -120,7 +155,16 @@ function assertStateObject(file, value, label) {
 
 function writeJsonAtomic(file, value) {
   const temp = `${file}.tmp-${process.pid}-${randomUUID()}`;
-  fs.writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  let serialized;
+  try {
+    serialized = JSON.stringify(value, null, 2);
+  } catch {
+    throw new TypeError('state could not be serialized: invalid or unprintable value');
+  }
+  if (typeof serialized !== 'string') {
+    throw new TypeError('state could not be serialized: invalid or unprintable value');
+  }
+  fs.writeFileSync(temp, `${serialized}\n`, 'utf8');
   fs.renameSync(temp, file);
 }
 
@@ -167,7 +211,7 @@ export function acquireLock({ desk, owner, now, cadence = null, runId = null } =
       'utf8',
     );
   } catch (error) {
-    return { acquired: false, reason: `lock could not be created: ${String(error)}` };
+    return { acquired: false, reason: lockErrorReason(error) };
   }
 
   try {
@@ -181,7 +225,7 @@ export function acquireLock({ desk, owner, now, cadence = null, runId = null } =
     if (error && error.code === 'EEXIST') {
       return { acquired: false, reason: `lock already held: ${lockPath}` };
     }
-    return { acquired: false, reason: `lock could not be created: ${String(error)}` };
+    return { acquired: false, reason: lockErrorReason(error) };
   }
 
   try {
@@ -205,12 +249,19 @@ export function releaseLock({ desk, run, token, owner } = {}) {
   if (!fs.existsSync(lockPath)) return { released: false, reason: 'no lock held' };
 
   const held = readLockRecord(lockPath);
-  const offeredToken = token ?? run?.token ?? null;
+  let offeredToken = token ?? null;
+  let runId;
+  try {
+    if (offeredToken === null) offeredToken = run?.token ?? null;
+    runId = run?.id;
+  } catch {
+    return { released: false, reason: 'lock ownership could not be checked' };
+  }
 
   let owned = false;
   if (offeredToken !== null) {
     owned = held !== null && held.token === offeredToken;
-  } else if (held !== null && run?.id !== null && run?.id !== undefined && held.runId === run.id) {
+  } else if (held !== null && runId !== null && runId !== undefined && held.runId === runId) {
     owned = true;
   } else if (
     held !== null &&
@@ -299,18 +350,19 @@ function recoverStaleLock({ desk, cadence } = {}) {
  * needed to release the lock later.
  */
 export function beginRun({ desk, cadence, owner, now } = {}) {
+  const cadenceValue = cadenceKey(cadence, 'beginRun');
   const id = `run-${randomUUID()}`;
-  let lock = acquireLock({ desk, owner, now, cadence, runId: id });
+  let lock = acquireLock({ desk, owner, now, cadence: cadenceValue, runId: id });
   if (!lock.acquired) {
-    const recovery = recoverStaleLock({ desk, cadence });
+    const recovery = recoverStaleLock({ desk, cadence: cadenceValue });
     if (!recovery.recovered) return { acquired: false, reason: recovery.reason ?? lock.reason };
-    lock = acquireLock({ desk, owner, now, cadence, runId: id });
+    lock = acquireLock({ desk, owner, now, cadence: cadenceValue, runId: id });
     if (!lock.acquired) return { acquired: false, reason: lock.reason };
   }
 
   const failed = (() => {
     try {
-      return readRunState({ desk })[cadence] ?? null;
+      return readRunState({ desk })[cadenceValue] ?? null;
     } catch (error) {
       // Surface the corruption without leaving the freshly taken lock held by
       // this (still live) process, which would otherwise block every retry.
@@ -324,7 +376,7 @@ export function beginRun({ desk, cadence, owner, now } = {}) {
     acquired: true,
     run: {
       id,
-      cadence,
+      cadence: cadenceValue,
       owner,
       startedAt: now,
       retryingFailedRun,
@@ -434,12 +486,13 @@ export function readUncoveredPeriods({ desk } = {}) {
  * markers (null clears it); the marker values themselves are unchanged.
  */
 export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {}) {
+  const cadenceValue = cadenceKey(cadence, 'writeCompletionMarker');
   const file = desk.paths.markers;
   const stored = assertStateObject(file, readJson(file, {}), 'completion markers');
   // The declared zone is Asia/Shanghai: persisted markers keep the correct
   // instant in +08:00 rather than the UTC `Z` form (A.8, parameters.md).
   const persistedMarker = isTimestamp(marker) ? declaredZoneTimestamp(marker) : marker;
-  const next = { ...stored, [cadence]: persistedMarker };
+  const next = { ...stored, [cadenceValue]: persistedMarker };
 
   if (uncovered !== undefined) {
     const periods = isPlainObject(stored.uncovered) ? { ...stored.uncovered } : {};
@@ -447,7 +500,7 @@ export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {})
       // A non-capped run never deletes a cadence's prior stated gap; only a
       // new capped run supersedes its own cadence's entry (G1).
     } else {
-      const existingValue = periods[cadence];
+      const existingValue = periods[cadenceValue];
       const existing =
         existingValue === undefined || existingValue === null
           ? []
@@ -461,14 +514,14 @@ export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {})
           prior.start === entry.start &&
           prior.end === entry.end,
       );
-      periods[cadence] = superseded ? existing : [...existing, entry];
+      periods[cadenceValue] = superseded ? existing : [...existing, entry];
     }
     if (Object.keys(periods).length > 0) next.uncovered = periods;
     else delete next.uncovered;
   }
 
   writeJsonAtomic(file, next);
-  return { cadence, marker: persistedMarker };
+  return { cadence: cadenceValue, marker: persistedMarker };
 }
 
 /**
@@ -478,6 +531,7 @@ export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {})
  * The marker still advances only on completion.
  */
 export function finishRun({ desk, run, period } = {}) {
+  const cadenceValue = runCadenceKey(run, 'finishRun');
   const marker = isTimestamp(period.end) ? declaredZoneTimestamp(period.end) : period.end;
   const uncovered = period.uncovered ? declaredZonePeriod(period.uncovered) : null;
   try {
@@ -487,7 +541,7 @@ export function finishRun({ desk, run, period } = {}) {
         record: {
           kind: 'gap_record',
           state: 'open',
-          cadence: run.cadence,
+          cadence: cadenceValue,
           marker,
           uncovered,
           createdAt: marker,
@@ -502,7 +556,7 @@ export function finishRun({ desk, run, period } = {}) {
         record.kind === 'gap_record' &&
         record.state === 'open' &&
         record.gap === 'missing_reader_input' &&
-        record.cadence === run.cadence,
+        record.cadence === cadenceValue,
     );
     for (const gap of openMissingGaps) {
       writeRecord({
@@ -512,7 +566,7 @@ export function finishRun({ desk, run, period } = {}) {
           state: 'closed',
           closes: gap.id,
           closedBy: 'explanation',
-          cadence: run.cadence,
+          cadence: cadenceValue,
           missing: gap.missing,
           closedAt: marker,
           createdAt: marker,
@@ -521,11 +575,11 @@ export function finishRun({ desk, run, period } = {}) {
     }
     writeCompletionMarker({
       desk,
-      cadence: run.cadence,
+      cadence: cadenceValue,
       marker,
       uncovered,
     });
-    clearFailedRunState(desk, run.cadence);
+    clearFailedRunState(desk, cadenceValue);
   } finally {
     releaseLock({ desk, run });
   }
@@ -541,27 +595,33 @@ export function finishRun({ desk, run, period } = {}) {
  * cadence resumes from the failure point.
  */
 export function failRun({ desk, run, reason, stoppedAt } = {}) {
+  const cadenceValue = runCadenceKey(run, 'failRun');
   const file = desk.paths.runState;
+  let runId;
   try {
     const stored = assertStateObject(file, readJson(file, {}), 'run state');
+    runId = run.id;
     writeJsonAtomic(file, {
       ...stored,
-      [run.cadence]: {
+      [cadenceValue]: {
         status: 'failed',
-        runId: run.id,
-        cadence: run.cadence,
+        runId,
+        cadence: cadenceValue,
         reason,
         startedAt: run.startedAt,
         resumeFrom: stoppedAt,
       },
     });
+  } catch (error) {
+    if (error instanceof StateCorruptionError) throw error;
+    throw new TypeError('failRun could not persist failed run state: invalid or unprintable value');
   } finally {
     releaseLock({ desk, run });
   }
   return {
     failed: true,
-    run: run.id,
-    cadence: run.cadence,
+    run: runId,
+    cadence: cadenceValue,
     reason,
     resumeFrom: stoppedAt,
     markerUnmoved: true,
@@ -591,11 +651,17 @@ function declaredZoneTimestamp(value) {
 
 function declaredZonePeriod(uncovered) {
   if (!isPlainObject(uncovered)) return uncovered;
-  return {
-    ...uncovered,
-    start: isTimestamp(uncovered.start) ? declaredZoneTimestamp(uncovered.start) : uncovered.start,
-    end: isTimestamp(uncovered.end) ? declaredZoneTimestamp(uncovered.end) : uncovered.end,
-  };
+  try {
+    const start = uncovered.start;
+    const end = uncovered.end;
+    return {
+      ...uncovered,
+      start: isTimestamp(start) ? declaredZoneTimestamp(start) : start,
+      end: isTimestamp(end) ? declaredZoneTimestamp(end) : end,
+    };
+  } catch {
+    throw new TypeError('invalid uncovered period');
+  }
 }
 
 function recordsLogPath(desk) {
@@ -619,13 +685,28 @@ function pendingAdmissionKey(value) {
 
 export function writeRecord({ desk, record } = {}) {
   if (!isPlainObject(record)) throw new TypeError('record must be a JSON object');
-  const id = record.id ?? `record-${randomUUID()}`;
-  const entry = { ...record, id };
-  if (isPlainObject(entry.pendingAdmission) && Object.isFrozen(entry.pendingAdmission)) {
-    pendingAdmissionIdentity.set(pendingAdmissionKey(entry.pendingAdmission), entry.pendingAdmission);
+  let id;
+  let entry;
+  let line;
+  try {
+    id = record.id ?? `record-${randomUUID()}`;
+    entry = { ...record, id };
+    if (isPlainObject(entry.pendingAdmission) && Object.isFrozen(entry.pendingAdmission)) {
+      pendingAdmissionIdentity.set(pendingAdmissionKey(entry.pendingAdmission), entry.pendingAdmission);
+    }
+    line = JSON.stringify(entry);
+  } catch {
+    throw new TypeError('record could not be written: invalid or unprintable content');
+  }
+  if (typeof line !== 'string') {
+    throw new TypeError('record could not be written: invalid or unprintable content');
   }
   const file = recordsLogPath(desk);
-  fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, 'utf8');
+  try {
+    fs.appendFileSync(file, `${line}\n`, 'utf8');
+  } catch (error) {
+    throw new TypeError(`record could not be written: ${lockErrorReason(error)}`);
+  }
   return { id, path: file };
 }
 
@@ -643,7 +724,10 @@ const READER_INPUT_BY_CADENCE = Object.freeze({
  * supplies the text. When a run is supplied, its lock is released.
  */
 export function blockCadence({ desk, run = null, cadence, now, reason = null } = {}) {
-  if (!Object.prototype.hasOwnProperty.call(READER_INPUT_BY_CADENCE, cadence)) {
+  if (
+    typeof cadence !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(READER_INPUT_BY_CADENCE, cadence)
+  ) {
     throw new TypeError(
       `blocked cadence must be weekly, monthly or yearly, saw ${boundedValue(cadence)}`,
     );
