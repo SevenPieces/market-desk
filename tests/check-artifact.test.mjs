@@ -2067,3 +2067,68 @@ test('range Context heads reject punctuation-glued label tokens while valid rang
     );
   }
 });
+
+test('an unavailable status column never exempts figure attribution, and refused cells still fail (figure unavailable status)', () => {
+  const sample = dailySample();
+  const figureHeader = '| Figure | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const figureSep = '|---|---|---|---|---|';
+  const figureRow = '| S&P 500 | 5123.45 | Example Market Data | 2026-12-09 15:00 | 2026-12-09 15:00 |';
+  const block = `${figureHeader}\n${figureSep}\n${figureRow}`;
+  assert.ok(sample.includes(block), 'the figure table block exists');
+  const withTable = (header, row) => {
+    const cols = header.split('|').length - 2;
+    return sample.replace(block, `${header}\n|${'---|'.repeat(cols)}\n${row}`);
+  };
+  const statusHeaders = ['Status', 'Status note', 'Status (note)', 'Status (derived)'];
+  for (const statusHeader of statusHeaders) {
+    for (const source of ['N/A', 'not recorded', '']) {
+      const table = withTable(
+        `| Figure | ${statusHeader} | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |`,
+        `| S&P 500 | unavailable | 5123.45 | ${source} | 2026-12-09 15:00 | 2026-12-09 15:00 |`,
+      );
+      const result = runCheck(table);
+      assert.equal(result.status, 1, `${statusHeader} unavailable with Source "${source}" fails`);
+      assert.match(result.stdout, /bare-figure \(source\)/);
+    }
+    for (const statusValue of ['ok', 'closed', 'Available']) {
+      const table = withTable(
+        `| Figure | ${statusHeader} | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |`,
+        `| S&P 500 | ${statusValue} | 5123.45 | N/A | 2026-12-09 15:00 | 2026-12-09 15:00 |`,
+      );
+      const result = runCheck(table);
+      assert.equal(result.status, 1, `${statusHeader}=${statusValue} with N/A Source still fails`);
+      assert.match(result.stdout, /bare-figure \(source\)/);
+    }
+  }
+
+  const blankPublished = withTable(
+    '| Figure | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | unavailable | 5123.45 | Example Market Data |  | 2026-12-09 15:00 |',
+  );
+  const pubResult = runCheck(blankPublished);
+  assert.equal(pubResult.status, 1, 'a blank Published on an unavailable-row figure fails');
+  assert.match(pubResult.stdout, /bare-figure \(published\)/);
+
+  const blankAsOf = withTable(
+    '| Figure | Status | Value | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |',
+    '| S&P 500 | unavailable | 5123.45 | Example Market Data | 2026-12-09 15:00 |  |',
+  );
+  const asOfResult = runCheck(blankAsOf);
+  assert.equal(asOfResult.status, 1, 'a blank As of on an unavailable-row figure fails');
+  assert.match(asOfResult.stdout, /bare-figure \(as of\)/);
+
+  assertAccepted(runCheck(sample), 'the valid figure table (real Source/Published/As of, no status) passes');
+
+  // Tape unavailable row: all dashes passes; a numeric value on an unavailable row still fails.
+  const lines = sample.split('\n');
+  const copperLine = lines.find((line) => line.startsWith('| copper | unavailable |'));
+  assert.ok(copperLine, 'the unavailable tape row exists');
+  assertAccepted(runCheck(sample), 'the dash-only unavailable tape row passes');
+  const headers = lines.find((line) => line.startsWith('| Instrument | Status | Value |')).split('|').slice(1, -1).map((c) => c.trim());
+  const valueAt = headers.indexOf('Value');
+  const cells = copperLine.split('|').slice(1, -1).map((c) => c.trim());
+  cells[valueAt] = '4.2';
+  const numericValue = runCheck(sample.replace(copperLine, `| ${cells.join(' | ')} |`));
+  assert.equal(numericValue.status, 1, 'a numeric value on an unavailable tape row fails');
+  assert.match(numericValue.stdout, /daily-tape-value|unavailable/);
+});

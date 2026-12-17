@@ -545,10 +545,19 @@ function checkFigures(lines) {
       const exact = header.findIndex((cell) => pattern.test(String(cell ?? '').trim()));
       return exact >= 0 ? exact : headerIndex(header, fallbackName);
     };
-    const statusAt = findColumn(/^status(?:\s*\([^)]*\))?$/i, 'status');
+    // Status is resolved only from an exact header (or Status (note)/(derived));
+    // a decoy "Status note" column is not a status column.
+    const statusAt = header.findIndex((cell) =>
+      /^status(?:\s*\([^)]*\))?$/i.test(String(cell ?? '').trim()),
+    );
     const sourceAt = findColumn(/^source(?:\s*\([^)]*\))?$/i, 'source');
     const publishedAt = findColumn(/^published(?:\s*\([^)]*\))?$/i, 'published');
     const asOfAt = findColumn(/^as of(?:\s*\([^)]*\))?$/i, 'as of');
+    const valueAt = findColumn(/^value(?:\s*\([^)]*\))?$/i, 'value');
+    const unitAt = findColumn(/^unit(?:\s*\([^)]*\))?$/i, 'unit');
+    const isTapeTable =
+      String(header[0] ?? '').trim().toLowerCase() === 'instrument' &&
+      header.some((cell) => /normal-range\s+bar/i.test(String(cell ?? '')));
     if (sourceAt < 0 || publishedAt < 0 || asOfAt < 0) {
       problems.push('bare-figure (missing-attribution-columns)');
       continue;
@@ -558,7 +567,22 @@ function checkFigures(lines) {
       if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
       if (!cells.some((cell) => isNumericCell(cell))) continue;
       const status = statusAt >= 0 ? (cells[statusAt] ?? '').trim().toLowerCase() : '';
-      if (status === 'unavailable') continue;
+      if (status === 'unavailable') {
+        // The daily tape's unavailable rows are validated by the tape rules;
+        // in a figure table an unavailable status only skips attribution checks
+        // when value, unit, source, published and as-of are all dash or blank.
+        if (isTapeTable) continue;
+        const blankOrDash = (index) => {
+          if (index < 0) return true;
+          const cell = String(cells[index] ?? '').trim();
+          return cell === '' || /^[—–-]+$/.test(cell);
+        };
+        if (
+          [valueAt, unitAt, sourceAt, publishedAt, asOfAt].every((index) => blankOrDash(index))
+        ) {
+          continue;
+        }
+      }
       for (const [index, name] of [
         [sourceAt, 'source'],
         [publishedAt, 'published'],
