@@ -1265,3 +1265,192 @@ test('conflict gate tests tolerate vs/semicolon sources built through the render
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('conflict gate tests reject nonnumeric/missing extra readings and malformed middle readings (conflict readings)', () => {
+  const series = 'Example Market Data S&P 500 daily closes';
+  const dailyFor = (readings) =>
+    renderArtifact({
+      cadence: 'daily',
+      date: '2026-12-09',
+      timeZone: 'Asia/Shanghai',
+      generatedAt: '2026-12-09T20:00:00+08:00',
+      marketSummary: tapeSummaryRows({
+        'S&P 500': {
+          status: 'open',
+          value: 5123.45,
+          source: 'Example Market Data',
+          publicationTime: '2026-12-09T15:00:00+08:00',
+          asOf: '2026-12-09T15:00:00+08:00',
+          series,
+          priorClose: {
+            value: 5120,
+            source: 'Example Market Data',
+            publicationTime: '2026-12-08T15:00:00+08:00',
+            asOf: '2026-12-08T16:00:00+08:00',
+            series,
+          },
+          normalRange: 20,
+          normalRangeSource: 'Example Range',
+          normalRangeAsOf: '2026-12-09T14:00:00+08:00',
+          normalRangePublicationTime: '2026-12-09T13:00:00+08:00',
+          conflict: { ambiguous: true, readings },
+        },
+      }),
+      clearedBarCount: 1,
+      items: [],
+      carry: { count: 0, items: [], deferred: 0 },
+      retries: [],
+      rehearsals: [],
+      claimsSettled: [],
+      claimInvitation: 'About one or two claims a week, chosen by the reader.',
+      corrections: null,
+    });
+  const weeklyFor = (readings) =>
+    renderArtifact(
+      buildWeeklyArtifact({
+        date: '2026-12-13',
+        week: { start: '2026-12-07T00:00:00+08:00', end: '2026-12-13T23:59:59+08:00' },
+        previousWeek: { start: '2026-11-30T00:00:00+08:00', end: '2026-12-06T23:59:59+08:00' },
+        recordedAt: '2026-12-13T20:00:00+08:00',
+        claims: [],
+        deepTreatment: null,
+        calendar: { retrieved: false, statement: 'The calendar could not be retrieved.' },
+        gaps: [],
+        items: [],
+        account: {
+          writtenWithoutArtifacts: true,
+          explanations: [{ instrument: 'S&P 500', mechanism: 'Asset prices' }],
+          domainMechanisms: [],
+          whatWouldChangeMyMind: 'A different week would change my mind.',
+        },
+        tape: {
+          current: [
+            {
+              instrument: 'S&P 500',
+              value: 5123.45,
+              driver: 'Asset prices',
+              series,
+              dailyChanges: [30, 5],
+              dailyChangeDates: ['2026-12-07', '2026-12-08'],
+              normalRange: 20,
+              normalRangeSource: 'Example Range',
+              normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+              normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+              source: 'Example Market Data',
+              publicationTime: '2026-12-11T15:00:00+08:00',
+              asOf: '2026-12-11T15:00:00+08:00',
+              priorClose: {
+                value: 5120,
+                source: 'Example Market Data',
+                publicationTime: '2026-12-10T15:00:00+08:00',
+                asOf: '2026-12-10T16:00:00+08:00',
+                series,
+              },
+              conflict: { ambiguous: true, readings },
+            },
+          ],
+          previous: [
+            {
+              instrument: 'S&P 500',
+              value: 5090,
+              source: 'Example Previous',
+              publicationTime: '2026-12-04T15:00:00+08:00',
+              asOf: '2026-12-04T16:00:00+08:00',
+              series,
+            },
+          ],
+        },
+      }),
+    );
+  const reading = (value, source, at = '2026-12-11T16:00:00+08:00') => ({
+    value,
+    source,
+    publicationTime: at,
+    asOf: at,
+  });
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-conflict-readings-'));
+  const runBoth = (prefix, markdown, html) => {
+    const mdFile = path.join(dir, `${prefix}.md`);
+    const htmlFile = path.join(dir, `${prefix}.html`);
+    fs.writeFileSync(mdFile, markdown, 'utf8');
+    fs.writeFileSync(htmlFile, html, 'utf8');
+    return {
+      md: spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      html: runGate([htmlFile]),
+    };
+  };
+  try {
+    const t = '2026-12-11T16:00:00+08:00';
+    const dT = '2026-12-09T15:00:00+08:00';
+    const dailyReadings = [
+      reading(5150, 'Other Wire', dT),
+      reading(5160, 'Third Source', dT),
+    ];
+    const weeklyReadings = [reading(5150, 'Other Wire'), reading(5160, 'Third Source')];
+    const validDaily = dailyFor(dailyReadings);
+    const validWeekly = weeklyFor(weeklyReadings);
+    assertPass(runBoth('daily-valid', validDaily.markdown, validDaily.html).md, 'valid multi-reading daily Markdown gate');
+    assertPass(runBoth('daily-valid', validDaily.markdown, validDaily.html).html, 'valid multi-reading daily HTML gate');
+    assertPass(runBoth('weekly-valid', validWeekly.markdown, validWeekly.html).md, 'valid multi-reading weekly Markdown gate');
+    assertPass(runBoth('weekly-valid', validWeekly.markdown, validWeekly.html).html, 'valid multi-reading weekly HTML gate');
+
+    // Multi-reading with ' vs '/';' sources passes both gates.
+    const vsDaily = dailyFor([reading(5150, 'Other vs Wire', dT), reading(5160, 'Third; Source', dT)]);
+    const vsWeekly = weeklyFor([reading(5150, 'Other vs Wire'), reading(5160, 'Third; Source')]);
+    assertPass(runBoth('daily-vs', vsDaily.markdown, vsDaily.html).md, 'multi-reading vs/semicolon daily Markdown gate');
+    assertPass(runBoth('daily-vs', vsDaily.markdown, vsDaily.html).html, 'multi-reading vs/semicolon daily HTML gate');
+    assertPass(runBoth('weekly-vs', vsWeekly.markdown, vsWeekly.html).md, 'multi-reading vs/semicolon weekly Markdown gate');
+    assertPass(runBoth('weekly-vs', vsWeekly.markdown, vsWeekly.html).html, 'multi-reading vs/semicolon weekly HTML gate');
+
+    const conflictOf = (rendered) => {
+      const lines = rendered.markdown.split('\n');
+      const at = lines.findIndex((line) => /Conflict:/.test(line));
+      assert.ok(at >= 0, 'the conflict line renders');
+      return { lines, at, line: lines[at] };
+    };
+    const mutate = ({ lines, at }, line, replacement) => {
+      assert.notEqual(replacement, line, 'the conflict line was mutated');
+      const next = [...lines];
+      next[at] = replacement;
+      return next.join('\n');
+    };
+
+    // Weekly: extra reading nonnumeric / missing value, and malformed middle reading.
+    const wBase = conflictOf(validWeekly);
+    const wCases = [
+      ['weekly extra reading nonnumeric', wBase.line.replace(/; marked ambiguous/, ` vs abc (Other Wire, as of ${t}); marked ambiguous`)],
+      ['weekly extra reading missing value', wBase.line.replace(/; marked ambiguous/, ` vs (Other Wire, as of ${t}); marked ambiguous`)],
+    ];
+    const wMulti = conflictOf(weeklyFor([reading(5150, 'Other Wire'), reading(5170, 'Third Source')]));
+    wCases.push([
+      'weekly malformed middle reading',
+      wMulti.line.replace(/ vs 5170 \(Third Source, as of/, ` vs 5160 vs 5170 (Third Source, as of`),
+    ]);
+    for (const [label, replacement] of wCases) {
+      const source = label.startsWith('weekly malformed middle') ? wMulti : wBase;
+      const out = runBoth('weekly-bad', mutate(source, source.line, replacement), validWeekly.html).md;
+      assert.equal(out.status, 1, `${label}: fails the weekly gate`);
+      assert.match(out.stdout, /weekly-conflict/, `${label}: weekly-conflict`);
+    }
+
+    // Daily: extra reading nonnumeric / missing value, and three malformed middle readings.
+    const dBase = conflictOf(validDaily);
+    const dMulti = conflictOf(dailyFor([reading(5150, 'Other Wire', dT), reading(5160, 'Third', dT)]));
+    const dCases = [
+      ['daily extra reading nonnumeric', dBase.line.replace(/; marked ambiguous/, ` vs abc (Other Wire, as of ${dT}); marked ambiguous`)],
+      ['daily extra reading missing value', dBase.line.replace(/; marked ambiguous/, ` vs (Other Wire, as of ${dT}); marked ambiguous`)],
+      ['daily middle missing attribution', dMulti.line.replace(/ vs 5160 \(Third, as of/, ` vs 5140 vs 5160 (Third, as of`)],
+      ['daily middle placeholder source', dMulti.line.replace(/ vs 5160 \(Third, as of/, ` vs 5140 (—, as of ${dT}) vs 5160 (Third, as of`)],
+      ['daily middle nonnumeric value', dMulti.line.replace(/ vs 5160 \(Third, as of/, ` vs abc (Other2, as of ${dT}) vs 5160 (Third, as of`)],
+    ];
+    for (const [label, replacement] of dCases) {
+      const source = label.startsWith('daily extra') ? dBase : dMulti;
+      const out = runBoth('daily-bad', mutate(source, source.line, replacement), validDaily.html).md;
+      assert.equal(out.status, 1, `${label}: fails the daily gate`);
+      assert.match(out.stdout, /daily-conflict/, `${label}: daily-conflict`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -311,6 +311,9 @@ function conflictPieceValid(piece) {
   const asOfAt = attributes.lastIndexOf(', as of ');
   if (asOfAt < 0) return false;
   const source = attributes.slice(0, asOfAt).trim();
+  // A swallowed reading brings its own ', as of ' / ') vs ' tokens into the
+  // source: reject; a plain ' vs ' without a preceding ')' is a valid source.
+  if (source.includes(', as of ') || source.includes(') vs ')) return false;
   const asOf = attributes.slice(asOfAt + 8).trim();
   return !isPlaceholderSource(source) && isTimestampCell(asOf);
 }
