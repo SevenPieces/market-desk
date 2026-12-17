@@ -91,13 +91,19 @@ record(
   'learning_datetime',
   '2026-12-09T12:00:00',
   '2026-12-09T12:00:00+08:00',
-  (value) => L.retryPlan({ conceptOrder: 1, now: value }).steps.map((step) => step.dueAt),
+  (value) =>
+    L.retryPlan({ conceptOrder: 1, now: value, concepts: [{ order: 1, state: 'admitted' }] }).steps.map(
+      (step) => step.dueAt,
+    ),
 );
 record(
   'learning_date',
   '2026-12-09',
   '2026-12-09T00:00:00+08:00',
-  (value) => L.retryPlan({ conceptOrder: 1, now: value }).steps.map((step) => step.dueAt),
+  (value) =>
+    L.retryPlan({ conceptOrder: 1, now: value, concepts: [{ order: 1, state: 'admitted' }] }).steps.map(
+      (step) => step.dueAt,
+    ),
 );
 
 // market: the seven-day follow-up window derived from the parsed instants.
@@ -278,7 +284,8 @@ const INVALID_CLAIM = { id: 'claim-1', state: 'active', resolutionTime: '2026-12
 
 const PARSERS = {
   cadence: (value) => capWindow('daily', value, '2026-12-09T13:00:00+08:00'),
-  learning: (value) => retryPlan({ conceptOrder: 1, now: value }),
+  learning: (value) =>
+    retryPlan({ conceptOrder: 1, now: value, concepts: [{ order: 1, state: 'admitted' }] }),
   market: (value) => recurrence({ firstAppearanceAt: value, reportedAt: '2026-12-10T00:00:00+08:00' }),
   practice: (value) => dueClaims({ claims: [INVALID_CLAIM], now: value }),
   monthly: (value) =>

@@ -16,7 +16,7 @@ A successful explanation names the channel, at least one reacting actor, and sta
 
 ## Re-teach and retries
 
-An incomplete explanation triggers a simpler re-teach (FR-17). The retry is spaced at two days, one week and one month. After the last attempt the concept waits until it recurs naturally, and there is no later scheduled attempt.
+An incomplete explanation triggers a simpler re-teach (FR-17). The retry is spaced at two days, one week and one month. After the last attempt the concept waits until it recurs naturally, and there is no later scheduled attempt. A retry after an incomplete explanation exists only for an admitted concept: an incomplete explanation of an unadmitted concept records the gap and queues no retry until the concept is admitted. A failed prior-knowledge test still schedules its retry per FR-20 (the pending next concept), independent of that admission guard.
 
 ## Admission and the weekly allowance
 
@@ -24,7 +24,7 @@ Admission requires every 9.9 prerequisite to be introduced and demonstrated (FR-
 
 ## Demonstration and the re-check
 
-A concept is demonstrated after two successful explanations on separate days, through a prior-knowledge test, or through the first-run diagnostic (FR-19). Every demonstrated concept is re-checked once at the next quarterly review. The two-explanation route gates the unlocking of the next concept, while the other two routes do not. A failed re-check reopens the concept and schedules a retry. Demonstrated dependants are not revoked.
+A concept is demonstrated after two successful explanations on separate days, through a prior-knowledge test, or through the first-run diagnostic (FR-19). An item whose channel concept is beyond the admitted spine may be selected and explained; a successful explanation of an unadmitted concept is recorded as pending admission and demonstrates only once the concept is admitted. Every demonstrated concept is re-checked once at the next quarterly review; a re-check applies only to an admitted concept. The two-explanation route gates the unlocking of the next concept, while the other two routes do not. A failed re-check reopens the concept and schedules a retry. Demonstrated dependants are not revoked.
 
 ## Diagnostic and prior knowledge
 

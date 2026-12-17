@@ -270,8 +270,13 @@ export function reviewExplanation({ item, attempt, read = false }) {
  * The FR-17 retry schedule: a simpler re-teach, then two days, one week and one
  * month, then natural recurrence only.
  */
-export function retryPlan({ conceptOrder, now }) {
-  assertSpineOrder(conceptOrder);
+function isAdmittedConcept(concepts, conceptOrder) {
+  const state = stateByOrder(concepts).get(conceptOrder);
+  return state === 'admitted' || state === 'demonstrated';
+}
+
+/** The three-step spaced retry schedule shared by FR-17 and FR-20 retries. */
+function retrySchedule(conceptOrder, now) {
   return {
     conceptOrder,
     reTeach: { simpler: true },
@@ -282,6 +287,18 @@ export function retryPlan({ conceptOrder, now }) {
     })),
     afterLast: { waitForNaturalRecurrence: true, laterScheduledAttempts: 0 },
   };
+}
+
+export function retryPlan({ conceptOrder, now, concepts = [] }) {
+  assertSpineOrder(conceptOrder);
+  // A retry after an incomplete explanation exists only for an admitted
+  // concept (FR-17, FR-19); an unadmitted concept queues no retry until
+  // admitted. A failed prior-knowledge test keeps its retry per FR-20 (see
+  // priorKnowledgeTest).
+  if (!isAdmittedConcept(concepts, conceptOrder)) {
+    return Object.freeze({ conceptOrder, queued: false, reason: 'concept_not_admitted' });
+  }
+  return Object.freeze({ queued: true, ...retrySchedule(conceptOrder, now) });
 }
 
 /**
@@ -396,28 +413,64 @@ export function assessDemonstration({
   corrections = [],
   priorKnowledgePass = null,
   diagnosticPass = null,
+  concepts = [],
 }) {
   assertSpineOrder(conceptOrder);
   const successes = explanations.filter((explanation) => explanation.verdict === 'successful');
   const successCount = successes.length;
   const days = new Set(successes.map((explanation) => declaredDay(explanation.at)));
   const distinctDays = days.size >= 2;
+  const admitted = isAdmittedConcept(concepts, conceptOrder);
 
-  let route = null;
-  if (isDemonstrationPass(priorKnowledgePass)) route = 'prior_knowledge';
-  else if (isDemonstrationPass(diagnosticPass)) route = 'diagnostic';
-  else if (successCount >= 2 && distinctDays) route = 'two_explanations';
+  // Prior-knowledge and diagnostic passes still demonstrate directly.
+  let passRoute = null;
+  if (isDemonstrationPass(priorKnowledgePass)) passRoute = 'prior_knowledge';
+  else if (isDemonstrationPass(diagnosticPass)) passRoute = 'diagnostic';
 
+  if (passRoute !== null) {
+    return Object.freeze({
+      conceptOrder,
+      demonstrated: true,
+      route: passRoute,
+      successCount,
+      distinctDays,
+      progress: true,
+      pendingAdmission: false,
+      reCheck: {
+        at: 'next_quarterly_review',
+        count: 1,
+        gatesNextConcept: false,
+      },
+    });
+  }
+
+  // A successful explanation of an unadmitted concept is recorded as pending
+  // admission; it demonstrates only once the concept is admitted (FR-17/FR-19,
+  // glossary Pending admission).
+  if (!admitted) {
+    return Object.freeze({
+      conceptOrder,
+      demonstrated: false,
+      route: null,
+      successCount,
+      distinctDays,
+      progress: successCount > 0 || corrections.length > 0,
+      pendingAdmission: successCount > 0,
+      reCheck: null,
+    });
+  }
+
+  const route = successCount >= 2 && distinctDays ? 'two_explanations' : null;
   const demonstrated = route !== null;
 
-  return {
+  return Object.freeze({
     conceptOrder,
     demonstrated,
     route,
     successCount,
     distinctDays,
-    progress:
-      demonstrated || successCount > 0 || corrections.length > 0,
+    progress: demonstrated || successCount > 0 || corrections.length > 0,
+    pendingAdmission: false,
     reCheck: demonstrated
       ? {
           at: 'next_quarterly_review',
@@ -425,7 +478,7 @@ export function assessDemonstration({
           gatesNextConcept: route === 'two_explanations',
         }
       : null,
-  };
+  });
 }
 
 /**
@@ -434,6 +487,14 @@ export function assessDemonstration({
  */
 export function quarterlyRecheck({ conceptOrder, route, passed, at, concepts = [] }) {
   assertSpineOrder(conceptOrder);
+  if (!isAdmittedConcept(concepts, conceptOrder)) {
+    return Object.freeze({
+      conceptOrder,
+      rechecked: false,
+      reason: 'concept_not_admitted',
+      retry: null,
+    });
+  }
   const gatesNextConcept = route === 'two_explanations';
   const demonstratedDependants = concepts
     .filter(
@@ -452,7 +513,7 @@ export function quarterlyRecheck({ conceptOrder, route, passed, at, concepts = [
     passed,
     reopened: !passed,
     conceptState: passed ? 'demonstrated' : 'admitted',
-    retry: passed ? null : retryPlan({ conceptOrder, now: at }),
+    retry: passed ? null : retryPlan({ conceptOrder, now: at, concepts }),
     gatesNextConcept,
     nextConceptUnlocked: passed || !gatesNextConcept,
     dependantsRevoked: false,
@@ -571,7 +632,11 @@ export function priorKnowledgeTest({ claimedOrder, nextOrder, attempts = 0, pass
     demonstrated: passed === true,
     testCount: attempts + 1,
     gradedAgainst,
-    retry: passed === true ? null : retryPlan({ conceptOrder: claimedOrder, now }),
+    // FR-20: a failed prior-knowledge test still schedules its three-step
+    // retry (the pending next concept), independent of the FR-17 admission
+    // guard that applies to the incomplete-explanation retry queue.
+    retry:
+      passed === true ? null : Object.freeze(retrySchedule(claimedOrder, now)),
   };
 }
 

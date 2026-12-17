@@ -44,6 +44,10 @@ A cadence runs only when the reader asks for it; any cadence the reader did not 
 When the reader asks for several cadences they run daily, weekly, monthly, quarterly and yearly in one session.
 The order is fixed, so a shorter cadence completes before the longer cadence that consumes its records.
 
+## Weekly comparison provenance
+
+The weekly moved test applies the 9.8 daily normal range to each covered day's close-to-close change, using the covered days' changes from the daily records or public data; the week-over-week change is shown for context and does not drive the moved test. One named public series supplies each instrument's quote and its normal-range bar, and the bar's source and as-of time are recorded and shown with the figure.
+
 ## Blocked cadence: missing reader-written input
 
 When the reader declines or skips a cadence's required reader-written text (the weekly reader account, the monthly model revision or the yearly letter to self), the run does not call the builder with empty text. It records an open `gap_record` in the record log with `gap: missing_reader_input`, the `cadence` and the `missing` input name, renders no artifact, leaves the completion marker unchanged and releases the run; the cadence remains due until the reader supplies the text. No record states that the reader wrote text that was not written, and no `model_revision`, `framework_version` or letter record is created.

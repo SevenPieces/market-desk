@@ -507,8 +507,13 @@ test('a correction is progress but does not demonstrate the concept', () => {
 });
 
 test('an incomplete explanation retries at two days, one week and one month, then waits for natural recurrence', () => {
-  const plan = LEARNING.retryPlan({ conceptOrder: 3, now: NOW });
+  const plan = LEARNING.retryPlan({
+    conceptOrder: 3,
+    now: NOW,
+    concepts: [{ order: 3, state: 'admitted' }],
+  });
 
+  assert.equal(plan.queued, true);
   assert.equal(plan.conceptOrder, 3);
   assert.deepEqual(plan.reTeach, { simpler: true });
   assert.equal(plan.steps.length, 3);
@@ -641,10 +646,12 @@ test('two successful explanations on separate days demonstrate a concept', () =>
       { at: `${DAY}T10:00:00+08:00`, verdict: 'successful' },
       { at: `${NEXT_DAY}T10:00:00+08:00`, verdict: 'successful' },
     ],
+    concepts: [{ order: 4, state: 'admitted' }],
   });
 
   assert.equal(result.demonstrated, true);
   assert.equal(result.route, 'two_explanations');
+  assert.equal(result.pendingAdmission, false);
   assert.equal(result.successCount, 2);
   assert.equal(result.distinctDays, true);
   assert.equal(result.reCheck.count, 1);
@@ -659,6 +666,7 @@ test('two successes on the same day do not demonstrate the concept', () => {
       { at: `${DAY}T10:00:00+08:00`, verdict: 'successful' },
       { at: `${DAY}T15:00:00+08:00`, verdict: 'successful' },
     ],
+    concepts: [{ order: 4, state: 'admitted' }],
   });
 
   assert.equal(result.demonstrated, false);
@@ -1120,4 +1128,84 @@ test('spine-bound demonstration and re-check entry points refuse an out-of-spine
       `reconcileDeferrals refuses order ${order}`,
     );
   }
+});
+
+
+test('an unadmitted concept queues no retry plan (D5)', () => {
+  const unadmitted = LEARNING.retryPlan({ conceptOrder: 3, now: NOW, concepts: [] });
+  assert.equal(unadmitted.queued, false);
+  assert.equal(unadmitted.reason, 'concept_not_admitted');
+  assert.equal(unadmitted.steps, undefined, 'no retry steps are queued for an unadmitted concept');
+
+  for (const state of ['admitted', 'demonstrated']) {
+    const plan = LEARNING.retryPlan({
+      conceptOrder: 3,
+      now: NOW,
+      concepts: [{ order: 3, state }],
+    });
+    assert.equal(plan.queued, true, `a ${state} concept queues a retry plan`);
+    assert.equal(plan.steps.length, 3, `a ${state} concept queues the three spaced steps`);
+    assert.deepEqual(plan.steps.map((step) => step.spacing), ['two_days', 'one_week', 'one_month']);
+  }
+});
+
+test('two explanations of an unadmitted concept are recorded as pending admission, not demonstrated (D5)', () => {
+  const explanations = [
+    { at: `${DAY}T10:00:00+08:00`, verdict: 'successful' },
+    { at: `${NEXT_DAY}T10:00:00+08:00`, verdict: 'successful' },
+  ];
+
+  const pending = LEARNING.assessDemonstration({ conceptOrder: 4, explanations, concepts: [] });
+  assert.equal(pending.demonstrated, false);
+  assert.equal(pending.route, null);
+  assert.equal(pending.pendingAdmission, true);
+  assert.equal(pending.reCheck, null);
+
+  const admitted = LEARNING.assessDemonstration({
+    conceptOrder: 4,
+    explanations,
+    concepts: [{ order: 4, state: 'admitted' }],
+  });
+  assert.equal(admitted.demonstrated, true);
+  assert.equal(admitted.route, 'two_explanations');
+  assert.equal(admitted.pendingAdmission, false);
+  assert.equal(admitted.reCheck.count, 1);
+
+  for (const [key, route] of [
+    ['priorKnowledgePass', 'prior_knowledge'],
+    ['diagnosticPass', 'diagnostic'],
+  ]) {
+    const pass = LEARNING.assessDemonstration({ conceptOrder: 4, [key]: true, concepts: [] });
+    assert.equal(pass.demonstrated, true, `${key} still demonstrates an unadmitted concept`);
+    assert.equal(pass.route, route, `${key} keeps its route`);
+  }
+});
+
+test('the quarterly recheck of an unadmitted concept reports it and changes no state (D5)', () => {
+  const concepts = [];
+  const result = LEARNING.quarterlyRecheck({
+    conceptOrder: 4,
+    route: 'two_explanations',
+    passed: false,
+    at: '2027-04-01T10:00:00+08:00',
+    concepts,
+  });
+  assert.equal(result.rechecked, false);
+  assert.equal(result.reason, 'concept_not_admitted');
+  assert.equal(result.retry, null);
+  assert.notEqual(result.reopened, true, 'the concept is not reopened');
+  assert.notEqual(result.conceptState, 'admitted', 'the concept state is not changed');
+  assert.deepEqual(concepts, [], 'the concepts list is not mutated');
+
+  const admitted = LEARNING.quarterlyRecheck({
+    conceptOrder: 4,
+    route: 'two_explanations',
+    passed: true,
+    at: '2027-04-01T10:00:00+08:00',
+    concepts: [{ order: 4, state: 'admitted' }],
+  });
+  assert.equal(admitted.checks, 1);
+  assert.equal(admitted.passed, true);
+  assert.equal(admitted.reopened, false);
+  assert.equal(admitted.retry, null);
 });

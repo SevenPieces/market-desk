@@ -32,9 +32,17 @@
  *     gaps: [{ kind: 'explanation_gap', itemId, linkId, quote, missing }],
  *     items: [{ id, headline, domain, state: 'unread'|'read-unexplained'|'explained' }],
  *     tape: {
- *       current:  [{ instrument, value, driver, normalRange }],
+ *       current:  [{ instrument, value, driver, series, dailyChanges,
+ *                   normalRange, normalRangeSource, normalRangeAsOf,
+ *                   source, publicationTime, asOf }],
  *       previous: [{ instrument, value }],
  *     },
+ *     - `series` names the public series supplying the quote and the bar;
+ *       `dailyChanges` is the covered days' close-to-close changes (numbers);
+ *       `normalRangeSource` and `normalRangeAsOf` attribute the normal-range
+ *       bar. All four are required and non-empty; a missing one throws a
+ *       TypeError naming the instrument.
+
  *     account: {
  *       writtenWithoutArtifacts: true,
  *       explanations: [{ instrument, mechanism?, channel? }],
@@ -63,10 +71,14 @@
  *       also present in `records`.
  *     - Week-over-week comparison: `{ week, previousWeek, rows, drivers, moved,
  *       movedCount }`; each row `{ instrument, previousValue, currentValue,
- *       change, direction, driver, normalRange, moved }`. `moved` is true
- *       exactly when the absolute change exceeds the row's normal range (the
- *       strict rule of `market.qualifies`); `moved` lists the instruments in
- *       tape order and `drivers` the distinct non-null row drivers.
+ *       change, direction, driver, series, dailyChanges, normalRange,
+ *       normalRangeSource, normalRangeAsOf, moved, source, publicationTime,
+ *       asOf }`. `moved` is true exactly when at least one covered day's
+ *       close-to-close change in `dailyChanges` has an absolute value greater
+ *       than the row's normal range (the strict rule of `market.qualifies`);
+ *       the week-over-week `change` is shown for context and does not replace
+ *       that test. `moved` lists the instruments in tape order and `drivers`
+ *       the distinct non-null row drivers.
  *     - Reader's unaided account: `{ writtenWithoutArtifacts, addressed,
  *       moved, addressedMoved, movedCount, score, scoreStatement,
  *       mechanismCoverage, unreadBarItems, gaps, whatWouldChangeMyMind }`.
@@ -246,11 +258,11 @@ function weeklyInput(overrides = {}) {
     ],
     tape: {
       current: [
-        { instrument: 'S&P 500', value: 5123.45, driver: 'Asset prices', normalRange: 20, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
-        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks', normalRange: 20, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
-        { instrument: 'Nikkei 225', value: 39100.5, driver: 'Currency', normalRange: 200, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
-        { instrument: 'US dollar index', value: 103.4, driver: 'Policy rates and money', normalRange: 0.8, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
-        { instrument: 'copper', value: 4.25, driver: 'Commodity supply shocks', normalRange: 0.1, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'S&P 500', value: 5123.45, driver: 'Asset prices', series: 'Example Market Data S&P 500 daily closes', dailyChanges: [30, 5], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks', series: 'Example Market Data gold daily closes', dailyChanges: [25, 5], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'Nikkei 225', value: 39100.5, driver: 'Currency', series: 'Example Market Data Nikkei 225 daily closes', dailyChanges: [-210, -140], normalRange: 200, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'US dollar index', value: 103.4, driver: 'Policy rates and money', series: 'Example Market Data dollar index daily closes', dailyChanges: [1.1, -0.1], normalRange: 0.8, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'copper', value: 4.25, driver: 'Commodity supply shocks', series: 'Example Market Data copper daily closes', dailyChanges: [0.05, 0.01], normalRange: 0.1, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
       ],
       previous: [
         { instrument: 'S&P 500', value: 5090.0 },
@@ -478,7 +490,7 @@ test('when no tape instrument moved, the score is null and the account states so
   const section = artifact({
     tape: {
       current: [
-        { instrument: 'S&P 500', value: 5091, driver: 'Asset prices', normalRange: 20, source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'S&P 500', value: 5091, driver: 'Asset prices', series: 'Example Market Data S&P 500 daily closes', dailyChanges: [1, 0.5], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
       ],
       previous: [{ instrument: 'S&P 500', value: 5090 }],
     },
@@ -587,7 +599,11 @@ test('the week-over-week comparison attributes every numeric figure (A-2)', () =
             instrument: 'S&P 500',
             value: 5123.45,
             driver: 'Asset prices',
+            series: 'Example Market Data S&P 500 daily closes',
+            dailyChanges: [5, 3],
             normalRange: 20,
+            normalRangeSource: 'Example Market Data',
+            normalRangeAsOf: '2026-12-11T14:00:00+08:00',
             source: 'Example Market Data',
             publicationTime: '2026-12-11T15:00:00+08:00',
             asOf: '2026-12-11T15:00:00+08:00',
@@ -596,7 +612,11 @@ test('the week-over-week comparison attributes every numeric figure (A-2)', () =
             instrument: 'gold',
             value: 2650.4,
             driver: 'Commodity supply shocks',
+            series: 'Example Market Data gold daily closes',
+            dailyChanges: [5, 3],
             normalRange: 20,
+            normalRangeSource: 'Example Market Data',
+            normalRangeAsOf: '2026-12-11T14:00:00+08:00',
             source: 'Example Market Data',
             publicationTime: '2026-12-11T15:00:00+08:00',
             asOf: '2026-12-11T15:00:00+08:00',
@@ -646,7 +666,11 @@ test('run-supplied weekly comparison labels containing link syntax do not form M
             instrument: `S&P 500 ${injection}`,
             value: 5123.45,
             driver: 'Asset prices',
+            series: 'Example Market Data S&P 500 daily closes',
+            dailyChanges: [5, 3],
             normalRange: 20,
+            normalRangeSource: 'Example Market Data',
+            normalRangeAsOf: '2026-12-11T14:00:00+08:00',
             source: injection,
             publicationTime: '2026-12-11T15:00:00+08:00',
             asOf: '2026-12-11T15:00:00+08:00',
@@ -668,4 +692,163 @@ test('a missing weekly unaided account is refused like an unverified one (F1)', 
   assert.throws(() => artifact({ account: null }), TypeError, 'a null account is refused');
   assert.throws(() => artifact({ account: undefined }), TypeError, 'a missing account is refused');
   assert.throws(() => artifact({ account: {} }), TypeError, 'an account without the verification flag is refused');
+});
+
+
+test("the weekly moved test uses each covered day's change, not the week-over-week change (D2)", () => {
+  const baseRow = {
+    driver: 'Asset prices',
+    series: 'Example Market Data S&P 500 daily closes',
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+  };
+  const result = artifact({
+    tape: {
+      current: [
+        { ...baseRow, instrument: 'S&P 500', value: 5110, dailyChanges: [25, -5] },
+        {
+          ...baseRow,
+          instrument: 'gold',
+          value: 5130,
+          driver: 'Commodity supply shocks',
+          series: 'Example Market Data gold daily closes',
+          dailyChanges: [18, -15, 20],
+        },
+      ],
+      previous: [
+        { instrument: 'S&P 500', value: 5100 },
+        { instrument: 'gold', value: 5090 },
+      ],
+    },
+    account: { ...account(), explanations: [] },
+  });
+
+  const comparison = result.sections['Week-over-week comparison'];
+  const sp = comparison.rows.find((row) => row.instrument === 'S&P 500');
+  assert.equal(sp.change, 10, 'the week-over-week change is still shown for context');
+  assert.equal(
+    sp.moved,
+    true,
+    'a covered day above the range moves the instrument even when the week-over-week change is below it',
+  );
+
+  const gold = comparison.rows.find((row) => row.instrument === 'gold');
+  assert.equal(gold.change, 40, 'the week-over-week change is still shown for context');
+  assert.equal(
+    gold.moved,
+    false,
+    'a week-over-week change above the range does not move an instrument when every covered day is at or below it',
+  );
+
+  assert.deepEqual(comparison.moved, ['S&P 500'], 'the moved set follows the covered-day rule');
+  assert.equal(comparison.movedCount, 1);
+
+  const accountSection = result.sections["Reader's unaided account"];
+  assert.deepEqual(accountSection.moved, ['S&P 500'], 'the account moved set follows the covered-day rule');
+  assert.equal(accountSection.movedCount, 1);
+  assert.equal(accountSection.score, 0, 'the score denominator follows the covered-day moved set');
+});
+
+test('a weekly tape row missing series, dailyChanges or bar provenance is refused naming the instrument (D3)', () => {
+  const base = {
+    instrument: 'S&P 500',
+    value: 5123.45,
+    driver: 'Asset prices',
+    series: 'Example Market Data S&P 500 daily closes',
+    dailyChanges: [30, 5],
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+  };
+  const badByField = {
+    series: [undefined, null, ''],
+    dailyChanges: [undefined, null, '30', 30, {}, [NaN], [Infinity]],
+    normalRangeSource: [undefined, null, ''],
+    normalRangeAsOf: [undefined, null, ''],
+  };
+  for (const [field, badValues] of Object.entries(badByField)) {
+    for (const badValue of badValues) {
+      const row = { ...base };
+      if (badValue === undefined) delete row[field];
+      else row[field] = badValue;
+      assert.throws(
+        () =>
+          artifact({
+            tape: { current: [row], previous: [{ instrument: 'S&P 500', value: 5090 }] },
+          }),
+        (error) => {
+          assert.ok(error instanceof TypeError, `${field}=${JSON.stringify(badValue)} throws a TypeError`);
+          assert.match(String(error.message), /S&P 500/, 'the error names the instrument');
+          return true;
+        },
+      );
+    }
+  }
+
+  // An empty dailyChanges list is valid: the market was closed on every
+  // covered day, so nothing moved, while the week-over-week change is shown.
+  const emptyDays = artifact({
+    tape: {
+      current: [{ ...base, dailyChanges: [] }],
+      previous: [{ instrument: 'S&P 500', value: 5090 }],
+    },
+  }).sections['Week-over-week comparison'];
+  const row = emptyDays.rows.find((entry) => entry.instrument === 'S&P 500');
+  assert.equal(row.moved, false, 'empty dailyChanges yields moved:false');
+  assert.equal(row.change, 33.45, 'the week-over-week change is still shown');
+  assert.deepEqual(emptyDays.moved, []);
+});
+
+test('the weekly comparison shows the series and the bar source and as-of with the figure (D3)', () => {
+  const rendered = renderArtifact(
+    artifact({
+      tape: {
+        current: [
+          {
+            instrument: 'S&P 500',
+            value: 5123.45,
+            driver: 'Asset prices',
+            series: 'Example Market Data S&P 500 daily closes',
+            dailyChanges: [30, 5],
+            normalRange: 20,
+            normalRangeSource: 'Example Range Authority',
+            normalRangeAsOf: '2026-12-11T13:30:00+08:00',
+            source: 'Example Market Data',
+            publicationTime: '2026-12-11T15:00:00+08:00',
+            asOf: '2026-12-11T15:00:00+08:00',
+          },
+        ],
+        previous: [{ instrument: 'S&P 500', value: 5090 }],
+      },
+    }),
+  );
+
+  // Markdown carries the series raw; HTML escapes the ampersand.
+  assert.ok(
+    rendered.markdown.includes('Example Market Data S&P 500 daily closes'),
+    'Markdown shows the series',
+  );
+  assert.ok(
+    rendered.html.includes('Example Market Data S&amp;P 500 daily closes'),
+    'HTML shows the series with the ampersand escaped',
+  );
+  assert.ok(
+    !rendered.html.includes('Example Market Data S&P 500 daily closes'),
+    'HTML does not emit an unescaped ampersand',
+  );
+  for (const [label, text] of [
+    ['Markdown', rendered.markdown],
+    ['HTML', rendered.html],
+  ]) {
+    assert.ok(text.includes('Example Range Authority'), `${label} shows the bar source`);
+    assert.match(text, /2026-12-11(?:T| )13:30/, `${label} shows the bar as-of time`);
+    assert.ok(text.includes('5123.45'), `${label} shows the figure`);
+  }
 });

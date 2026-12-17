@@ -954,6 +954,10 @@ function weeklyGapLines(section) {
   return lines;
 }
 
+function normalRangeBarText(row) {
+  return `${showValue(row.normalRange)} — ${showValue(row.normalRangeSource)}, as of ${showValue(row.normalRangeAsOf)}`;
+}
+
 function weeklyComparisonLines(section) {
   const movedText =
     section.moved.length === 0
@@ -963,13 +967,15 @@ function weeklyComparisonLines(section) {
     `Covered week: ${inlineText(showValue(section.week?.start))} to ${inlineText(showValue(section.week?.end))}; previous week: ${inlineText(showValue(section.previousWeek?.start))} to ${inlineText(showValue(section.previousWeek?.end))}.`,
     '',
     markdownTable(
-      ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
+      ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.rows.map((row) => [
         labelCell(row.instrument),
         labelCell(showValue(row.previousValue)),
         labelCell(showValue(row.currentValue)),
         labelCell(showValue(row.change)),
         labelCell(showValue(row.direction)),
+        labelCell(showValue(row.series)),
+        labelCell(normalRangeBarText(row)),
         showValue(row.driver),
         labelCell(showValue(row.source)),
         labelCell(showTime(row.publicationTime)),
@@ -1110,13 +1116,15 @@ function weeklyComparisonHtml(section) {
       ? 'none'
       : `${section.moved.map(inlineText).join('; ')} (${section.movedCount} of ${section.rows.length})`;
   return `<p>Covered week: ${escapeHtml(showValue(section.week?.start))} to ${escapeHtml(showValue(section.week?.end))}; previous week: ${escapeHtml(showValue(section.previousWeek?.start))} to ${escapeHtml(showValue(section.previousWeek?.end))}.</p>${htmlTable(
-    ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
+    ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Series', 'Normal-range bar', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
     section.rows.map((row) => [
       row.instrument,
       showValue(row.previousValue),
       showValue(row.currentValue),
       showValue(row.change),
       showValue(row.direction),
+      showValue(row.series),
+      normalRangeBarText(row),
       showValue(row.driver),
       showValue(row.source),
       showTime(row.publicationTime),
