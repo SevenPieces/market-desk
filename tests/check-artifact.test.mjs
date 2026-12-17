@@ -1499,6 +1499,37 @@ test('the daily gate rejects placeholder sources in the tape row, item figures a
     ),
   );
   assertAccepted(outletControl, 'an ordinary item outlet passes');
+  assertAccepted(
+    runCheck(
+      sample.replace(
+        '- Source: Example Wire — https://example.com/a',
+        '- Source: Example Wire — https://ok.example/1',
+      ),
+    ),
+    'a plain valid outlet with a URL passes',
+  );
+
+  // Empty outlet with the template/delimiter space(s) around the dash fails.
+  for (const [label, sourceLine, corroborationLine] of [
+    ['empty outlet template space', '- Source:  — https://ok.example/1', null],
+    ['empty outlet multiple spaces', '- Source:   — https://ok.example/1', null],
+    ['empty corroboration template space', null, '- Corroboration:  — https://ok.example/2'],
+    ['empty corroboration multiple spaces', null, '- Corroboration:   — https://ok.example/2'],
+  ]) {
+    let mutated = sample;
+    if (sourceLine !== null) {
+      mutated = mutated.replace('- Source: Example Wire — https://example.com/a', sourceLine);
+    } else {
+      mutated = mutated.replace(
+        '- Source: Example Wire — https://example.com/a',
+        `- Source: Example Wire — https://example.com/a\n${corroborationLine}`,
+      );
+    }
+    assert.notEqual(mutated, sample, `${label}: fixture mutated`);
+    const result = runCheck(mutated);
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, /daily-item-source/, `${label}: reports daily-item-source`);
+  }
 });
 
 test('daily Context accepts non-empty policy-rate level strings while range levels stay numeric (ADV5-3, ADV5-4)', () => {

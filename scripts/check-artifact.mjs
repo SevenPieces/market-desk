@@ -948,7 +948,7 @@ function checkDailyStructure(lines, cadence, sections) {
     }
     for (const line of block.split('\n')) {
       const trimmedLine = line.trim();
-      const outletMatch = /^-(?:\s*)(Source|Corroboration):\s*(.*)$/i.exec(trimmedLine);
+      const outletMatch = /^-\s*(Source|Corroboration):\s?(.*)$/i.exec(trimmedLine);
       if (outletMatch === null) continue;
       const segments =
         outletMatch[1].toLowerCase() === 'corroboration'
