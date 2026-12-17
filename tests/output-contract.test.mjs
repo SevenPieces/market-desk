@@ -299,3 +299,10 @@ test('output-contract.md states the HTML presentation contract (F-2)', () => {
     'the header/section panel structure is stated',
   );
 });
+
+
+test('output-contract.md states the static validators are heuristics with known limits (NEW-2)', () => {
+  const text = normalize(readOutputContract());
+  assert.match(text, /heuristic|safety-net/i, 'the validators are described as heuristics');
+  assert.match(text, /not exhaustive|known limitation/i, 'their limits are stated');
+});

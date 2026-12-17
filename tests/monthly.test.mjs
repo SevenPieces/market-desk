@@ -802,3 +802,61 @@ test('a numeric proxy what-moved passes both gates (D-1)', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('run-supplied monthly labels containing link syntax do not form Markdown links (NEW-1)', () => {
+  const injection = '[x](javascript:alert(1))';
+  const rendered = renderArtifact(
+    artifact({
+      regime: {
+        policyStance: {
+          current: 4.5,
+          previous: 4.75,
+          source: injection,
+          publicationTime: '2026-12-01T09:00:00+08:00',
+          asOf: '2026-12-01T09:00:00+08:00',
+        },
+        inflation: {
+          current: 2.8,
+          previous: 3.0,
+          source: 'Example Statistics Office release',
+          publicationTime: '2026-12-01T09:00:00+08:00',
+          asOf: '2026-12-01T09:00:00+08:00',
+        },
+        growth: {
+          current: 2.1,
+          previous: 1.9,
+          source: 'Example Statistics Office release',
+          publicationTime: '2026-12-01T09:00:00+08:00',
+          asOf: '2026-12-01T09:00:00+08:00',
+        },
+        credit: {
+          current: 5.2,
+          previous: 5.4,
+          source: 'Example Central Bank release',
+          publicationTime: '2026-12-01T09:00:00+08:00',
+          asOf: '2026-12-01T09:00:00+08:00',
+        },
+      },
+      tape: {
+        current: [
+          {
+            instrument: `S&P 500 ${injection}`,
+            value: 5123.45,
+            driver: 'Asset prices',
+            source: injection,
+            publicationTime: '2026-12-11T15:00:00+08:00',
+            asOf: '2026-12-11T15:00:00+08:00',
+          },
+        ],
+        previous: [{ instrument: `S&P 500 ${injection}`, value: 5090.0 }],
+      },
+    }),
+  );
+  assert.doesNotMatch(
+    rendered.markdown,
+    /\]\(javascript:/i,
+    'no Markdown link is formed from a monthly regime or comparison label',
+  );
+  assert.doesNotMatch(rendered.html, /href\s*=\s*["']\s*javascript:/i);
+});

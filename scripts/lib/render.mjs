@@ -7,7 +7,7 @@
  * readable offline and as structured text without script execution. No
  * network, no external asset and no I/O at render time.
  */
-import { DECLARED_TIME_ZONE, REQUIRED_SECTIONS } from './contract.mjs';
+import { DECLARED_TIME_ZONE, REQUIRED_SECTIONS, toDeclaredZone } from './contract.mjs';
 import { TAPE_INSTRUMENTS } from './parameters.mjs';
 
 // Adapted from the family renderer's HTML-escape chain; see reuse.md (same escape order keeps rendered HTML safe).
@@ -132,6 +132,31 @@ function proseText(value) {
     .replace(/>/g, '&gt;');
 }
 
+/**
+ * A run-supplied label on the trusted path (source/outlet names, figure or
+ * market-table labels, instruments, timestamps): parentheses stay readable
+ * ("Yahoo Finance (COMEX copper HG=F)") while Markdown link/HTML syntax is
+ * escaped — brackets, exclamation marks, angle brackets and line breaks — so a
+ * label cannot become a Markdown link or raw HTML (NEW-1).
+ */
+function labelText(value) {
+  return String(value ?? '')
+    .replace(/\r\n|\r|\n/g, ' ')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    // Break any literal Markdown link/image delimiter pair while leaving
+    // ordinary parentheses ("Yahoo Finance (COMEX copper HG=F)") readable.
+    .replace(/\]\(/g, ']\\(')
+    .replace(/([\[\]!])/g, '\\$1');
+}
+
+const LABEL_CELL = Symbol('label-cell');
+
+/** Mark a table cell as a run-supplied label rather than renderer prose. */
+function labelCell(value) {
+  return { [LABEL_CELL]: true, value: String(value ?? '') };
+}
+
 const TRUSTED_CELL = Symbol('trusted-cell');
 
 /** Mark a table cell as trusted generated prose rather than untrusted text. */
@@ -143,6 +168,9 @@ function trusted(value) {
 function tableText(value) {
   if (value !== null && typeof value === 'object' && value[TRUSTED_CELL]) {
     return proseText(value.value).replace(/\|/g, '\\|');
+  }
+  if (value !== null && typeof value === 'object' && value[LABEL_CELL]) {
+    return labelText(value.value).replace(/\|/g, '\\|');
   }
   return inlineText(value).replace(/\|/g, '\\|');
 }
@@ -172,11 +200,11 @@ function markdownLink(label, url) {
 }
 
 function linkMarkdown(label, url) {
-  // The outlet label is trusted generated metadata (parentheses stay as
-  // written); the URL stays untrusted text (F5).
+  // The outlet label is a run-supplied label (parentheses stay readable, link
+  // syntax escaped); the URL stays untrusted text (F5/NEW-1).
   return url === null || url === undefined || String(url).trim() === ''
-    ? proseText(label)
-    : `${proseText(label)} — ${inlineText(url)}`;
+    ? labelText(label)
+    : `${labelText(label)} — ${inlineText(url)}`;
 }
 
 function markdownTable(headers, rows) {
@@ -231,8 +259,8 @@ function itemMarkdown(item, index) {
   lines.push(`- Domain: ${inlineText(item.domain)}`);
   lines.push(`- Mark: ${mark}`);
   if (item.followsUp) lines.push(`- Follows up: ${inlineText(item.followsUp)}`);
-  lines.push(`- Published: ${proseText(showTime(item.publicationTime))} (Asia/Shanghai)`);
-  lines.push(`- As of: ${proseText(showTime(item.asOf))} (Asia/Shanghai)`);
+  lines.push(`- Published: ${labelText(showTime(item.publicationTime))} (Asia/Shanghai)`);
+  lines.push(`- As of: ${labelText(showTime(item.asOf))} (Asia/Shanghai)`);
   if (item.primary) {
     lines.push(`- Source: ${linkMarkdown(item.primary.outlet, item.primary.url)}`);
   }
@@ -263,9 +291,9 @@ function itemMarkdown(item, index) {
           figure.label,
           showValue(figure.value),
           showValue(figure.unit),
-          trusted(figure.source),
-          trusted(showTime(figure.publicationTime)),
-          trusted(showTime(figure.asOf)),
+          labelCell(figure.source),
+          labelCell(showTime(figure.publicationTime)),
+          labelCell(showTime(figure.asOf)),
         ]),
       ),
     );
@@ -320,9 +348,9 @@ function itemHtml(item, index) {
           figure.label,
           showValue(figure.value),
           showValue(figure.unit),
-          trusted(figure.source),
-          trusted(showTime(figure.publicationTime)),
-          trusted(showTime(figure.asOf)),
+          labelCell(figure.source),
+          labelCell(showTime(figure.publicationTime)),
+          labelCell(showTime(figure.asOf)),
         ]),
       ),
     );
@@ -359,7 +387,7 @@ function expectationLine(entry) {
     expectedText === '' || expectedText === '—'
       ? '; expected: no expectation was stated'
       : `; expected: ${inlineText(expectedText)}`;
-  return `- ${label} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${proseText(showValue(entry.asOf))}; recorded: ${proseText(showValue(entry.recordedAt))}${expectedPart}; scored: no.`;
+  return `- ${label} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${labelText(showValue(entry.asOf))}; recorded: ${labelText(showValue(entry.recordedAt))}${expectedPart}; scored: no.`;
 }
 
 function monthlyRegimeLines(section) {
@@ -369,13 +397,13 @@ function monthlyRegimeLines(section) {
     markdownTable(
       ['Dimension', 'Current', 'Previous', 'Change', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.entries.map((entry) => [
-        trusted(entry.dimension),
-        trusted(showValue(entry.current)),
-        trusted(showValue(entry.previous)),
-        trusted(showValue(entry.change)),
-        trusted(showValue(entry.source)),
-        trusted(showTime(entry.publicationTime)),
-        trusted(showTime(entry.asOf)),
+        labelCell(entry.dimension),
+        labelCell(showValue(entry.current)),
+        labelCell(showValue(entry.previous)),
+        labelCell(showValue(entry.change)),
+        labelCell(showValue(entry.source)),
+        labelCell(showTime(entry.publicationTime)),
+        labelCell(showTime(entry.asOf)),
       ]),
     ),
   ];
@@ -393,14 +421,14 @@ function monthlyTrendLines(section) {
           markdownTable(
           ['Series', 'Direction', 'Regime label', 'Shifted', 'Base rate', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
           view.series.map((entry) => [
-            trusted(entry.series),
-            trusted(showValue(entry.direction)),
-            trusted(entry.regimeLabel),
+            labelCell(entry.series),
+            labelCell(showValue(entry.direction)),
+            labelCell(entry.regimeLabel),
             trusted(entry.shifted ? 'yes' : 'no'),
             trusted(baseRateCell(entry.baseRate)),
-            trusted(showValue(view.attribution?.source)),
-            trusted(showTime(view.attribution?.publicationTime)),
-            trusted(showTime(view.attribution?.asOf)),
+            labelCell(showValue(view.attribution?.source)),
+            labelCell(showTime(view.attribution?.publicationTime)),
+            labelCell(showTime(view.attribution?.asOf)),
           ]),
           ),
         );
@@ -435,15 +463,15 @@ function monthlyComparisonLines(section) {
     markdownTable(
       ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.rows.map((row) => [
-        trusted(row.instrument),
-        trusted(showValue(row.previousValue)),
-        trusted(showValue(row.currentValue)),
-        trusted(showValue(row.change)),
-        trusted(showValue(row.direction)),
+        labelCell(row.instrument),
+        labelCell(showValue(row.previousValue)),
+        labelCell(showValue(row.currentValue)),
+        labelCell(showValue(row.change)),
+        labelCell(showValue(row.direction)),
         showValue(row.driver),
-        trusted(showValue(row.source)),
-        trusted(showTime(row.publicationTime)),
-        trusted(showTime(row.asOf)),
+        labelCell(showValue(row.source)),
+        labelCell(showTime(row.publicationTime)),
+        labelCell(showTime(row.asOf)),
       ]),
     ),
     '',
@@ -486,7 +514,7 @@ function monthlyProxyLines(section) {
     markdownTable(
       ['Index', 'What moved', 'Driver', 'Transmission'],
       section.rows.map((row) => [
-        trusted(row.index),
+        labelCell(row.index),
         row.whatMoved,
         showValue(row.driver),
         showValue(row.transmission),
@@ -516,7 +544,7 @@ function monthlyPracticeLines(section) {
 
 function monthlyRevisionLines(section) {
   return [
-    `The reader wrote this model revision on ${proseText(showTime(section.asOf))}; it is stored as the ${inlineText(section.record.kind)} record, in state ${inlineText(section.record.state)}.`,
+    `The reader wrote this model revision on ${labelText(showTime(section.asOf))}; it is stored as the ${inlineText(section.record.kind)} record, in state ${inlineText(section.record.state)}.`,
     '',
     `> ${blockText(section.text).split('\n').join('\n> ')}`,
   ];
@@ -569,13 +597,13 @@ function renderMonthlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Monthly — ${proseText(date)}`,
+    `# Market Desk — Monthly — ${labelText(date)}`,
     '',
     '- Cadence: monthly',
-    `- Date: ${proseText(date)}`,
-    `- Time zone: ${proseText(timeZone)}`,
-    `- Generated: ${proseText(artifact.generatedAt ?? '—')}`,
-    `- Correction due: ${proseText(correctionDue)}`,
+    `- Date: ${labelText(date)}`,
+    `- Time zone: ${labelText(timeZone)}`,
+    `- Generated: ${labelText(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${labelText(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -922,15 +950,15 @@ function weeklyComparisonLines(section) {
     markdownTable(
       ['Instrument', 'Previous', 'Current', 'Change', 'Direction', 'Driver', 'Source', 'Published (Asia/Shanghai)', 'As of (Asia/Shanghai)'],
       section.rows.map((row) => [
-        trusted(row.instrument),
-        trusted(showValue(row.previousValue)),
-        trusted(showValue(row.currentValue)),
-        trusted(showValue(row.change)),
-        trusted(showValue(row.direction)),
+        labelCell(row.instrument),
+        labelCell(showValue(row.previousValue)),
+        labelCell(showValue(row.currentValue)),
+        labelCell(showValue(row.change)),
+        labelCell(showValue(row.direction)),
         showValue(row.driver),
-        trusted(showValue(row.source)),
-        trusted(showTime(row.publicationTime)),
-        trusted(showTime(row.asOf)),
+        labelCell(showValue(row.source)),
+        labelCell(showTime(row.publicationTime)),
+        labelCell(showTime(row.asOf)),
       ]),
     ),
     '',
@@ -1154,13 +1182,13 @@ function renderWeeklyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Weekly — ${proseText(date)}`,
+    `# Market Desk — Weekly — ${labelText(date)}`,
     '',
     '- Cadence: weekly',
-    `- Date: ${proseText(date)}`,
-    `- Time zone: ${proseText(timeZone)}`,
-    `- Generated: ${proseText(artifact.generatedAt ?? '—')}`,
-    `- Correction due: ${proseText(correctionDue)}`,
+    `- Date: ${labelText(date)}`,
+    `- Time zone: ${labelText(timeZone)}`,
+    `- Generated: ${labelText(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${labelText(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -1246,11 +1274,11 @@ function yearlyDiffLines(section) {
 }
 
 function systemExpectationLine(entry) {
-  return `System expectation — holder: the system; basis: ${inlineText(showValue(entry.basis))}; as of: ${proseText(showValue(entry.asOf))}; recorded: ${proseText(showValue(entry.recorded))}; expected: ${inlineText(showValue(entry.expected))}; outcome: ${inlineText(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: no.`;
+  return `System expectation — holder: the system; basis: ${inlineText(showValue(entry.basis))}; as of: ${labelText(showValue(entry.asOf))}; recorded: ${labelText(showValue(entry.recorded))}; expected: ${inlineText(showValue(entry.expected))}; outcome: ${inlineText(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: no.`;
 }
 
 function readerExpectationLine(entry) {
-  return `Reader expectation — holder: the reader; basis: ${inlineText(showValue(entry.basis))}; as of: ${proseText(showValue(entry.asOf))}; recorded: ${proseText(showValue(entry.recorded))}; expected: ${inlineText(showValue(entry.proposition))}; confidence: ${inlineText(showValue(entry.confidence))}; outcome: ${inlineText(outcomeWord(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: yes.`;
+  return `Reader expectation — holder: the reader; basis: ${inlineText(showValue(entry.basis))}; as of: ${labelText(showValue(entry.asOf))}; recorded: ${labelText(showValue(entry.recorded))}; expected: ${inlineText(showValue(entry.proposition))}; confidence: ${inlineText(showValue(entry.confidence))}; outcome: ${inlineText(outcomeWord(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: yes.`;
 }
 
 function expectationComparable(entry) {
@@ -1414,13 +1442,13 @@ function renderYearlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Yearly — ${proseText(date)}`,
+    `# Market Desk — Yearly — ${labelText(date)}`,
     '',
     '- Cadence: yearly',
-    `- Date: ${proseText(date)}`,
-    `- Time zone: ${proseText(timeZone)}`,
-    `- Generated: ${proseText(artifact.generatedAt ?? '—')}`,
-    `- Correction due: ${proseText(correctionDue)}`,
+    `- Date: ${labelText(date)}`,
+    `- Time zone: ${labelText(timeZone)}`,
+    `- Generated: ${labelText(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${labelText(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -1640,7 +1668,7 @@ function quarterlyExpectationLines(section) {
       continue;
     }
     lines.push(
-      `- ${quarterlyExpectationLabel(entry.holder)} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${proseText(showTime(entry.asOf))}; recorded: ${proseText(showTime(entry.recordedAt))}; expected: ${inlineText(showValue(entry.expected))}; outcome: ${inlineText(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.`,
+      `- ${quarterlyExpectationLabel(entry.holder)} — holder: ${inlineText(showValue(entry.holder))}; basis: ${inlineText(showValue(entry.basis))}; as of: ${labelText(showTime(entry.asOf))}; recorded: ${labelText(showTime(entry.recordedAt))}; expected: ${inlineText(showValue(entry.expected))}; outcome: ${inlineText(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: ${entry.scored ? 'yes' : 'no'}.`,
     );
   }
   return lines;
@@ -1793,13 +1821,13 @@ function renderQuarterlyArtifact(artifact) {
     Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? date : 'none';
 
   const markdownLines = [
-    `# Market Desk — Quarterly — ${proseText(date)}`,
+    `# Market Desk — Quarterly — ${labelText(date)}`,
     '',
     '- Cadence: quarterly',
-    `- Date: ${proseText(date)}`,
-    `- Time zone: ${proseText(timeZone)}`,
-    `- Generated: ${proseText(artifact.generatedAt ?? '—')}`,
-    `- Correction due: ${proseText(correctionDue)}`,
+    `- Date: ${labelText(date)}`,
+    `- Time zone: ${labelText(timeZone)}`,
+    `- Generated: ${labelText(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${labelText(correctionDue)}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
   ];
@@ -1922,17 +1950,33 @@ export function renderArtifact(artifact = {}) {
       throw new TypeError('daily coverage gap must carry start and end instants');
     }
   }
-  const coverage = coverageGap && typeof coverageGap === 'object' ? coverageGap : null;
+  // The sentence always states Asia/Shanghai instants: a Z or offset caller
+  // timestamp is converted to the declared +08:00 zone (NEW-3).
+  let coverage = null;
+  if (coverageGap !== null && coverageGap !== undefined) {
+    let start;
+    let end;
+    try {
+      start = toDeclaredZone(coverageGap.start);
+      end = toDeclaredZone(coverageGap.end);
+    } catch {
+      throw new TypeError('daily coverage gap must carry valid start and end instants');
+    }
+    if (Date.parse(start) > Date.parse(end)) {
+      throw new TypeError('daily coverage gap start must not follow its end');
+    }
+    coverage = { start, end };
+  }
   const measures = instrumentNames;
 
   const markdownLines = [
-    `# Market Desk — Daily — ${proseText(date)}`,
+    `# Market Desk — Daily — ${labelText(date)}`,
     '',
     '- Cadence: daily',
-    `- Date: ${proseText(date)}`,
-    `- Time zone: ${proseText(timeZone)}`,
-    `- Generated: ${proseText(artifact.generatedAt ?? '—')}`,
-    `- Correction due: ${Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? proseText(date) : 'none'}`,
+    `- Date: ${labelText(date)}`,
+    `- Time zone: ${labelText(timeZone)}`,
+    `- Generated: ${labelText(artifact.generatedAt ?? '—')}`,
+    `- Correction due: ${Array.isArray(artifact.corrections) && artifact.corrections.length > 0 ? labelText(date) : 'none'}`,
     '',
     'Decision support only, not advice. Uncertainty is stated; conflicting reports are shown side by side.',
     '',
@@ -1943,7 +1987,7 @@ export function renderArtifact(artifact = {}) {
   if (coverage !== null) {
     markdownLines.push(
       '',
-      `Coverage gap: the covered period is capped; ${proseText(coverage.start)} to ${proseText(coverage.end)} was not covered (Asia/Shanghai).`,
+      `Coverage gap: the covered period is capped; ${labelText(coverage.start)} to ${labelText(coverage.end)} was not covered (Asia/Shanghai).`,
     );
   }
   markdownLines.push(
@@ -1957,7 +2001,14 @@ export function renderArtifact(artifact = {}) {
         'Published (Asia/Shanghai)',
         'As of (Asia/Shanghai)',
       ],
-      marketRows(artifact).map((row) => row.map((cell) => trusted(cell))),
+      marketRows(artifact).map((row) => [
+        trusted(row[0]),
+        trusted(row[1]),
+        labelCell(row[2]),
+        labelCell(row[3]),
+        labelCell(row[4]),
+        labelCell(row[5]),
+      ]),
     ),
     '',
   );

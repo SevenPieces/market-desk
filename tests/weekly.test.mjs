@@ -634,3 +634,31 @@ test('the week-over-week comparison attributes every numeric figure (A-2)', () =
     }
   }
 });
+
+
+test('run-supplied weekly comparison labels containing link syntax do not form Markdown links (NEW-1)', () => {
+  const injection = '[x](javascript:alert(1))';
+  const rendered = renderArtifact(
+    artifact({
+      tape: {
+        current: [
+          {
+            instrument: `S&P 500 ${injection}`,
+            value: 5123.45,
+            driver: 'Asset prices',
+            normalRange: 20,
+            source: injection,
+            publicationTime: '2026-12-11T15:00:00+08:00',
+            asOf: '2026-12-11T15:00:00+08:00',
+          },
+        ],
+        previous: [{ instrument: `S&P 500 ${injection}`, value: 5090.0 }],
+      },
+    }),
+  );
+  assert.doesNotMatch(
+    rendered.markdown,
+    /\]\(javascript:/i,
+    'no Markdown link is formed from a weekly comparison instrument or source label',
+  );
+});

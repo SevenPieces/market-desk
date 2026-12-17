@@ -949,3 +949,122 @@ test('an empty claims-settled list says none settled while retries still say non
   const oneEntry = renderArtifact(makeArtifact({ claimsSettled: ['claim text'] }));
   assert.match(oneEntry.markdown, /^- claim text$/m, 'a single claim entry renders unchanged');
 });
+
+
+test('run-supplied outlet and figure source labels cannot form Markdown links (NEW-1)', () => {
+  const injection = '[x](javascript:alert(1))';
+
+  const rendered = renderArtifact(
+    makeArtifact({
+      items: [
+        urlItem('https://ok.example/a', {
+          headline: 'A headline',
+          primary: { outlet: injection, url: 'https://ok.example/a' },
+          figures: [
+            {
+              label: 'L',
+              value: 1,
+              unit: 'u',
+              source: injection,
+              publicationTime: '2026-12-09T08:00:00Z',
+              asOf: '2026-12-09T08:00:00Z',
+            },
+          ],
+        }),
+      ],
+    }),
+  );
+  assert.doesNotMatch(
+    rendered.markdown,
+    /\]\(javascript:/i,
+    'no Markdown link is formed from an outlet or figure source label',
+  );
+  assert.doesNotMatch(rendered.html, /href\s*=\s*["']\s*javascript:/i);
+
+  // Untrusted text with link syntax stays escaped.
+  const untrusted = renderArtifact(
+    makeArtifact({
+      items: [urlItem('https://ok.example/a', { headline: injection })],
+    }),
+  );
+  assert.doesNotMatch(untrusted.markdown, /\]\(javascript:/i, 'untrusted headline stays escaped');
+
+  // A trusted parenthesised label still renders with plain parentheses.
+  const trustedLabel = renderArtifact(
+    makeArtifact({
+      items: [
+        urlItem('https://ok.example/a', {
+          primary: { outlet: 'Yahoo Finance (COMEX copper HG=F)', url: 'https://ok.example/a' },
+        }),
+      ],
+    }),
+  );
+  assert.ok(
+    trustedLabel.markdown.includes('Yahoo Finance (COMEX copper HG=F)'),
+    'trusted source labels keep plain parentheses',
+  );
+});
+
+test('a Z-form coverage gap renders its instants in Asia/Shanghai and passes the gate (NEW-3)', () => {
+  const gap = { start: '2026-12-13T09:05:00.000Z', end: '2026-12-14T10:30:00.000Z' };
+  const rendered = renderArtifact(makeArtifact({ coverageGap: gap }));
+  const line = rendered.markdown.split('\n').find((candidate) => /^Coverage gap:/.test(candidate));
+  assert.ok(line, 'the coverage-gap sentence renders');
+  const instants = [
+    ...line.matchAll(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g),
+  ].map((match) => match[0]);
+  assert.equal(instants.length, 2, 'the sentence names two instants');
+  for (const instant of instants) {
+    assert.match(instant, /\+08:00$/, 'the instants are in Asia/Shanghai, not UTC/Z');
+  }
+  assert.equal(Date.parse(instants[0]), Date.parse(gap.start), 'the start instant is the same moment');
+  assert.equal(Date.parse(instants[1]), Date.parse(gap.end), 'the end instant is the same moment');
+  assert.match(line, /17:05/, '09:05Z renders as 17:05 in Shanghai');
+  assert.match(line, /18:30/, '10:30Z renders as 18:30 in Shanghai');
+  assert.equal(dailyGateAccepts(rendered.markdown), true, 'the +08:00 artifact passes the gate');
+
+  for (const bad of [
+    { start: '2026-12-14T10:30:00.000Z', end: '2026-12-13T09:05:00.000Z' },
+    { start: 'not-a-timestamp', end: '2026-12-14T10:30:00.000Z' },
+  ]) {
+    let badRendered = null;
+    let error = null;
+    try {
+      badRendered = renderArtifact(makeArtifact({ coverageGap: bad }));
+    } catch (caught) {
+      error = caught;
+    }
+    if (error !== null) {
+      assert.ok(error instanceof TypeError, 'a reversed or invalid gap is refused');
+      continue;
+    }
+    assert.equal(dailyGateAccepts(badRendered.markdown), false, 'a reversed or invalid gap fails the gate');
+  }
+});
+
+test('caller-supplied date, timeZone and generatedAt cannot form Markdown header links (NEW-1)', () => {
+  const injection = '[x](javascript:alert(1))';
+  const rendered = renderArtifact(
+    makeArtifact({
+      date: injection,
+      timeZone: injection,
+      generatedAt: injection,
+    }),
+  );
+  assert.doesNotMatch(
+    rendered.markdown,
+    /\]\(javascript:/i,
+    'no Markdown link is formed from the date, time zone or generatedAt header values',
+  );
+  assert.match(rendered.markdown, /^- Generated:/m, 'the header still carries the generated line');
+
+  const plain = renderArtifact(
+    makeArtifact({ generatedAt: '2026-12-09 20:00 (Asia/Shanghai)' }),
+  );
+  assert.match(
+    plain.markdown,
+    /^- Generated: 2026-12-09 20:00 \(Asia\/Shanghai\)$/m,
+    'a plain display generatedAt keeps unescaped parentheses',
+  );
+  assert.doesNotMatch(plain.markdown, /\\\(Asia\/Shanghai\\\)/, 'the trusted date is not backslash-escaped');
+});
