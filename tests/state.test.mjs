@@ -1065,3 +1065,52 @@ test('blocking for missing reader input never creates a reader-authored record (
   );
   STATE.abortRun({ desk: deskBad, run: weekly.run });
 });
+
+test('blockCadence bounds its invalid-cadence error message instead of echoing the payload (D1)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'block-long-cadence') });
+  const longString = 'x'.repeat(5000);
+  const longObject = { toString: () => 'y'.repeat(5000) };
+
+  for (const cadence of [longString, longObject]) {
+    assert.throws(
+      () => STATE.blockCadence({ desk, run: null, cadence, now: NOW }),
+      (error) => {
+        assert.ok(error instanceof TypeError, 'an invalid cadence throws a TypeError');
+        const message = String(error.message);
+        assert.ok(message.length <= 200, `the error message is bounded (saw ${message.length} chars)`);
+        assert.ok(!message.includes('x'.repeat(64)), 'the long string payload is not echoed in full');
+        assert.ok(!message.includes('y'.repeat(64)), 'the long toString payload is not echoed in full');
+        return true;
+      },
+    );
+  }
+  assert.equal(
+    STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
+    0,
+    'an invalid cadence writes no gap record',
+  );
+});
+
+test('blockCadence reports released:false when the run token does not own the lock (D1)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'block-wrong-token') });
+  const begun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW });
+  assert.equal(begun.acquired, true, 'the weekly run holds the lock');
+
+  const forgedRun = { ...begun.run, token: 'not-the-lock-token' };
+  const result = STATE.blockCadence({ desk, run: forgedRun, cadence: 'weekly', now: NOW2 });
+  assert.equal(result.blocked, true);
+  assert.equal(result.released, false, 'a run that does not own the lock releases nothing');
+  assert.ok(fs.existsSync(desk.paths.lock), 'the lock file remains held');
+
+  const gaps = STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record');
+  assert.equal(gaps.length, 1, 'the open gap record is still written');
+  assert.equal(gaps[0].state, 'open');
+  assert.equal(gaps[0].gap, 'missing_reader_input');
+  assert.equal(gaps[0].cadence, 'weekly');
+
+  const other = STATE.beginRun({ desk, cadence: 'monthly', owner: 'another-owner', now: NOW2 });
+  assert.equal(other.acquired, false, 'the still-held lock refuses a fresh beginRun');
+  STATE.abortRun({ desk, run: begun.run });
+});

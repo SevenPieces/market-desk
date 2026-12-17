@@ -612,7 +612,7 @@ const READER_INPUT_BY_CADENCE = Object.freeze({
 export function blockCadence({ desk, run = null, cadence, now, reason = null } = {}) {
   if (!Object.prototype.hasOwnProperty.call(READER_INPUT_BY_CADENCE, cadence)) {
     throw new TypeError(
-      `blocked cadence must be weekly, monthly or yearly, saw ${String(cadence)}`,
+      `blocked cadence must be weekly, monthly or yearly, saw ${boundedValue(cadence)}`,
     );
   }
   if (run !== null && run !== undefined) {
@@ -633,13 +633,19 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
     scored: false,
   };
   const written = writeRecord({ desk, record: fields });
-  if (run !== null && run !== undefined) releaseLock({ desk, run });
+  // Fail closed: released is true only when the lock was actually released by
+  // this run's token/identity; a mismatched run leaves the lock held.
+  let released = false;
+  if (run !== null && run !== undefined) {
+    const outcome = releaseLock({ desk, run });
+    released = outcome?.released === true;
+  }
   return Object.freeze({
     blocked: true,
     cadence,
     missing,
     record: Object.freeze({ ...fields, id: written.id, path: written.path }),
-    released: Boolean(run),
+    released,
   });
 }
 
