@@ -949,18 +949,47 @@ function checkDailyStructure(lines, cadence, sections) {
         outletMatch[1].toLowerCase() === 'corroboration'
           ? outletMatch[2].split(';')
           : [outletMatch[2]];
+      const labels = [];
+      let outletProblem = false;
       for (const segment of segments) {
         const trimmedSegment = segment.trim();
-        const outlet = trimmedSegment.split(' — ')[0].trim();
+        // The outlet label is all text before the LAST ' — ' (the URL
+        // separator), so a label containing ' — ' keeps its whole phrase for
+        // placeholder validation; a missing delimiter leaves the whole segment.
+        const lastSeparator = trimmedSegment.lastIndexOf(' — ');
+        const outlet =
+          lastSeparator >= 0
+            ? trimmedSegment.slice(0, lastSeparator).trim()
+            : trimmedSegment;
+        labels.push(outlet);
         if (
           /^[—–\-]/.test(trimmedSegment) ||
           /^[—–\-]/.test(outlet) ||
-          isPlaceholderSource(outlet)
+          !isRealSource(outlet) ||
+          containsPlaceholderToken(
+            outlet.split(/\s+/).filter((token) => token.length > 0),
+            { allowNamedPrefix: true },
+          ) !== null
         ) {
-          problems.push('daily-item-source');
+          outletProblem = true;
           break;
         }
       }
+      if (!outletProblem && labels.length > 0) {
+        // Validate the combined label across segments too, so a placeholder
+        // phrase split by a semicolon ("not;recorded — https://...") fails.
+        const combined = labels.join(';');
+        if (
+          !isRealSource(combined) ||
+          containsPlaceholderToken(
+            combined.split(/\s+/).filter((token) => token.length > 0),
+            { allowNamedPrefix: true },
+          ) !== null
+        ) {
+          outletProblem = true;
+        }
+      }
+      if (outletProblem) problems.push('daily-item-source');
     }
   }
 

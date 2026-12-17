@@ -1513,6 +1513,9 @@ test('the daily gate rejects placeholder sources in the tape row, item figures a
     ['N/A Corp outlet', '- Source: N/A Corp — https://ok.example/1'],
     ['research outlet', '- Source: Example Wire (research) — https://ok.example/1'],
     ['no-URL outlet line', '- Source: Example Wire'],
+    ['em-dash example outlet', '- Source: Example — Wire — https://ok.example/1'],
+    ['US — cash outlet', '- Source: US — cash — https://ok.example/1'],
+    ['N.A. Corp outlet', '- Source: N.A. Corp — https://ok.example/1'],
   ]) {
     assertAccepted(
       runCheck(sample.replace('- Source: Example Wire — https://example.com/a', outlet)),
@@ -1531,6 +1534,15 @@ test('the daily gate rejects placeholder sources in the tape row, item figures a
     assert.notEqual(mutated, sample, `${label}: fixture mutated`);
     assertAccepted(runCheck(mutated), `${label}: passes the gate`);
   }
+  assertAccepted(
+    runCheck(
+      sample.replace(
+        '- Source: Example Wire — https://example.com/a',
+        '- Source: Example — Wire — https://ok.example/1\n- Corroboration: Second Wire — https://ok.example/2; Third Wire — https://ok.example/3',
+      ),
+    ),
+    'em-dash outlet with multi-segment corroboration passes',
+  );
 
   // Empty outlet with the template/delimiter space(s) around the dash fails.
   for (const [label, sourceLine, corroborationLine] of [
@@ -1546,6 +1558,11 @@ test('the daily gate rejects placeholder sources in the tape row, item figures a
     ['empty corroboration no-space second segment', null, '- Corroboration: Second Wire — https://ok.example/2;— https://ok.example/3'],
     ['empty corroboration tab n/a second segment', null, '- Corroboration: Second Wire — https://ok.example/2;\tn/a — https://ok.example/3'],
     ['empty corroboration none second segment', null, '- Corroboration: Second Wire — https://ok.example/2;none — https://ok.example/3'],
+    ['empty outlet not recorded phrase', '- Source: not — recorded — https://ok.example/1', null],
+    ['empty outlet no source phrase', '- Source: no — source — https://ok.example/1', null],
+    ['empty outlet parenthesised not recorded', '- Source: (not — recorded) — https://ok.example/1', null],
+    ['empty corroboration not recorded phrase', null, '- Corroboration: not — recorded — https://ok.example/2'],
+    ['empty corroboration not;recorded phrase', null, '- Corroboration: not;recorded — https://ok.example/2'],
   ]) {
     let mutated = sample;
     if (sourceLine !== null) {

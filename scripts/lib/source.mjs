@@ -63,7 +63,7 @@ const MULTI_WORD_PLACEHOLDERS = [...PLACEHOLDER_WORDS].filter((word) => word.inc
  * punctuation (e.g. "US — cash 4.50") is allowed; a leading/trailing dash token
  * is a placeholder. Returns null when clean, else a short reason.
  */
-export function containsPlaceholderToken(tokens) {
+export function containsPlaceholderToken(tokens, { allowNamedPrefix = false } = {}) {
   if (!Array.isArray(tokens)) return null;
   const list = tokens.map((token) => String(token ?? '')).filter((token) => token.length > 0);
   // Canonicalize punctuation glued inside a token to spaces so variants like
@@ -92,6 +92,19 @@ export function containsPlaceholderToken(tokens) {
     // A dash token inside a label is punctuation ("US — cash 4.50"); leading
     // or trailing dash placeholders are refused.
     if (/^[—–-]+$/.test(token) && index > 0 && index < list.length - 1) continue;
+    // Outlet labels may be a named organisation starting with a punctuation
+    // variant of N/A ("N.A. Corp", "N/A Corp"); allow that only as the first
+    // token of a multi-token label followed by an ordinary non-numeric word.
+    if (
+      allowNamedPrefix &&
+      index === 0 &&
+      list.length > 1 &&
+      /^(?:na|n\/?a)$/i.test(normalizePlaceholder(token)) &&
+      /^[A-Za-z]/.test(list[1]) &&
+      !/[0-9]/.test(list[1])
+    ) {
+      continue;
+    }
     return 'contains a placeholder';
   }
   return null;
