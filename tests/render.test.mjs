@@ -1068,3 +1068,28 @@ test('caller-supplied date, timeZone and generatedAt cannot form Markdown header
   );
   assert.doesNotMatch(plain.markdown, /\\\(Asia\/Shanghai\\\)/, 'the trusted date is not backslash-escaped');
 });
+
+test('a daily tape row with a non-string, empty or link-bearing status is refused (Batch 1c)', () => {
+  const base = makeArtifact();
+  const withStatus = (status) =>
+    makeArtifact({
+      marketSummary: base.marketSummary.map((row, index) =>
+        index === 0 ? { ...row, status } : row,
+      ),
+    });
+
+  for (const status of ['[x](javascript:alert(1))', '', null, 42, 'unknown']) {
+    assert.throws(
+      () => renderArtifact(withStatus(status)),
+      TypeError,
+      `status ${JSON.stringify(status)} is refused by the renderer`,
+    );
+  }
+
+  // The valid statuses still render as before.
+  const rendered = renderArtifact(base);
+  assert.equal(rendered.measures.length, 20, 'the twenty tape instruments still render');
+  assert.match(rendered.markdown, /\| S&P 500 \| open \|/, 'the open row renders');
+  assert.match(rendered.markdown, /\| Nasdaq 100 \| closed \|/, 'the closed row renders');
+  assert.match(rendered.markdown, /\| copper \| unavailable \|/, 'the unavailable row renders');
+});

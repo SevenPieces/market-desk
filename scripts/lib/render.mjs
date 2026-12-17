@@ -237,10 +237,25 @@ function htmlTable(headers, rows) {
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
+const DAILY_STATUSES = new Set(['open', 'closed', 'unavailable']);
+
+function dailyStatus(value) {
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!DAILY_STATUSES.has(normalized)) {
+    throw new TypeError(
+      `daily market summary status must be open, closed or unavailable, saw ${JSON.stringify(
+        String(value ?? '').slice(0, 40),
+      )}`,
+    );
+  }
+  return normalized;
+}
+
 function marketRows(artifact) {
   return artifact.marketSummary.map((row) => [
     row.instrument,
-    row.status,
+    // The status cell renders the validated fixed word, never the raw input.
+    dailyStatus(row.status),
     showValue(row.value),
     showValue(row.source),
     showTime(row.publicationTime),
