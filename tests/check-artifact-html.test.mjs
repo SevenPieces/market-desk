@@ -1593,3 +1593,59 @@ test('weekly Corroboration validates its reading and placeholder sources are ref
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a rendered daily artifact with an NA Corp outlet passes both gates (NA sources)', () => {
+  const artifact = {
+    cadence: 'daily',
+    date: DATE,
+    timeZone: 'Asia/Shanghai',
+    generatedAt: `${DATE}T09:00:00+08:00`,
+    marketSummary: tapeSummaryRows({
+      'S&P 500': { status: 'open', value: 5123.45 },
+      copper: { status: 'unavailable' },
+    }),
+    clearedBarCount: 1,
+    items: [
+      {
+        id: 'item-na',
+        headline: 'An item sourced from NA Corp',
+        domain: 'global_markets',
+        mark: 'new',
+        publicationTime: `${DATE}T06:00:00Z`,
+        asOf: `${DATE}T06:30:00Z`,
+        primary: { outlet: 'NA Corp', url: 'https://ok.example/1' },
+        corroboration: [],
+        figures: [],
+        context: {
+          label: 'S&P 500',
+          level: 150,
+          range: { window: '60-day', low: 100, high: 300 },
+          source: 'Example Market Data',
+          publicationTime: `${DATE}T15:00:00+08:00`,
+          asOf: `${DATE}T15:00:00+08:00`,
+        },
+      },
+    ],
+    carry: { count: 0, items: [], deferred: 0 },
+    retries: [],
+    rehearsals: [],
+    claimsSettled: [],
+    claimInvitation: 'About one or two claims a week, chosen by the reader.',
+    corrections: null,
+  };
+  const rendered = renderArtifact(artifact);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-na-outlet-'));
+  try {
+    const mdFile = path.join(dir, `${DATE}-daily.md`);
+    const htmlFile = path.join(dir, `${DATE}-daily.html`);
+    fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+    fs.writeFileSync(htmlFile, rendered.html, 'utf8');
+    assertPass(
+      spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      'NA Corp daily Markdown gate',
+    );
+    assertPass(runGate([htmlFile]), 'NA Corp daily HTML gate');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

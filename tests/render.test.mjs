@@ -1983,3 +1983,70 @@ test('punctuation-glued placeholder sources are refused by tapeRow, createFigure
     assert.equal(figure.source, good, `createFigure accepts "${good}"`);
   }
 });
+
+test('NA 2 / N.A. 2 sources are refused by builders while NA Corp is accepted (NA sources)', () => {
+  const series = 'Example Market Data S&P 500 daily closes';
+  const referenceRow = (overrides = {}) => ({
+    instrument: 'S&P 500',
+    status: 'open',
+    value: 5123.45,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+    series,
+    priorClose: {
+      value: 5090,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-08T14:00:00+08:00',
+      asOf: '2026-12-08T15:00:00+08:00',
+      series,
+    },
+    normalRange: 20,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+    normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
+    ...overrides,
+  });
+  for (const bad of ['NA 2', 'N.A. 2']) {
+    assert.throws(
+      () => tapeRow(referenceRow({ source: bad })),
+      (error) => {
+        assert.ok(error instanceof TypeError, `tapeRow source ${bad}: throws`);
+        assert.match(String(error.message), /S&P 500/);
+        assert.ok(String(error.message).length <= 200);
+        return true;
+      },
+    );
+    assert.throws(
+      () => createFigure({ label: 'L', value: 1, unit: 'u', source: bad, publicationTime: '2026-12-09T06:00:00Z', asOf: '2026-12-09T06:00:00Z' }),
+      TypeError,
+      `createFigure source ${bad}: throws`,
+    );
+    assert.throws(
+      () => createItem({ id: 'dev-x', headline: 'Item', domain: 'global_markets', reports: [wireReport({ outlet: bad })] }),
+      TypeError,
+      `createItem outlet ${bad}: throws`,
+    );
+    const base = makeArtifact();
+    const mutated = {
+      ...base,
+      marketSummary: base.marketSummary.map((row) =>
+        row.instrument === 'S&P 500' ? { ...row, source: bad } : row,
+      ),
+    };
+    assert.throws(() => renderArtifact(mutated), TypeError, `renderer tape source ${bad}: throws`);
+  }
+  for (const good of ['NA Corp', 'na Corp', 'NA Research', 'NA Corp Ltd']) {
+    assert.equal(tapeRow(referenceRow({ source: good })).source, good, `tapeRow accepts "${good}"`);
+    assert.equal(
+      createFigure({ label: 'L', value: 1, unit: 'u', source: good, publicationTime: '2026-12-09T06:00:00Z', asOf: '2026-12-09T06:00:00Z' }).source,
+      good,
+      `createFigure accepts "${good}"`,
+    );
+    assert.equal(
+      createItem({ id: 'dev-ok', headline: 'Ok', domain: 'global_markets', reports: [wireReport({ outlet: good })] }).primary.outlet,
+      good,
+      `createItem accepts "${good}"`,
+    );
+  }
+});

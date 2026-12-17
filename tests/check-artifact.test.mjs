@@ -1516,6 +1516,10 @@ test('the daily gate rejects placeholder sources in the tape row, item figures a
     ['em-dash example outlet', '- Source: Example — Wire — https://ok.example/1'],
     ['US — cash outlet', '- Source: US — cash — https://ok.example/1'],
     ['N.A. Corp outlet', '- Source: N.A. Corp — https://ok.example/1'],
+    ['NA Corp outlet', '- Source: NA Corp — https://ok.example/1'],
+    ['lowercase na Corp outlet', '- Source: na Corp — https://ok.example/1'],
+    ['NA Research outlet', '- Source: NA Research — https://ok.example/1'],
+    ['NA Corp Ltd outlet', '- Source: NA Corp Ltd — https://ok.example/1'],
   ]) {
     assertAccepted(
       runCheck(sample.replace('- Source: Example Wire — https://example.com/a', outlet)),
@@ -1563,6 +1567,10 @@ test('the daily gate rejects placeholder sources in the tape row, item figures a
     ['empty outlet parenthesised not recorded', '- Source: (not — recorded) — https://ok.example/1', null],
     ['empty corroboration not recorded phrase', null, '- Corroboration: not — recorded — https://ok.example/2'],
     ['empty corroboration not;recorded phrase', null, '- Corroboration: not;recorded — https://ok.example/2'],
+    ['NA placeholder outlet', '- Source: NA — https://ok.example/1', null],
+    ['N.A. placeholder outlet', '- Source: N.A. — https://ok.example/1', null],
+    ['NA 2 placeholder outlet', '- Source: NA 2 — https://ok.example/1', null],
+    ['N.A. 2 placeholder outlet', '- Source: N.A. 2 — https://ok.example/1', null],
   ]) {
     let mutated = sample;
     if (sourceLine !== null) {
@@ -1929,4 +1937,20 @@ test('the daily gate refuses punctuation-glued placeholder sources in tape, figu
   const rangeResult = runCheck(rangeHead);
   assert.equal(rangeResult.status, 1, 'range head with not—recorded fails');
   assert.match(rangeResult.stdout, /daily-item-context/);
+});
+
+test('daily Context policy head still refuses NA Corp as a level/placeholder phrase (NA head)', () => {
+  const sample = dailySample();
+  const line =
+    '- Context (derived): Bank of England Bank Rate NA Corp 4.50; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).';
+  const result = runCheck(sample.replace(/^- Context \(derived\):.*$/m, line));
+  assert.equal(result.status, 1, 'a policy head with NA Corp fails the gate');
+  assert.match(result.stdout, /daily-item-context/);
+  const valid = runCheck(
+    sample.replace(
+      /^- Context \(derived\):.*$/m,
+      '- Context (derived): Bank of England Bank Rate 4.50; last changed 2026-06-12 — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).',
+    ),
+  );
+  assertAccepted(valid, 'the numeric policy head still passes');
 });

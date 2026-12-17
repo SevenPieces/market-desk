@@ -50,7 +50,15 @@ export function isPlaceholderText(value) {
   // "not–recorded", "(not.recorded)", "NOT.RECORDED", "not..recorded",
   // "not, recorded", "not.recorded.") are placeholder sources too.
   const canonical = canonicalPlaceholderToken(value);
-  return canonical.length > 0 && PLACEHOLDER_WORDS.has(canonical);
+  if (canonical.length > 0 && PLACEHOLDER_WORDS.has(canonical)) return true;
+  // A leading N/A variant followed by a numeric token ("NA 2", "N.A. 2") is a
+  // placeholder, matching the gate's outlet digit guard.
+  const tokens = value.trim().split(/\s+/);
+  if (tokens.length >= 2) {
+    const firstNormalized = normalizePlaceholder(tokens[0]);
+    if (/^(?:na|n\/?a)$/i.test(firstNormalized) && /^[0-9]/.test(tokens[1])) return true;
+  }
+  return false;
 }
 
 const MULTI_WORD_PLACEHOLDERS = [...PLACEHOLDER_WORDS].filter((word) => word.includes(' '));
@@ -69,11 +77,18 @@ export function containsPlaceholderToken(tokens, { allowNamedPrefix = false } = 
   // Canonicalize punctuation glued inside a token to spaces so variants like
   // "not.recorded", "not,recorded", "not/recorded", "no.source", "not_recorded"
   // and "not-recorded" become the placeholder phrase words.
+  const namedPrefixAllowed =
+    allowNamedPrefix &&
+    list.length > 1 &&
+    /^(?:na|n\/?a)$/i.test(normalizePlaceholder(list[0])) &&
+    /^[A-Za-z]/.test(list[1]) &&
+    !/[0-9]/.test(list[1]);
   const canonical = list
     .map((token) => canonicalPlaceholderToken(token))
     .filter((word) => word.length > 0);
-  for (const word of canonical) {
-    if (PLACEHOLDER_WORDS.has(word)) return 'contains a placeholder';
+  for (let index = 0; index < canonical.length; index += 1) {
+    if (namedPrefixAllowed && index === 0) continue;
+    if (PLACEHOLDER_WORDS.has(canonical[index])) return 'contains a placeholder';
   }
   const canonicalWords = canonical.flatMap((word) => word.split(' ').filter((part) => part.length > 0));
   const maxWords = MULTI_WORD_PLACEHOLDERS.reduce(
@@ -95,16 +110,7 @@ export function containsPlaceholderToken(tokens, { allowNamedPrefix = false } = 
     // Outlet labels may be a named organisation starting with a punctuation
     // variant of N/A ("N.A. Corp", "N/A Corp"); allow that only as the first
     // token of a multi-token label followed by an ordinary non-numeric word.
-    if (
-      allowNamedPrefix &&
-      index === 0 &&
-      list.length > 1 &&
-      /^(?:na|n\/?a)$/i.test(normalizePlaceholder(token)) &&
-      /^[A-Za-z]/.test(list[1]) &&
-      !/[0-9]/.test(list[1])
-    ) {
-      continue;
-    }
+    if (namedPrefixAllowed && index === 0) continue;
     return 'contains a placeholder';
   }
   return null;
