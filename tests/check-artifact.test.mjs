@@ -3629,3 +3629,92 @@ test('Figure-headed comparison tables without Value report missing rules togethe
     'attributed numeric control passes',
   );
 });
+
+test('Dimension|Value|Current unavailable markers report missing-attribution and unavailable rules together (ADV14-2b)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const row = (header, cells) => {
+    const cols = header.split('|').length - 2;
+    return `${header}\n|${'---|'.repeat(cols)}\n| ${cells.join(' | ')} |`;
+  };
+  const checkNoAttr = (label, header, cells, expected, absent = []) => {
+    const result = runCheck(append(row(header, cells)));
+    assert.equal(result.status, 1, `${label}: fails`);
+    for (const pattern of expected) {
+      assert.match(result.stdout, pattern, `${label}: reports ${pattern}`);
+    }
+    for (const pattern of absent) {
+      assert.doesNotMatch(result.stdout, pattern, `${label}: does not report ${pattern}`);
+    }
+    return result;
+  };
+
+  checkNoAttr(
+    '5|unavailable no attribution',
+    '| Dimension | Value | Current |',
+    ['Policy stance', '5', 'unavailable'],
+    [/missing-attribution-columns/, /bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    'banana|unavailable no attribution',
+    '| Dimension | Value | Current |',
+    ['Policy stance', 'banana', 'unavailable'],
+    [/missing-attribution-columns/, /bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    '—|unavailable no attribution',
+    '| Dimension | Value | Current |',
+    ['Policy stance', '—', 'unavailable'],
+    [/missing-attribution-columns/],
+    [/bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    'Value|Unit|Current 5|u|unavailable',
+    '| Dimension | Value | Unit | Current |',
+    ['Policy stance', '5', 'u', 'unavailable'],
+    [/missing-attribution-columns/, /bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    'Value|Current|Previous 5|unavailable|4.75',
+    '| Dimension | Value | Current | Previous |',
+    ['Policy stance', '5', 'unavailable', '4.75'],
+    [/missing-attribution-columns/, /bare-figure \(value\)/, /bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    'Value|Current|Previous 5|unavailable|—',
+    '| Dimension | Value | Current | Previous |',
+    ['Policy stance', '5', 'unavailable', '—'],
+    [/missing-attribution-columns/, /bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    'Source-only 5|unavailable|Example Market Data',
+    '| Dimension | Value | Current | Source |',
+    ['Policy stance', '5', 'unavailable', 'Example Market Data'],
+    [/missing-attribution-columns/, /bare-figure \(unavailable\)/],
+  );
+  checkNoAttr(
+    'extra Base rate 50%',
+    '| Dimension | Value | Current | Base rate |',
+    ['Policy stance', '5', 'unavailable', '50%'],
+    [/missing-attribution-columns/, /bare-figure \(unavailable\)/],
+  );
+
+  // Full-attribution controls.
+  const fullHeader = '| Dimension | Value | Current | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const attributed = ['Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'];
+  const numericUnavailable = runCheck(append(row(fullHeader, ['Policy stance', '5', 'unavailable', ...attributed])));
+  assert.equal(numericUnavailable.status, 1, '5+unavailable with valid attribution fails');
+  assert.match(numericUnavailable.stdout, /bare-figure \(unavailable\)/);
+
+  const valueDashUnavailable = runCheck(append(row(fullHeader, ['Policy stance', '—', 'unavailable', ...attributed])));
+  assertAccepted(valueDashUnavailable, 'Value dash + unavailable with valid attribution passes');
+
+  const dashAttribution = runCheck(append(row(fullHeader, ['Policy stance', '5', 'unavailable', '—', '—', '—'])));
+  assert.equal(dashAttribution.status, 1, '5+unavailable with dash attribution fails');
+  assert.match(dashAttribution.stdout, /bare-figure \(unavailable\)/);
+
+  assertAccepted(
+    runCheck(append(row(fullHeader, ['Policy stance', '5', '4.5', ...attributed]))),
+    'the ordinary full-attribution numeric control passes',
+  );
+});

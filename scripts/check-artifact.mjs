@@ -712,6 +712,34 @@ function checkFigures(lines) {
         return trimmed !== '' && !/^[—–-]+$/.test(trimmed);
       });
     });
+    const comparisonMarkerUnavailableBad = () => {
+      for (const line of block.slice(2)) {
+        const cells = cellsOf(line);
+        if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
+        const hasMarker = comparisonColumns.some(
+          (index) => String(cells[index] ?? '').trim().toLowerCase() === 'unavailable',
+        );
+        if (!hasMarker) continue;
+        for (const index of [...valueColumns, ...unitColumns, ...extraColumns]) {
+          const trimmed = String(cells[index] ?? '').trim();
+          if (trimmed !== '' && !/^[—–-]+$/.test(trimmed)) return true;
+        }
+      }
+      return false;
+    };
+    const attributionColumns = [...new Set([...sourceColumns, ...publishedColumns, ...asOfColumns])];
+    const categorizedColumns = new Set([
+      ...valueColumns,
+      ...unitColumns,
+      ...comparisonColumns,
+      ...attributionColumns,
+    ]);
+    const extraColumns = headerCells
+      .map((_, index) => index)
+      .filter((index) => index !== 0 && index !== statusAt && !categorizedColumns.has(index));
+    const unavailableCheckColumns = headerCells
+      .map((_, index) => index)
+      .filter((index) => index !== 0 && index !== statusAt);
     if (!hasValueColumn) {
       if ((hasFigureHeader || hasOtherFigureColumns) && !valueOptionalTable) {
         problems.push('bare-figure (missing-value-column)');
@@ -719,6 +747,9 @@ function checkFigures(lines) {
           problems.push('bare-figure (missing-attribution-columns)');
           if (comparisonColumns.length > 0 && comparisonCellsBad()) {
             problems.push('bare-figure (value)');
+          }
+          if (comparisonColumns.length > 0 && comparisonMarkerUnavailableBad()) {
+            problems.push('bare-figure (unavailable)');
           }
           continue;
         }
@@ -736,6 +767,9 @@ function checkFigures(lines) {
           if (hasOtherFigureColumns || hasNumericCell || hasComparisonContent) {
             problems.push('bare-figure (missing-attribution-columns)');
             if (comparisonCellsBad()) problems.push('bare-figure (value)');
+            if (comparisonColumns.length > 0 && comparisonMarkerUnavailableBad()) {
+              problems.push('bare-figure (unavailable)');
+            }
           }
           continue;
         }
@@ -746,27 +780,20 @@ function checkFigures(lines) {
           if (comparisonColumns.length > 0 && comparisonCellsBad()) {
             problems.push('bare-figure (value)');
           }
+          if (comparisonColumns.length > 0 && comparisonMarkerUnavailableBad()) {
+            problems.push('bare-figure (unavailable)');
+          }
         }
         continue;
       }
     } else if (!hasAttribution) {
       problems.push('bare-figure (missing-attribution-columns)');
       if (comparisonCellsBad()) problems.push('bare-figure (value)');
+      if (comparisonColumns.length > 0 && comparisonMarkerUnavailableBad()) {
+        problems.push('bare-figure (unavailable)');
+      }
       continue;
     }
-    const attributionColumns = [...new Set([...sourceColumns, ...publishedColumns, ...asOfColumns])];
-    const categorizedColumns = new Set([
-      ...valueColumns,
-      ...unitColumns,
-      ...comparisonColumns,
-      ...attributionColumns,
-    ]);
-    const extraColumns = headerCells
-      .map((_, index) => index)
-      .filter((index) => index !== 0 && index !== statusAt && !categorizedColumns.has(index));
-    const unavailableCheckColumns = headerCells
-      .map((_, index) => index)
-      .filter((index) => index !== 0 && index !== statusAt);
     for (const line of block.slice(2)) {
       const cells = cellsOf(line);
       if (/^:?-{2,}:?$/.test((cells[0] ?? '').trim())) continue;
