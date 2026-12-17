@@ -3135,3 +3135,89 @@ test('Index What moved note columns with numeric values pass without attribution
     assertAccepted(runCheck(append(table)), `${label} numeric passes`);
   }
 });
+
+test('unavailable figure rows with comparison columns stay all-dash (unavailable comparison rows)', () => {
+  const sample = dailySample();
+  const append = (table) => `${sample}\n${table}\n`;
+  const row = (header, cells) => {
+    const cols = header.split('|').length - 2;
+    return `${header}\n|${'---|'.repeat(cols)}\n| ${cells.join(' | ')} |`;
+  };
+  const currentHeader = '| Figure | Status | Value | Current | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  for (const [label, cells] of [
+    ['unavailable with banana Current and dash attribution', ['S&P 500', 'unavailable', '—', 'banana', '—', '—', '—']],
+    ['unavailable with numeric Current and valid attribution', ['S&P 500', 'unavailable', '—', '4.2', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00']],
+    ['unavailable with percent Change', ['S&P 500', 'unavailable', '—', '5%', '—', '—', '—']],
+  ]) {
+    const result = runCheck(append(row(currentHeader, cells)));
+    assert.equal(result.status, 1, `${label}: fails`);
+    assert.match(result.stdout, /bare-figure \(?value|unavailable|bare-figure/);
+  }
+  assertAccepted(
+    runCheck(append(row(currentHeader, ['S&P 500', 'unavailable', '—', '—', '—', '—', '—']))),
+    'the all-dash unavailable comparison row passes',
+  );
+
+  const previousHeader = '| Figure | Status | Value | Previous | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const previousAttributed = runCheck(
+    append(row(previousHeader, ['S&P 500', 'unavailable', '—', '4.2', 'Example Market Data', '2026-12-09 15:00', '2026-12-09 15:00'])),
+  );
+  assert.equal(previousAttributed.status, 1, 'unavailable with attributed non-dash Previous fails');
+  assert.match(previousAttributed.stdout, /bare-figure|unavailable/);
+});
+
+test('derived tape change/ratio/bar numeric forms and scientific context levels pass (derived numeric forms)', () => {
+  const sample = dailySample();
+  const block = '| Instrument | Status | Value | Change (derived) | Prior close (source, as of) | Normal-range ratio / moved (derived) | Normal-range bar (series, source, as of) | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
+  const lines = sample.split('\n');
+  const headerAt = lines.findIndex((line) => line.startsWith('| Instrument | Status | Value |'));
+  assert.ok(headerAt >= 0 && lines[headerAt] === block, 'the tape header exists');
+  const spLine = lines.find((line) => line.startsWith('| S&P 500 |'));
+  const barAt = lines[headerAt].split('|').slice(1, -1).map((c) => c.trim()).findIndex((h) => h.startsWith('Normal-range bar'));
+  const priorAt = lines[headerAt].split('|').slice(1, -1).map((c) => c.trim()).findIndex((h) => h.startsWith('Prior close'));
+  const ratioAt = lines[headerAt].split('|').slice(1, -1).map((c) => c.trim()).findIndex((h) => h.startsWith('Normal-range ratio'));
+  const changeAt = lines[headerAt].split('|').slice(1, -1).map((c) => c.trim()).findIndex((h) => h.startsWith('Change'));
+  const valueAt = lines[headerAt].split('|').slice(1, -1).map((c) => c.trim()).findIndex((h) => h === 'Value');
+  const withRow = (cells) => {
+    const next = [...lines];
+    next[lines.indexOf(spLine)] = `| ${cells.join(' | ')} |`;
+    return next.join('\n');
+  };
+  const baseCells = spLine.split('|').slice(1, -1).map((c) => c.trim());
+  const priorCell = (value) => `${value} — Example Market Data, published 2026-12-09 14:00, as of 2026-12-09 15:00`;
+  const barCell = (value) => `${value} — Example Market Data S&P 500 daily closes — Example Market Data, published 2026-12-09 14:00, as of 2026-12-09 15:00`;
+  const row = ({ value, change, prior = '99', ratio, bar }) => {
+    const cells = [...baseCells];
+    cells[valueAt] = value;
+    cells[changeAt] = change;
+    cells[priorAt] = priorCell(prior);
+    cells[ratioAt] = ratio;
+    cells[barAt] = barCell(bar);
+    return withRow(cells);
+  };
+
+  for (const [label, opts] of [
+    ['bar .5 ratio 2 moved', { value: '100', change: '+1.00', ratio: '2 — moved', bar: '.5' }],
+    ['bar 5. ratio 0.2 not moved', { value: '100', change: '+1.00', ratio: '0.2 — not moved', bar: '5.' }],
+    ['bar 1e3 ratio 0.001 not moved', { value: '100', change: '+1.00', ratio: '0.001 — not moved', bar: '1e3' }],
+    ['change +.5', { value: '99.5', change: '+.5', ratio: '1 — not moved', bar: '.5' }],
+    ['change +5.', { value: '104', change: '+5.', ratio: '1 — not moved', bar: '5.' }],
+    ['change +1e0', { value: '100', change: '+1e0', ratio: '2 — moved', bar: '.5' }],
+  ]) {
+    assertAccepted(runCheck(row(opts)), `${label} passes`);
+  }
+  for (const bad of ['1,000', '5%']) {
+    const result = runCheck(row({ value: '100', change: '+1.00', ratio: '2 — moved', bar: bad }));
+    assert.equal(result.status, 1, `bar ${JSON.stringify(bad)} fails`);
+    assert.match(result.stdout, /daily-tape-context \(S&P 500:bar\)/);
+    assert.match(result.stdout, /daily-tape-context \(S&P 500:ratio\)/);
+  }
+
+  const contextLine = (level, position) =>
+    `- Context (derived): S&P 500 ${level}; 60-day range 100–300, ${position} — Example Market Data, as of 2026-12-09 15:00 (published 2026-12-09 15:00).`;
+  assertAccepted(
+    runCheck(sample.replace(/^- Context \(derived\):.*$/m, contextLine('1e22', 'above the 60-day range (5e+21%)'))),
+    'a 1e22 level with scientific percentage position passes',
+  );
+  assertAccepted(runCheck(sample), 'ordinary fixtures are unchanged');
+});

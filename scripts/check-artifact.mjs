@@ -250,8 +250,8 @@ function isStructuredContextHead(head) {
   if (parseSignedNumber(high) === null) return false;
   const tail = afterDash.slice(commaAt + 2).trim();
   return (
-    /^position [+-]?\d+(?:\.\d+)?%$/i.test(tail) ||
-    /^(?:above|below) the (?:60-day|52-week) range \([+-]?\d+(?:\.\d+)?%\)$/i.test(tail) ||
+    /^position [+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?%$/i.test(tail) ||
+    /^(?:above|below) the (?:60-day|52-week) range \([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?%\)$/i.test(tail) ||
     /^(?:at|above|below) the range \(flat (?:60-day|52-week)\)$/i.test(tail)
   );
 }
@@ -293,7 +293,8 @@ function isValidItemContextLine(line) {
 
 function isSignedChangeCell(cell) {
   const text = String(cell ?? '').trim();
-  return /^[+-]\d+(?:\.\d+)?$/.test(text) || /^0(?:\.0+)?$/.test(text);
+  if (/^[+-]/.test(text) && parseSignedNumber(text) !== null) return true;
+  return /^0(?:\.0+)?$/.test(text);
 }
 
 /** One conflict side: `<numeric value> (<non-placeholder source>, as of <valid time>)`. */
@@ -698,10 +699,18 @@ function checkFigures(lines) {
         // attribution cell (a fully dash/blank row passes). Non-dash value/unit
         // reports bare-figure (unavailable); non-dash (or blank in a row that
         // carries any content) attribution reports the matching attribution rule.
-        const cellsToCheck = [...valueColumns, ...unitColumns, ...attributionColumns];
+        const cellsToCheck = [
+          ...valueColumns,
+          ...unitColumns,
+          ...comparisonColumns,
+          ...attributionColumns,
+        ];
         if (cellsToCheck.every((index) => blankOrDash(index))) continue;
         if ([...valueColumns, ...unitColumns].some((index) => !blankOrDash(index))) {
           problems.push('bare-figure (unavailable)');
+        }
+        if (comparisonColumns.some((index) => !blankOrDash(index))) {
+          problems.push('bare-figure (value)');
         }
         for (const [columns, name] of [
           [sourceColumns, 'source'],
@@ -1092,8 +1101,10 @@ function checkDailyStructure(lines, cadence, sections) {
         const ratioSeparator = ratioCell.indexOf(' — ');
         const ratioPart = ratioSeparator < 0 ? '' : ratioCell.slice(0, ratioSeparator).trim();
         const movedPart = ratioSeparator < 0 ? '' : ratioCell.slice(ratioSeparator + 3).trim();
-        const rangeMatch = /^([+-]?\d+(?:\.\d+)?)\s+—/.exec(String(barCell).trim());
-        const barRange = rangeMatch === null ? null : Number(rangeMatch[1]);
+        const barText = String(barCell).trim();
+        const barSeparator = barText.indexOf(' — ');
+        const barRange =
+          barSeparator < 0 ? null : parseSignedNumber(barText.slice(0, barSeparator).trim());
         const changeNumber =
           changeAt >= 0 ? parseSignedNumber(cells[changeAt] ?? '') : null;
         let ratioValid = false;
@@ -1108,10 +1119,15 @@ function checkDailyStructure(lines, cadence, sections) {
           const expectedMoved = barRange > 0 ? absoluteChange > barRange : absoluteChange > 0;
           const movedMatches = (movedPart === 'moved') === expectedMoved;
           if (barRange > 0) {
+            const ratioNumber =
+              ratioPart.length > 0 && isNumericText(ratioPart)
+                ? parseSignedNumber(ratioPart)
+                : null;
             ratioValid =
               movedMatches &&
-              /^\d+(?:\.\d+)?$/.test(ratioPart) &&
-              Math.abs(Number(ratioPart) - absoluteChange / barRange) <= 0.002;
+              ratioNumber !== null &&
+              ratioNumber >= 0 &&
+              Math.abs(ratioNumber - absoluteChange / barRange) <= 0.002;
           } else {
             ratioValid = movedMatches && /^[—–-]+$/.test(ratioPart);
           }
