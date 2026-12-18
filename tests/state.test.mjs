@@ -1787,3 +1787,217 @@ test('finishRun rejects an invalid present period.start but completes when start
   const finished = STATE.finishRun({ desk, run, period: { end: now2 } });
   assert.equal(finished.completed, true, 'an absent period.start still completes');
 });
+
+test('writeRecord validates settled/disputed/voided/superseded/closed timestamps and pendingAdmission.at (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'record-timestamps') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const hostile = {
+    toString() { throw new Error(long); },
+    toJSON() { throw new Error(long); },
+  };
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+
+  const stampFields = ['settledAt', 'disputedAt', 'voidedAt', 'supersededAt', 'closedAt'];
+  for (const field of stampFields) {
+    for (const [label, bad] of [
+      ['not-a-timestamp', 'not-a-timestamp'],
+      ['long', long],
+      ['hostile', hostile],
+    ]) {
+      boundedType(`writeRecord ${field} ${label}`, () =>
+        STATE.writeRecord({
+          desk,
+          record: { id: `r-${field}-${label}`, kind: 'claim', state: 'settled', createdAt: now, [field]: bad },
+        }),
+      );
+      assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${field} ${label}`);
+    }
+  }
+  for (const [label, bad] of [
+    ['not-a-timestamp', 'not-a-timestamp'],
+    ['long', long],
+    ['hostile', hostile],
+  ]) {
+    boundedType(`writeRecord pendingAdmission.at ${label}`, () =>
+      STATE.writeRecord({
+        desk,
+        record: {
+          id: `r-pending-${label}`,
+          kind: 'claim',
+          state: 'draft',
+          createdAt: now,
+          pendingAdmission: { conceptOrder: 1, at: bad },
+        },
+      }),
+    );
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after pendingAdmission.at ${label}`);
+  }
+
+  // Valid timestamp fields and valid pendingAdmission still append.
+  for (const field of stampFields) {
+    STATE.writeRecord({
+      desk,
+      record: { id: `r-${field}-valid`, kind: 'claim', state: 'settled', createdAt: now, [field]: now2 },
+    });
+  }
+  STATE.writeRecord({
+    desk,
+    record: {
+      id: 'r-pending-valid',
+      kind: 'claim',
+      state: 'draft',
+      createdAt: now,
+      pendingAdmission: { conceptOrder: 1, at: now2 },
+    },
+  });
+  assert.equal(STATE.readRecords({ desk }).length, 1 + stampFields.length + 1, 'valid records with timestamps still append');
+});
+
+test('stale-lock recovery with a corrupt failed run-state surfaces a bounded error and writes no corrupt state (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const marker = '2026-12-08T00:00:00+08:00';
+  const nextNow = '2026-12-10T12:00:00+08:00';
+  const boundedError = (label, fn) => {
+    let error = null;
+    let result;
+    try {
+      result = fn();
+    } catch (caught) {
+      error = caught;
+    }
+    if (error !== null) {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: error bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no 64-char run`);
+      assert.match(message, /run-state|startedAt|resumeFrom|daily|corrupt|failed/i, `${label}: names the corruption or field (${message})`);
+      return { threw: true, message };
+    }
+    return { threw: false, result };
+  };
+
+  // Corrupt run-state seeded: daily failed with bad startedAt and resumeFrom.
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'stale-corrupt') });
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker });
+  const crashed = STATE.beginRun({ desk, cadence: 'daily', owner: 'crashed', now: NOW });
+  assert.equal(crashed.acquired, true);
+  const lock = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+  fs.writeFileSync(desk.paths.lock, `${JSON.stringify({ ...lock, pid: deadPid() })}\n`, 'utf8');
+  fs.writeFileSync(
+    desk.paths.runState,
+    `${JSON.stringify({
+      daily: { status: 'failed', runId: 'run-bad', cadence: 'daily', reason: 'x', startedAt: 'not-a-timestamp', resumeFrom: 'also-bad' },
+      weekly: null,
+      monthly: null,
+      quarterly: null,
+      yearly: null,
+    })}\n`,
+    'utf8',
+  );
+  const runStateBefore = fs.readFileSync(desk.paths.runState, 'utf8');
+  const outcome = boundedError('stale-lock corrupt run-state', () =>
+    STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: nextNow }),
+  );
+  if (outcome.threw) {
+    assert.equal(fs.readFileSync(desk.paths.runState, 'utf8'), runStateBefore, 'no corrupt run-state rewritten');
+    let readError = null;
+    try {
+      STATE.readRunState({ desk });
+    } catch (caught) {
+      readError = caught;
+    }
+    if (readError !== null) {
+      const message = String(readError.message);
+      assert.ok(message.length <= 300, 'run-state read error bounded');
+      assert.ok(!message.includes(canary), 'run-state read error canary absent');
+      assert.match(message, /run-state\.json/i, 'run-state read error names the file');
+    }
+  } else {
+    const written = fs.readFileSync(desk.paths.runState, 'utf8');
+    assert.ok(!written.includes('not-a-timestamp'), 'no invalid startedAt written');
+    assert.ok(!written.includes('also-bad'), 'no invalid resumeFrom written');
+  }
+  void long;
+
+  // Valid stale-lock recovery still works.
+  const desk2 = STATE.openDesk({ recordsDir: path.join(root, 'stale-valid') });
+  STATE.writeCompletionMarker({ desk: desk2, cadence: 'daily', marker });
+  const crashed2 = STATE.beginRun({ desk: desk2, cadence: 'daily', owner: 'crashed', now: NOW });
+  assert.equal(crashed2.acquired, true);
+  const lock2 = JSON.parse(fs.readFileSync(desk2.paths.lock, 'utf8'));
+  fs.writeFileSync(desk2.paths.lock, `${JSON.stringify({ ...lock2, pid: deadPid() })}\n`, 'utf8');
+  const retry = STATE.beginRun({ desk: desk2, cadence: 'daily', owner: 'reader', now: nextNow });
+  assert.equal(retry.acquired, true, 'valid stale-lock recovery acquires');
+  assert.equal(retry.run.retryingFailedRun, true, 'valid crashed run is marked failed');
+  assert.ok(!Number.isNaN(Date.parse(retry.run.resumeFrom)), 'valid recovery resume point parses');
+  const failed = STATE.readRunState({ desk: desk2 });
+  assert.equal(failed.daily.status, 'failed');
+});
+
+test('finishRun rejects a reversed period and failRun a stoppedAt before startedAt (NEW-2 observations)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'reversed') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const later = '2026-12-09T13:00:00+08:00';
+  const earlier = '2026-12-09T11:00:00+08:00';
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-1', now });
+  const run = begun.run ?? begun;
+  boundedType('finishRun reversed period', () =>
+    STATE.finishRun({ desk, run, period: { start: later, end: now } }),
+  );
+  const stateBefore = fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null;
+  boundedType('failRun stoppedAt before startedAt', () =>
+    STATE.failRun({ desk, run, reason: 'boom', stoppedAt: earlier }),
+  );
+  const stateAfter = fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null;
+  assert.equal(stateAfter, stateBefore, 'run-state unchanged after reversed failRun');
+  assert.equal(STATE.readRunState({ desk }).daily, null, 'no failed entry after reversed failRun');
+  assert.equal(
+    STATE.acquireLock({ desk, owner: 'competing', now: later, cadence: 'daily' }).acquired,
+    false,
+    'lock still held after the refusals',
+  );
+
+  // Valid order passes.
+  assert.equal(
+    STATE.failRun({ desk, run, reason: 'boom', stoppedAt: later }).failed,
+    true,
+    'failRun with stoppedAt after startedAt succeeds',
+  );
+  const desk2 = STATE.openDesk({ recordsDir: path.join(root, 'ordered') });
+  const begun2 = STATE.beginRun({ desk: desk2, cadence: 'daily', owner: 'owner-2', now });
+  const run2 = begun2.run ?? begun2;
+  assert.equal(
+    STATE.finishRun({ desk: desk2, run: run2, period: { start: now, end: later } }).completed,
+    true,
+    'finishRun with ordered period succeeds',
+  );
+});

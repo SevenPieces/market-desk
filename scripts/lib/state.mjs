@@ -327,6 +327,30 @@ function recoverStaleLock({ desk, cadence } = {}) {
   const file = desk.paths.runState;
   const stored = assertStateObject(file, readJson(file, {}), 'run state');
   const previous = isPlainObject(stored[crashedCadence]) ? stored[crashedCadence] : null;
+  if (previous !== null) {
+    const previousStartedAt = previous.startedAt;
+    if (
+      previousStartedAt !== undefined &&
+      previousStartedAt !== null &&
+      !isTimestamp(previousStartedAt)
+    ) {
+      throw new StateCorruptionError(
+        file,
+        `invalid failed-run startedAt for ${crashedCadence}`,
+      );
+    }
+    const previousResumeFrom = previous.resumeFrom;
+    if (
+      previousResumeFrom !== undefined &&
+      previousResumeFrom !== null &&
+      !isTimestamp(previousResumeFrom)
+    ) {
+      throw new StateCorruptionError(
+        file,
+        `invalid failed-run resumeFrom for ${crashedCadence}`,
+      );
+    }
+  }
   const resumeFrom = previous?.resumeFrom ?? lockStartedAt;
 
   writeJsonAtomic(file, {
@@ -576,6 +600,13 @@ export function finishRun({ desk, run, period } = {}) {
   if (!isTimestamp(periodEnd)) {
     throw new TypeError('finishRun: invalid period');
   }
+  if (
+    periodStart !== undefined &&
+    periodStart !== null &&
+    toMillis(periodStart) > toMillis(periodEnd)
+  ) {
+    throw new TypeError('finishRun: invalid period');
+  }
   let uncovered = null;
   if (periodUncovered !== null && periodUncovered !== undefined) {
     if (!validUncoveredWindow(periodUncovered)) {
@@ -656,6 +687,9 @@ export function failRun({ desk, run, reason, stoppedAt } = {}) {
     throw new TypeError('failRun: invalid run');
   }
   if (!isTimestamp(stoppedAt)) {
+    throw new TypeError('failRun: invalid stoppedAt');
+  }
+  if (toMillis(stoppedAt) < toMillis(startedAt)) {
     throw new TypeError('failRun: invalid stoppedAt');
   }
   const file = desk.paths.runState;
@@ -789,6 +823,12 @@ const RECORD_TIMESTAMP_FIELDS = Object.freeze([
   'updatedAt',
   'dueAt',
   'lastChangedAt',
+  'settledAt',
+  'disputedAt',
+  'voidedAt',
+  'supersededAt',
+  'closedAt',
+  'pendingAdmissionAt',
   'periodStart',
   'periodEnd',
   'windowStart',
@@ -813,6 +853,26 @@ function validateRecordTimestamps(record) {
     if (value === undefined || value === null) continue;
     if (!validUncoveredWindow(value)) {
       throw new TypeError('writeRecord: invalid record');
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(record, 'pendingAdmission')) {
+    const pending = record.pendingAdmission;
+    if (pending !== undefined && pending !== null) {
+      if (!isPlainObject(pending)) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      const at = pending.at;
+      if (!isTimestamp(at)) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      if (
+        pending.conceptOrder !== undefined &&
+        (!Number.isInteger(pending.conceptOrder) ||
+          pending.conceptOrder < 1 ||
+          pending.conceptOrder > 12)
+      ) {
+        throw new TypeError('writeRecord: invalid record');
+      }
     }
   }
 }
