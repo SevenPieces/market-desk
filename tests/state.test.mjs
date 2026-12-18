@@ -1590,3 +1590,200 @@ test('finishRun and writeCompletionMarker reject malformed periods and markers w
   const marked = STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: now2, uncovered: null });
   assert.equal(marked.marker, now2);
 });
+
+test('acquireLock and beginRun reject invalid now and invalid non-null cadence without creating a lock (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const validNow = '2026-12-09T12:00:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const hostile = {
+    toString() { throw new Error(long); },
+    toJSON() { throw new Error(long); },
+  };
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  let counter = 0;
+  const freshDesk = (label) => {
+    counter += 1;
+    return STATE.openDesk({ recordsDir: path.join(root, `${label}-${counter}`) });
+  };
+
+  for (const [label, badNow] of [
+    ['undefined', undefined],
+    ['null', null],
+    ['not-a-timestamp', 'not-a-timestamp'],
+    ['long', long],
+    ['empty object', {}],
+    ['hostile', hostile],
+  ]) {
+    const desk = freshDesk('acquire');
+    boundedType(`acquireLock now ${label}`, () => STATE.acquireLock({ desk, owner: 'owner-1', now: badNow }));
+    assert.equal(fs.existsSync(desk.paths.lock), false, `acquireLock now ${label}: lock file not created`);
+    const acquired = STATE.acquireLock({ desk, owner: 'owner-2', now: validNow });
+    assert.equal(acquired.acquired, true, `acquireLock now ${label}: no lock held by the refusal`);
+
+    const desk2 = freshDesk('begin');
+    boundedType(`beginRun now ${label}`, () => STATE.beginRun({ desk: desk2, cadence: 'daily', owner: 'owner-1', now: badNow }));
+    assert.equal(fs.existsSync(desk2.paths.lock), false, `beginRun now ${label}: no lock written`);
+    assert.equal(fs.existsSync(desk2.paths.runState), false, `beginRun now ${label}: no run-state written`);
+    assert.equal(fs.existsSync(desk2.paths.markers), false, `beginRun now ${label}: no markers written`);
+    const begun = STATE.beginRun({ desk: desk2, cadence: 'daily', owner: 'owner-2', now: validNow });
+    assert.ok(begun.run ?? begun, `beginRun now ${label}: ordinary beginRun still works`);
+  }
+
+  for (const [label, badCadence] of [
+    ['unknown', 'hourly'],
+    ['long', long],
+    ['object', {}],
+  ]) {
+    const desk = freshDesk('cadence');
+    boundedType(`acquireLock cadence ${label}`, () =>
+      STATE.acquireLock({ desk, owner: 'owner-1', now: validNow, cadence: badCadence }),
+    );
+    assert.equal(fs.existsSync(desk.paths.lock), false, `acquireLock cadence ${label}: lock file not created`);
+  }
+
+  // Ordinary acquireLock remains unchanged.
+  const ordinaryDesk = freshDesk('ordinary');
+  const acquired = STATE.acquireLock({ desk: ordinaryDesk, owner: 'owner-1', now: validNow, cadence: 'daily' });
+  assert.equal(acquired.acquired, true, 'ordinary acquireLock works');
+  assert.equal(fs.existsSync(ordinaryDesk.paths.lock), true, 'ordinary acquireLock writes the lock');
+});
+
+test('failRun rejects invalid run.startedAt or stoppedAt and leaves run-state unchanged (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'failrun-guard') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const hostile = {
+    toString() { throw new Error(long); },
+    toJSON() { throw new Error(long); },
+  };
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-1', now });
+  const run = begun.run ?? begun;
+  const runStateBefore = fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null;
+
+  for (const [label, bad] of [
+    ['not-a-timestamp', 'not-a-timestamp'],
+    ['long', long],
+    ['hostile', hostile],
+  ]) {
+    boundedType(`failRun run.startedAt ${label}`, () =>
+      STATE.failRun({ desk, run: { ...run, startedAt: bad }, reason: 'boom', stoppedAt: now2 }),
+    );
+    const stateAfter = fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null;
+    assert.equal(stateAfter, runStateBefore, `run-state unchanged after startedAt ${label}`);
+    assert.equal(STATE.readRunState({ desk }).daily, null, `no failed entry after startedAt ${label}`);
+    assert.equal(
+      STATE.acquireLock({ desk, owner: 'competing', now: now2, cadence: 'daily' }).acquired,
+      false,
+      `lock still held after startedAt ${label}`,
+    );
+
+    boundedType(`failRun stoppedAt ${label}`, () =>
+      STATE.failRun({ desk, run, reason: 'boom', stoppedAt: bad }),
+    );
+    const stateAfterStop = fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null;
+    assert.equal(stateAfterStop, runStateBefore, `run-state unchanged after stoppedAt ${label}`);
+    assert.equal(STATE.readRunState({ desk }).daily, null, `no failed entry after stoppedAt ${label}`);
+  }
+
+  // Ordinary failRun remains unchanged.
+  const failed = STATE.failRun({ desk, run, reason: 'boom', stoppedAt: now2 });
+  assert.equal(failed.failed, true, 'ordinary failRun succeeds');
+  assert.equal(STATE.readRunState({ desk }).daily.status, 'failed', 'ordinary failRun records the failed state');
+});
+
+test('writeRecord rejects invalid createdAt and nested invalid periods or windows without touching records.jsonl (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'record-guard') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const hostile = {
+    toString() { throw new Error(long); },
+    toJSON() { throw new Error(long); },
+  };
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'r-valid', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+
+  for (const [label, bad] of [
+    ['not-a-timestamp', 'not-a-timestamp'],
+    ['long', long],
+    ['object', {}],
+    ['hostile', hostile],
+  ]) {
+    boundedType(`writeRecord createdAt ${label}`, () =>
+      STATE.writeRecord({ desk, record: { id: `r-${label}`, kind: 'claim', state: 'draft', createdAt: bad, content: { proposition: 'a', reasoning: 'b' } } }),
+    );
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after createdAt ${label}`);
+  }
+
+  for (const [label, fields] of [
+    ['period', { period: { start: 'bad-start', end: 'bad-end' } }],
+    ['uncovered', { uncovered: { start: 'bad-start', end: 'bad-end' } }],
+    ['window', { window: { start: 'bad-start', end: 'bad-end' } }],
+    ['reversed window', { window: { start: '2026-12-10T00:00:00+08:00', end: '2026-12-09T00:00:00+08:00' } }],
+  ]) {
+    boundedType(`writeRecord ${label}`, () =>
+      STATE.writeRecord({ desk, record: { id: `r-${label}`, kind: 'gap_record', state: 'open', createdAt: now, ...fields } }),
+    );
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+
+  // Ordinary records still append.
+  STATE.writeRecord({ desk, record: { id: 'r-valid-2', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'c', reasoning: 'd' } } });
+  assert.equal(STATE.readRecords({ desk }).length, 2, 'ordinary records still append');
+});
+
+test('finishRun rejects an invalid present period.start but completes when start is absent (NEW-2 optional)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'finish-start') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-1', now });
+  const run = begun.run ?? begun;
+  assert.throws(
+    () => STATE.finishRun({ desk, run, period: { start: 'not-a-timestamp', end: now2 } }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'invalid period.start throws TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, 'message bounded');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      return true;
+    },
+  );
+  const finished = STATE.finishRun({ desk, run, period: { end: now2 } });
+  assert.equal(finished.completed, true, 'an absent period.start still completes');
+});

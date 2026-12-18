@@ -200,6 +200,17 @@ function ownerIsAlive(pid) {
  * concurrent reader never sees a half-written lock it could mistake for stale.
  */
 export function acquireLock({ desk, owner, now, cadence = null, runId = null } = {}) {
+  if (!isTimestamp(now)) {
+    throw new TypeError('acquireLock: invalid now');
+  }
+  if (cadence !== null && cadence !== undefined) {
+    if (typeof cadence !== 'string' || !CADENCE_KEYS.includes(cadence)) {
+      throw new TypeError('acquireLock: invalid cadence');
+    }
+  }
+  if (runId !== null && runId !== undefined && typeof runId !== 'string') {
+    throw new TypeError('acquireLock: invalid runId');
+  }
   const lockPath = desk.paths.lock;
   const token = randomUUID();
   const temp = `${lockPath}.tmp-${process.pid}-${randomUUID()}`;
@@ -350,6 +361,9 @@ function recoverStaleLock({ desk, cadence } = {}) {
  * needed to release the lock later.
  */
 export function beginRun({ desk, cadence, owner, now } = {}) {
+  if (!isTimestamp(now)) {
+    throw new TypeError('beginRun: invalid now');
+  }
   const cadenceValue = cadenceKey(cadence, 'beginRun');
   const id = `run-${randomUUID()}`;
   let lock = acquireLock({ desk, owner, now, cadence: cadenceValue, runId: id });
@@ -546,13 +560,18 @@ export function finishRun({ desk, run, period } = {}) {
     throw new TypeError('finishRun: invalid period');
   }
   const cadenceValue = runCadenceKey(run, 'finishRun');
+  let periodStart;
   let periodEnd;
   let periodUncovered;
   try {
+    periodStart = period.start;
     periodEnd = period.end;
     periodUncovered = period.uncovered;
   } catch {
     throw new TypeError('finishRun: invalid period [unprintable]');
+  }
+  if (periodStart !== undefined && periodStart !== null && !isTimestamp(periodStart)) {
+    throw new TypeError('finishRun: invalid period');
   }
   if (!isTimestamp(periodEnd)) {
     throw new TypeError('finishRun: invalid period');
@@ -627,6 +646,18 @@ export function finishRun({ desk, run, period } = {}) {
  */
 export function failRun({ desk, run, reason, stoppedAt } = {}) {
   const cadenceValue = runCadenceKey(run, 'failRun');
+  let startedAt;
+  try {
+    startedAt = run.startedAt;
+  } catch {
+    throw new TypeError('failRun: invalid run');
+  }
+  if (!isTimestamp(startedAt)) {
+    throw new TypeError('failRun: invalid run');
+  }
+  if (!isTimestamp(stoppedAt)) {
+    throw new TypeError('failRun: invalid stoppedAt');
+  }
   const file = desk.paths.runState;
   let runId;
   try {
@@ -639,7 +670,7 @@ export function failRun({ desk, run, reason, stoppedAt } = {}) {
         runId,
         cadence: cadenceValue,
         reason,
-        startedAt: run.startedAt,
+        startedAt,
         resumeFrom: stoppedAt,
       },
     });
@@ -742,8 +773,60 @@ function pendingAdmissionKey(value) {
   return JSON.stringify([value.conceptOrder, value.at]);
 }
 
+const RECORD_TIMESTAMP_FIELDS = Object.freeze([
+  'createdAt',
+  'recordedAt',
+  'publishedAt',
+  'asOf',
+  'recorded',
+  'resolvedAt',
+  'resolutionTime',
+  'at',
+  'marker',
+  'startedAt',
+  'stoppedAt',
+  'openedAt',
+  'updatedAt',
+  'dueAt',
+  'lastChangedAt',
+  'periodStart',
+  'periodEnd',
+  'windowStart',
+  'windowEnd',
+]);
+
+const RECORD_WINDOW_FIELDS = Object.freeze(['period', 'uncovered', 'window']);
+
+/** Validate timestamp-bearing fields and nested window objects without echoing payloads. */
+function validateRecordTimestamps(record) {
+  for (const field of RECORD_TIMESTAMP_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(record, field)) continue;
+    const value = record[field];
+    if (value === undefined || value === null) continue;
+    if (!isTimestamp(value)) {
+      throw new TypeError('writeRecord: invalid record');
+    }
+  }
+  for (const field of RECORD_WINDOW_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(record, field)) continue;
+    const value = record[field];
+    if (value === undefined || value === null) continue;
+    if (!validUncoveredWindow(value)) {
+      throw new TypeError('writeRecord: invalid record');
+    }
+  }
+}
+
 export function writeRecord({ desk, record } = {}) {
   if (!isPlainObject(record)) throw new TypeError('record must be a JSON object');
+  try {
+    validateRecordTimestamps(record);
+  } catch (error) {
+    if (error instanceof TypeError && error.message === 'writeRecord: invalid record') {
+      throw error;
+    }
+    throw new TypeError('writeRecord: invalid record');
+  }
   let id;
   let entry;
   let line;
