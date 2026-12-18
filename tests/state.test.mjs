@@ -3529,3 +3529,182 @@ test('expectation record schema validates top-level timestamps and content field
   });
   assert.equal(STATE.readRecords({ desk }).length, 3, 'valid expectation content and corrections array append');
 });
+
+test('live-lock ownership requires an owned token and untouched state on refusal (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'live-lock-ownership') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: now, uncovered: null });
+  const weekly = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now });
+  assert.equal(weekly.acquired, true, 'weekly run holds the lock');
+  const held = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+  const lockBefore = fs.readFileSync(desk.paths.lock, 'utf8');
+  const markersBefore = fs.readFileSync(desk.paths.markers, 'utf8');
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  const recordsBefore = fs.existsSync(recordsFile) ? fs.readFileSync(recordsFile, 'utf8') : null;
+  const boundedOwnership = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      assert.match(message, /run does not own the lock/i, `${label}: names ownership (${message})`);
+      return true;
+    });
+  };
+
+  boundedOwnership('finishRun token-less daily run with weekly lock', () =>
+    STATE.finishRun({
+      desk,
+      run: { cadence: 'daily', id: held.runId, startedAt: now },
+      period: { start: now, end: now2 },
+    }),
+  );
+  assert.equal(fs.readFileSync(desk.paths.markers, 'utf8'), markersBefore, 'markers unchanged after refused finishRun');
+  assert.equal(fs.readFileSync(desk.paths.lock, 'utf8'), lockBefore, 'lock still held after refused finishRun');
+  assert.equal(
+    fs.existsSync(recordsFile) ? fs.readFileSync(recordsFile, 'utf8') : null,
+    recordsBefore,
+    'records unchanged after refused finishRun',
+  );
+  boundedOwnership('failRun token-less daily run with weekly lock', () =>
+    STATE.failRun({
+      desk,
+      run: { cadence: 'daily', id: held.runId, startedAt: now },
+      reason: 'boom',
+      stoppedAt: now2,
+    }),
+  );
+  assert.equal(fs.existsSync(desk.paths.runState), false, 'no run-state written after refused failRun');
+  assert.equal(fs.readFileSync(desk.paths.lock, 'utf8'), lockBefore, 'lock still held after refused failRun');
+
+  // Token-less matching runId on a no-lock after-blockCadence path: accept either safe completion or bounded ownership error.
+  const deskBlocked = STATE.openDesk({ recordsDir: path.join(root, 'blocked-tokenless') });
+  const begunBlocked = STATE.beginRun({ desk: deskBlocked, cadence: 'monthly', owner: 'reader', now });
+  const blocked = STATE.blockCadence({ desk: deskBlocked, run: begunBlocked.run, cadence: 'monthly', now });
+  assert.equal(blocked.blocked, true, 'blockCadence opened a gap');
+  assert.equal(fs.existsSync(deskBlocked.paths.lock), false, 'blockCadence released the lock');
+  let blockedError = null;
+  let blockedResult = null;
+  try {
+    blockedResult = STATE.finishRun({
+      desk: deskBlocked,
+      run: { cadence: 'monthly', id: begunBlocked.run.id, startedAt: now },
+      period: { start: now, end: now2 },
+    });
+  } catch (error) {
+    blockedError = error;
+  }
+  if (blockedError !== null) {
+    assert.ok(blockedError instanceof TypeError, 'token-less blocked finishRun refuses with TypeError');
+    assert.ok(String(blockedError.message).length <= 300, 'token-less blocked error bounded');
+  } else {
+    assert.equal(blockedResult.completed, true, 'token-less blocked finishRun completes when lock is absent');
+  }
+});
+
+test('releaseLock surfaces corrupt lock records and preserves valid release controls (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const boundedCorruption = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      assert.equal(error.name, 'StateCorruptionError', `${label}: StateCorruptionError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+
+  // Lock with empty token (seeded from a real lock) -> StateCorruptionError, lock file unchanged.
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'release-corrupt-token') });
+  const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now });
+  assert.equal(begun.acquired, true);
+  const lock = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+  const corruptTokenLock = `${JSON.stringify({ ...lock, token: '', owner: 'o' })}\n`;
+  fs.writeFileSync(desk.paths.lock, corruptTokenLock, 'utf8');
+  boundedCorruption('releaseLock empty token lock', () => STATE.releaseLock({ desk, token: '' }));
+  assert.equal(fs.readFileSync(desk.paths.lock, 'utf8'), corruptTokenLock, 'empty-token lock file unchanged');
+
+  // Invalid JSON lock -> StateCorruptionError, corrupt lock untouched.
+  const deskJson = STATE.openDesk({ recordsDir: path.join(root, 'release-corrupt-json') });
+  const corruptJsonLock = '{not json\n';
+  fs.writeFileSync(deskJson.paths.lock, corruptJsonLock, 'utf8');
+  boundedCorruption('releaseLock invalid JSON lock', () => STATE.releaseLock({ desk: deskJson, token: 'x' }));
+  assert.equal(fs.readFileSync(deskJson.paths.lock, 'utf8'), corruptJsonLock, 'invalid-JSON lock untouched');
+
+  // Valid controls unchanged: wrong token, owner-only, correct token.
+  const deskOk = STATE.openDesk({ recordsDir: path.join(root, 'release-controls') });
+  const begunOk = STATE.beginRun({ desk: deskOk, cadence: 'daily', owner: 'reader', now });
+  assert.equal(begunOk.acquired, true);
+  assert.equal(STATE.releaseLock({ desk: deskOk, token: 'wrong-token' }).released, false, 'wrong token not released');
+  const deskOwnerOnly = STATE.openDesk({ recordsDir: path.join(root, 'release-owner-only') });
+  const ownerLock = STATE.acquireLock({ desk: deskOwnerOnly, owner: 'reader', now });
+  assert.equal(ownerLock.acquired, true, 'owner-only lock acquired');
+  assert.equal(
+    STATE.releaseLock({ desk: deskOwnerOnly, owner: 'reader' }).released,
+    true,
+    'owner-only release of an owner-only lock works',
+  );
+  assert.equal(
+    STATE.acquireLock({ desk: deskOk, owner: 'reader', now }).acquired,
+    false,
+    'a run-held lock is not released by an owner label',
+  );
+  assert.equal(STATE.releaseLock({ desk: deskOk, run: begunOk.run }).released, true, 'correct run token releases');
+});
+
+test('expectation direct form requires holder, basis, asOf, recorded and evidence (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'expectation-direct') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const validContent = { holder: 'informed', basis: 'consensus', asOf: now, recorded: now2, expected: 'unchanged', evidence: { publishedAt: now } };
+  for (const [label, record] of [
+    ['direct form missing holder/basis', { id: 'ed1', kind: 'expectation', state: 'recorded', createdAt: now, asOf: now, recorded: now2, evidence: { publishedAt: now } }],
+    ['top-level holder object with valid content', { id: 'ed2', kind: 'expectation', state: 'recorded', createdAt: now, holder: {}, content: validContent }],
+  ]) {
+    boundedType(`writeRecord ${label}`, () => STATE.writeRecord({ desk, record }));
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+  const direct = STATE.writeRecord({
+    desk,
+    record: {
+      id: 'ed-valid-direct',
+      kind: 'expectation',
+      state: 'recorded',
+      createdAt: now,
+      holder: 'informed',
+      basis: 'consensus',
+      asOf: now,
+      recorded: now2,
+      evidence: { publishedAt: now },
+    },
+  });
+  assert.equal(direct.id, 'ed-valid-direct', 'valid direct expectation appends');
+  const contentForm = STATE.writeRecord({
+    desk,
+    record: { id: 'ed-valid-content', kind: 'expectation', state: 'recorded', createdAt: now, content: validContent },
+  });
+  assert.equal(contentForm.id, 'ed-valid-content', 'valid content expectation passes');
+});

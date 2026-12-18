@@ -285,6 +285,7 @@ export function releaseLock({ desk, run, token, owner } = {}) {
   if (!fs.existsSync(lockPath)) return { released: false, reason: 'no lock held' };
 
   const held = readLockRecord(lockPath);
+  validateLockRecord(lockPath, held);
   let offeredToken = token ?? null;
   let runId;
   try {
@@ -442,19 +443,13 @@ function assertRunOwnsLiveLock(desk, run, cadence, where, { requireTokenWhenNoLo
   const held = readLockRecord(lockPath);
   validateLockRecord(lockPath, held);
   let token;
-  let id;
   try {
     token = run.token;
-    id = run.id;
   } catch {
     throw new TypeError(`${where}: invalid run`);
   }
-  let owned = false;
-  if (token !== undefined && token !== null) {
-    owned = typeof token === 'string' && token.trim().length > 0 && held.token === token;
-  } else if (id !== undefined && id !== null) {
-    owned = typeof id === 'string' && id.trim().length > 0 && held.runId === id;
-  }
+  const owned =
+    typeof token === 'string' && token.trim().length > 0 && held.token === token;
   if (
     !owned ||
     (held.cadence !== null && held.cadence !== undefined && held.cadence !== cadence)
@@ -1207,8 +1202,16 @@ function validateRecordTimestamps(record) {
   const recordKind = record.kind;
   if (recordKind === 'expectation') {
     const hasContent = Object.prototype.hasOwnProperty.call(record, 'content');
+    validateOptionalExpectationText(record);
     if (!hasContent) {
-      if (!isTimestamp(record.asOf) || !isTimestamp(record.recorded)) {
+      if (
+        typeof record.holder !== 'string' ||
+        record.holder.trim().length === 0 ||
+        typeof record.basis !== 'string' ||
+        record.basis.trim().length === 0 ||
+        !isTimestamp(record.asOf) ||
+        !isTimestamp(record.recorded)
+      ) {
         throw new TypeError('writeRecord: invalid record');
       }
       if (
@@ -1218,7 +1221,6 @@ function validateRecordTimestamps(record) {
       ) {
         throw new TypeError('writeRecord: invalid record');
       }
-      validateOptionalExpectationText(record);
     }
     if (Object.prototype.hasOwnProperty.call(record, 'corrections')) {
       validateCorrectionsShape(record.corrections);
