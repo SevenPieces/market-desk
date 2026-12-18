@@ -2704,3 +2704,174 @@ test('acquireLock and beginRun reject invalid owner values without creating a lo
     assert.ok(begun.run ?? begun, `beginRun owner ${goodOwner} works`);
   }
 });
+
+test('failRun surfaces corrupt stored other-cadence run-state entries with a bounded StateCorruptionError (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const boundedCorruption = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      assert.equal(error.name, 'StateCorruptionError', `${label}: StateCorruptionError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      assert.match(message, /run-state\.json/i, `${label}: names run-state.json (${message})`);
+      return true;
+    });
+  };
+  const baseRun = { status: 'failed', runId: 'run-old', cadence: 'weekly', reason: 'old', startedAt: now, resumeFrom: now2 };
+  const variants = [
+    ['status object', { ...baseRun, status: { x: 1 } }],
+    ['runId object', { ...baseRun, runId: { bad: 1 } }],
+    ['cadence hourly', { ...baseRun, cadence: 'hourly' }],
+    ['reason object', { ...baseRun, reason: { x: 1 } }],
+    ['startedAt bad', { ...baseRun, startedAt: 'bad' }],
+    ['resumeFrom bad', { ...baseRun, resumeFrom: 'bad' }],
+    ['all corrupt', { status: { x: 1 }, runId: { bad: 1 }, cadence: 'hourly', reason: { x: 1 }, startedAt: 'bad', resumeFrom: 'bad' }],
+  ];
+  for (const [label, weekly] of variants) {
+    const desk = STATE.openDesk({ recordsDir: path.join(root, `other-cadence-${label.replace(/\s+/g, '-')}`) });
+    const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-1', now });
+    const run = begun.run ?? begun;
+    const seeded = `${JSON.stringify({ daily: null, weekly, monthly: null, quarterly: null, yearly: null })}\n`;
+    fs.writeFileSync(desk.paths.runState, seeded, 'utf8');
+    boundedCorruption(`failRun corrupt weekly ${label}`, () =>
+      STATE.failRun({ desk, run, reason: 'boom', stoppedAt: now2 }),
+    );
+    assert.equal(fs.readFileSync(desk.paths.runState, 'utf8'), seeded, `run-state unchanged after ${label}`);
+  }
+});
+
+test('invalid lock pid values fail stale recovery with bounded output while a dead integer pid still recovers (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const nextNow = '2026-12-10T12:00:00+08:00';
+  const marker = '2026-12-08T00:00:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const boundedError = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  let counter = 0;
+  for (const [label, badPid] of [
+    ['long canary string', long],
+    ['object', { x: 1 }],
+    ['zero', 0],
+    ['negative', -1],
+    ['fractional', 1.5],
+  ]) {
+    counter += 1;
+    const desk = STATE.openDesk({ recordsDir: path.join(root, `bad-pid-${counter}`) });
+    STATE.writeCompletionMarker({ desk, cadence: 'daily', marker });
+    const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'crashed', now });
+    assert.equal(begun.acquired, true);
+    const lock = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+    fs.writeFileSync(desk.paths.lock, `${JSON.stringify({ ...lock, pid: badPid })}\n`, 'utf8');
+    const stateBefore = fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null;
+    boundedError(`beginRun stale lock pid ${label}`, () =>
+      STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: nextNow }),
+    );
+    const stateAfter = fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null;
+    assert.equal(stateAfter, stateBefore, `run-state untouched after pid ${label}`);
+    if (stateAfter !== null) {
+      assert.ok(!stateAfter.includes(canary), `no canary/pid payload in run-state after ${label}`);
+      assert.ok(!/A{64}/.test(stateAfter), `no 64-char payload in run-state after ${label}`);
+    }
+  }
+
+  // Ordinary dead integer pid recovery still works.
+  const controlDesk = STATE.openDesk({ recordsDir: path.join(root, 'dead-pid-control') });
+  STATE.writeCompletionMarker({ desk: controlDesk, cadence: 'daily', marker });
+  const controlBegun = STATE.beginRun({ desk: controlDesk, cadence: 'daily', owner: 'crashed', now });
+  assert.equal(controlBegun.acquired, true);
+  const controlLock = JSON.parse(fs.readFileSync(controlDesk.paths.lock, 'utf8'));
+  fs.writeFileSync(controlDesk.paths.lock, `${JSON.stringify({ ...controlLock, pid: deadPid() })}\n`, 'utf8');
+  const retry = STATE.beginRun({ desk: controlDesk, cadence: 'daily', owner: 'reader', now: nextNow });
+  assert.equal(retry.acquired, true, 'dead integer pid recovery acquires');
+  assert.equal(retry.run.retryingFailedRun, true, 'dead integer pid recovery marks failed run');
+});
+
+test('empty stored/lock runId is corruption and finishRun rejects non-string tokens (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const nextNow = '2026-12-10T12:00:00+08:00';
+  const marker = '2026-12-08T00:00:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const boundedCorruption = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      assert.equal(error.name, 'StateCorruptionError', `${label}: StateCorruptionError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+
+  // Stored run-state runId ''.
+  const deskS = STATE.openDesk({ recordsDir: path.join(root, 'empty-stored-runid') });
+  const corruptState = `${JSON.stringify({ daily: { status: 'failed', runId: '', cadence: 'daily', reason: 'x', startedAt: now, resumeFrom: now2 }, weekly: null, monthly: null, quarterly: null, yearly: null })}\n`;
+  fs.writeFileSync(deskS.paths.runState, corruptState, 'utf8');
+  boundedCorruption('readRunState empty stored runId', () => STATE.readRunState({ desk: deskS }));
+
+  // Lock runId '' on stale/completed lock recovery.
+  const deskL = STATE.openDesk({ recordsDir: path.join(root, 'empty-lock-runid') });
+  STATE.writeCompletionMarker({ desk: deskL, cadence: 'daily', marker });
+  const begunL = STATE.beginRun({ desk: deskL, cadence: 'daily', owner: 'crashed', now });
+  assert.equal(begunL.acquired, true);
+  const lockL = JSON.parse(fs.readFileSync(deskL.paths.lock, 'utf8'));
+  const corruptLock = `${JSON.stringify({ ...lockL, pid: deadPid(), runId: '' })}\n`;
+  fs.writeFileSync(deskL.paths.lock, corruptLock, 'utf8');
+  const stateBefore = fs.existsSync(deskL.paths.runState) ? fs.readFileSync(deskL.paths.runState, 'utf8') : null;
+  boundedCorruption('recoverStaleLock empty lock runId', () =>
+    STATE.beginRun({ desk: deskL, cadence: 'daily', owner: 'reader', now: nextNow }),
+  );
+  assert.equal(fs.readFileSync(deskL.paths.lock, 'utf8'), corruptLock, 'corrupt lock untouched');
+  const stateAfter = fs.existsSync(deskL.paths.runState) ? fs.readFileSync(deskL.paths.runState, 'utf8') : null;
+  assert.equal(stateAfter, stateBefore, 'run-state untouched after empty lock runId');
+
+  // finishRun non-string run.token.
+  for (const [label, badToken] of [
+    ['object token', { x: 1 }],
+    ['number token', 42],
+  ]) {
+    const desk = STATE.openDesk({ recordsDir: path.join(root, `bad-token-${label.replace(/\s+/g, '-')}`) });
+    STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: now, uncovered: null });
+    const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-1', now: now2 });
+    const run = begun.run ?? begun;
+    const markersBefore = fs.readFileSync(desk.paths.markers, 'utf8');
+    const lockBefore = fs.readFileSync(desk.paths.lock, 'utf8');
+    boundedType(`finishRun ${label}`, () =>
+      STATE.finishRun({ desk, run: { ...run, token: badToken }, period: { start: now, end: now2 } }),
+    );
+    assert.equal(fs.readFileSync(desk.paths.markers, 'utf8'), markersBefore, `markers intact after ${label}`);
+    assert.equal(fs.readFileSync(desk.paths.lock, 'utf8'), lockBefore, `lock intact after ${label}`);
+  }
+  const deskOk = STATE.openDesk({ recordsDir: path.join(root, 'string-token') });
+  STATE.writeCompletionMarker({ desk: deskOk, cadence: 'daily', marker: now, uncovered: null });
+  const begunOk = STATE.beginRun({ desk: deskOk, cadence: 'daily', owner: 'owner-1', now: now2 });
+  const runOk = begunOk.run ?? begunOk;
+  assert.equal(STATE.finishRun({ desk: deskOk, run: runOk, period: { start: now, end: now2 } }).completed, true, 'ordinary string token works');
+});

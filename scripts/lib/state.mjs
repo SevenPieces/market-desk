@@ -318,19 +318,41 @@ export function releaseLock({ desk, run, token, owner } = {}) {
  * removed so the next run can acquire it. A lock whose owner is alive is not
  * recovered.
  */
+/** Validate a lock record before recovery uses its fields. */
+function validateLockRecord(lockPath, held) {
+  if (!isPlainObject(held)) {
+    throw new StateCorruptionError(lockPath, 'invalid lock record');
+  }
+  const pid = held.pid;
+  if (pid !== undefined && pid !== null && (!Number.isInteger(pid) || pid <= 0)) {
+    throw new StateCorruptionError(lockPath, 'invalid lock pid');
+  }
+  const now = held.now;
+  if (now !== undefined && now !== null && !isTimestamp(now)) {
+    throw new StateCorruptionError(lockPath, 'invalid lock now');
+  }
+  for (const field of ['owner', 'token', 'cadence', 'runId']) {
+    const value = held[field];
+    if (value !== undefined && value !== null && typeof value !== 'string') {
+      throw new StateCorruptionError(lockPath, `invalid lock ${field}`);
+    }
+  }
+  const runId = held.runId;
+  if (
+    runId !== undefined &&
+    runId !== null &&
+    (typeof runId !== 'string' || runId.trim().length === 0)
+  ) {
+    throw new StateCorruptionError(lockPath, 'invalid lock runId');
+  }
+}
+
 function recoverStaleLock({ desk, cadence } = {}) {
   const lockPath = desk.paths.lock;
   if (!fs.existsSync(lockPath)) return { recovered: false };
 
   const held = readLockRecord(lockPath);
-  if (
-    held !== null &&
-    held.runId !== undefined &&
-    held.runId !== null &&
-    typeof held.runId !== 'string'
-  ) {
-    throw new StateCorruptionError(lockPath, 'invalid lock runId');
-  }
+  validateLockRecord(lockPath, held);
   if (held && ownerIsAlive(held.pid)) {
     return { recovered: false, reason: `lock already held: ${lockPath}` };
   }
@@ -372,7 +394,7 @@ function recoverStaleLock({ desk, cadence } = {}) {
       status: 'failed',
       runId: previous?.runId ?? held?.runId ?? null,
       cadence: crashedCadence,
-      reason: `stale run lock recovered: owner pid ${String(held?.pid)} is not running`,
+      reason: `stale run lock recovered: owner pid ${held?.pid === undefined || held?.pid === null ? 'unknown' : String(held.pid)} is not running`,
       startedAt: previous?.startedAt ?? lockStartedAt,
       resumeFrom,
     },
@@ -465,7 +487,7 @@ function validateRunStateStored(file, stored) {
     if (
       entry.runId !== undefined &&
       entry.runId !== null &&
-      typeof entry.runId !== 'string'
+      (typeof entry.runId !== 'string' || entry.runId.trim().length === 0)
     ) {
       throw new StateCorruptionError(file, `invalid run-state runId for ${cadence}`);
     }
@@ -703,6 +725,15 @@ export function finishRun({ desk, run, period } = {}) {
     }
     uncovered = declaredZonePeriod(periodUncovered);
   }
+  let runToken;
+  try {
+    runToken = run.token;
+  } catch {
+    throw new TypeError('finishRun: invalid run');
+  }
+  if (typeof runToken !== 'string' || runToken.trim().length === 0) {
+    throw new TypeError('finishRun: invalid run');
+  }
   const marker = declaredZoneTimestamp(periodEnd);
   try {
     if (uncovered) {
@@ -796,6 +827,7 @@ export function failRun({ desk, run, reason, stoppedAt } = {}) {
   const file = desk.paths.runState;
   try {
     const stored = assertStateObject(file, readJson(file, {}), 'run state');
+    validateRunStateStored(file, stored);
     writeJsonAtomic(file, {
       ...stored,
       [cadenceValue]: {
