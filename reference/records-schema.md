@@ -53,6 +53,7 @@ An expectation record makes every recorded expectation reconstructable together 
 - as-of time — the time the expectation concerns or was formed for;
 - recorded time — the time it was recorded, which precedes the event it concerns; the field may be `recorded` or `recordedAt` (at least one non-null valid timestamp is required; any present non-null `recorded`/`recordedAt` value must be valid, while a null or undefined value counts as absent);
 - settling source — the named public source that can settle it;
+- expected content — what the expectation states, named `expected` or `expectation` (when both are present, `expected` wins);
 - evidence — the retained public source material that settles it, kept with the record;
 - amendments — a revision settles on the revised figure and the original settlement is kept as an amendment record;
 - corrections — any correction is a new record that links the original expectation and states what was wrong.

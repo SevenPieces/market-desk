@@ -325,6 +325,7 @@ export function subscriptionReview({ subscriptions = [] } = {}) {
 export function expectationComparison({ expectations = [] } = {}) {
   const entries = expectations.map((expectation) => {
     const outcome = expectation.outcome ?? null;
+    const expectedValue = expectation.expected ?? expectation.expectation ?? '';
     // An absent outcome is not a comparison at all: null === null is not a
     // match (FR-14/A.5).
     const compared = outcome !== null;
@@ -333,10 +334,10 @@ export function expectationComparison({ expectations = [] } = {}) {
       basis: expectation.basis ?? '',
       asOf: expectation.asOf ?? '',
       recordedAt: expectation.recordedAt ?? expectation.recorded ?? null,
-      expected: expectation.expected ?? null,
+      expected: expectedValue,
       outcome,
       compared,
-      matched: compared && outcome === expectation.expected,
+      matched: compared && outcome === expectedValue,
       scored: false,
     });
   });

@@ -2007,3 +2007,139 @@ test('quarterly and trend expectations fall back from recorded to recordedAt and
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('trend and monthly expectations accept expected or expectation and render the value through the gate (ADV25-1b)', () => {
+  const asOf = '2026-11-15T09:00:00+08:00';
+  const recorded = '2026-11-10T09:00:00+08:00';
+  const domain = DOMAINS.find((candidate) => candidate.market === true) ?? DOMAINS[0];
+  const entryFor = (fields) =>
+    buildTrendView({
+      month: '2026-12',
+      domains: [domain],
+      expectations: [
+        { domain: domain.label, holder: 'informed', basis: 'consensus', asOf, recorded, ...fields },
+      ],
+    }).views
+      .flatMap((view) => view.expectations.entries)
+      .find((candidate) => candidate.holder === 'informed');
+
+  const expectedOnly = entryFor({ expected: '3.1 per cent' });
+  assert.equal(expectedOnly.expectation, '3.1 per cent', 'expected-only carries the value');
+  const expectationOnly = entryFor({ expectation: '3.1 per cent' });
+  assert.equal(expectationOnly.expectation, '3.1 per cent', 'expectation-only carries the value');
+  const both = entryFor({ expected: '3.2 per cent', expectation: '3.1 per cent' });
+  assert.equal(both.expectation, '3.2 per cent', 'expected wins when both are present');
+  const neither = entryFor({});
+  assert.equal(neither.expectation, '', 'neither expected nor expectation yields an empty value');
+
+  const monthly = (fields) =>
+    buildMonthlyArtifact({
+      date: DATE,
+      month: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+      proxy: { indices: proposeProxySet().indices },
+      recordedAt: `${DATE}T09:00:00+08:00`,
+      trend: {
+        month: '2026-12',
+        domains: [domain],
+        expectations: [
+          { domain: domain.label, holder: 'informed', basis: 'consensus', asOf, recorded, ...fields },
+        ],
+      },
+      modelRevision: {
+        text: 'I now think the policy rate stays higher for longer than I assumed last month.',
+        asOf: `${DATE}T09:00:00+08:00`,
+        recordedAt: `${DATE}T09:05:00+08:00`,
+      },
+    });
+  const renderMonthly = (artifact) =>
+    renderArtifact({
+      ...artifact,
+      cadence: 'monthly',
+      date: DATE,
+      timeZone: 'Asia/Shanghai',
+      generatedAt: `${DATE}T09:00:00+08:00`,
+    });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-trend-expected-'));
+  try {
+    for (const [label, fields, present, absent] of [
+      ['expected-only', { expected: '3.1 per cent' }, /3\.1 per cent/, /3\.2 per cent/],
+      ['expectation-only', { expectation: '3.1 per cent' }, /3\.1 per cent/, /3\.2 per cent/],
+      ['both', { expected: '3.2 per cent', expectation: '3.1 per cent' }, /3\.2 per cent/, /3\.1 per cent/],
+    ]) {
+      const rendered = renderMonthly(monthly(fields));
+      assert.match(rendered.markdown, present, `${label}: renders the expectation value`);
+      assert.doesNotMatch(rendered.markdown, absent, `${label}: does not render the losing value`);
+      const mdFile = path.join(dir, `${label}.md`);
+      fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+      assertPass(
+        spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+        `${label}: monthly passes the gate`,
+      );
+    }
+    const renderedNeither = renderMonthly(monthly({}));
+    assert.doesNotMatch(renderedNeither.markdown, /3\.1 per cent|3\.2 per cent/, 'neither: no expectation value is rendered');
+    const mdFile = path.join(dir, 'neither.md');
+    fs.writeFileSync(mdFile, renderedNeither.markdown, 'utf8');
+    assertPass(
+      spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      'neither: monthly passes the gate',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('quarterly expectations accept expectation-only input and prefer expected when both are present (ADV25-1b)', () => {
+  const asOf = '2026-11-15T09:00:00+08:00';
+  const recorded = '2026-11-10T09:00:00+08:00';
+  const quarter = {
+    start: '2026-10-01T00:00:00+08:00',
+    end: '2026-12-31T23:59:59+08:00',
+  };
+  const build = (fields) =>
+    buildQuarterlyArtifact({
+      quarter,
+      expectations: [
+        { holder: 'informed', basis: 'consensus', asOf, recorded, outcome: '3.1 per cent', ...fields },
+      ],
+    });
+  const expectationOnly = build({ expectation: '3.1 per cent' });
+  assert.equal(
+    expectationOnly.sections['Expectation comparison'].entries[0].expected,
+    '3.1 per cent',
+    'expectation-only maps expected',
+  );
+  const expectedOnly = build({ expected: '3.0 per cent' });
+  assert.equal(
+    expectedOnly.sections['Expectation comparison'].entries[0].expected,
+    '3.0 per cent',
+    'expected-only control unchanged',
+  );
+  const both = build({ expected: '3.2 per cent', expectation: '3.1 per cent' });
+  assert.equal(
+    both.sections['Expectation comparison'].entries[0].expected,
+    '3.2 per cent',
+    'expected wins when both are present',
+  );
+
+  const rendered = renderArtifact({
+    ...expectationOnly,
+    cadence: 'quarterly',
+    date: DATE,
+    timeZone: 'Asia/Shanghai',
+    generatedAt: `${DATE}T09:00:00+08:00`,
+  });
+  assert.match(rendered.markdown, /Informed expectation — holder: informed/, 'full expectation line renders');
+  assert.match(rendered.markdown, /expected: 3\.1 per cent/, 'expectation-only expected value renders');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-quarterly-expectation-'));
+  try {
+    const mdFile = path.join(dir, '2026-12-11-quarterly.md');
+    fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+    assertPass(
+      spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      'expectation-only quarterly passes the gate',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

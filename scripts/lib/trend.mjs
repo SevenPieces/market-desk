@@ -412,16 +412,18 @@ function expectationEntries({ expectations, domainLabel }) {
         typeof expectation === 'object' &&
         expectation.domain === domainLabel,
     )
-    .map((expectation) =>
-      Object.freeze({
+    .map((expectation) => {
+      const expectedValue = expectation.expected ?? expectation.expectation ?? '';
+      return Object.freeze({
         holder: expectation.holder ?? null,
         basis: expectation.basis ?? '',
         asOf: expectation.asOf ?? '',
         recordedAt: expectation.recordedAt ?? expectation.recorded ?? null,
-        expectation: expectation.expectation ?? '',
+        expected: expectedValue,
+        expectation: expectedValue,
         scored: false,
-      }),
-    );
+      });
+    });
 }
 
 function expectationSection(entries) {

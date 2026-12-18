@@ -1157,6 +1157,16 @@ function validExpectationRecorded(source) {
   return any;
 }
 
+/** Validate optional expectation expected content when present/non-null. */
+function validateOptionalExpectationExpected(source) {
+  if (!Object.prototype.hasOwnProperty.call(source, 'expected')) return;
+  const value = source.expected;
+  if (value === undefined || value === null) return;
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new TypeError('writeRecord: invalid record');
+  }
+}
+
 /** Validate holder/basis when present on a direct top-level expectation. */
 function validateOptionalExpectationText(source) {
   for (const field of ['holder', 'basis']) {
@@ -1232,6 +1242,7 @@ function validateRecordTimestamps(record) {
   if (recordKind === 'expectation') {
     const hasContent = Object.prototype.hasOwnProperty.call(record, 'content');
     validateOptionalExpectationText(record);
+    validateOptionalExpectationExpected(record);
     if (!hasContent) {
       if (
         typeof record.holder !== 'string' ||
@@ -1307,6 +1318,7 @@ function validateRecordTimestamps(record) {
         if (Object.prototype.hasOwnProperty.call(content, 'corrections')) {
           validateCorrectionsShape(content.corrections);
         }
+        validateOptionalExpectationExpected(content);
       }
       if (Object.prototype.hasOwnProperty.call(content, 'pendingAdmission')) {
         const pending = content.pendingAdmission;
