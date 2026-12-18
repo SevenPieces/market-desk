@@ -871,6 +871,43 @@ const RECORD_TIMESTAMP_FIELDS = Object.freeze([
 
 const RECORD_WINDOW_FIELDS = Object.freeze(['period', 'uncovered', 'window']);
 
+const EVIDENCE_TIMESTAMP_FIELDS = Object.freeze([
+  'publishedAt',
+  'publicationTime',
+  'asOf',
+  'recordedAt',
+  'fetchedAt',
+  'retrievedAt',
+]);
+
+/** Validate one evidence object's declared timestamp fields. */
+function validateEvidenceObject(evidence) {
+  for (const field of EVIDENCE_TIMESTAMP_FIELDS) {
+    const value = evidence[field];
+    if (value !== undefined && value !== null && !isTimestamp(value)) {
+      throw new TypeError('writeRecord: invalid record');
+    }
+  }
+}
+
+/** Evidence is null/undefined, a plain object, or an array of plain objects. */
+function validateEvidenceShape(evidence) {
+  if (evidence === undefined || evidence === null) return;
+  if (Array.isArray(evidence)) {
+    for (const entry of evidence) {
+      if (!isPlainObject(entry)) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      validateEvidenceObject(entry);
+    }
+    return;
+  }
+  if (!isPlainObject(evidence)) {
+    throw new TypeError('writeRecord: invalid record');
+  }
+  validateEvidenceObject(evidence);
+}
+
 /** Validate timestamp-bearing fields and nested window objects without echoing payloads. */
 function validateRecordTimestamps(record) {
   for (const field of RECORD_TIMESTAMP_FIELDS) {
@@ -916,12 +953,11 @@ function validateRecordTimestamps(record) {
       if (!isPlainObject(settlement)) {
         throw new TypeError('writeRecord: invalid record');
       }
-      if (
-        settlement.settledAt !== undefined &&
-        settlement.settledAt !== null &&
-        !isTimestamp(settlement.settledAt)
-      ) {
+      if (!isTimestamp(settlement.settledAt)) {
         throw new TypeError('writeRecord: invalid record');
+      }
+      if (Object.prototype.hasOwnProperty.call(settlement, 'evidence')) {
+        validateEvidenceShape(settlement.evidence);
       }
     }
   }
@@ -932,7 +968,9 @@ function validateRecordTimestamps(record) {
         throw new TypeError('writeRecord: invalid record');
       }
       for (const amendment of amendments) {
-        if (!isPlainObject(amendment)) continue;
+        if (!isPlainObject(amendment)) {
+          throw new TypeError('writeRecord: invalid record');
+        }
         if (
           amendment.recordedAt !== undefined &&
           amendment.recordedAt !== null &&
@@ -945,34 +983,18 @@ function validateRecordTimestamps(record) {
           if (!isPlainObject(original)) {
             throw new TypeError('writeRecord: invalid record');
           }
-          if (
-            original.settledAt !== undefined &&
-            original.settledAt !== null &&
-            !isTimestamp(original.settledAt)
-          ) {
+          if (!isTimestamp(original.settledAt)) {
             throw new TypeError('writeRecord: invalid record');
+          }
+          if (Object.prototype.hasOwnProperty.call(original, 'evidence')) {
+            validateEvidenceShape(original.evidence);
           }
         }
       }
     }
   }
   if (Object.prototype.hasOwnProperty.call(record, 'evidence')) {
-    const evidence = record.evidence;
-    if (evidence !== undefined && evidence !== null) {
-      if (!Array.isArray(evidence)) {
-        throw new TypeError('writeRecord: invalid record');
-      }
-      for (const entry of evidence) {
-        if (!isPlainObject(entry)) continue;
-        if (
-          entry.asOf !== undefined &&
-          entry.asOf !== null &&
-          !isTimestamp(entry.asOf)
-        ) {
-          throw new TypeError('writeRecord: invalid record');
-        }
-      }
-    }
+    validateEvidenceShape(record.evidence);
   }
   if (Object.prototype.hasOwnProperty.call(record, 'content')) {
     const content = record.content;

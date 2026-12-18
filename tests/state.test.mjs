@@ -2186,3 +2186,82 @@ test('readRunState and completed-lock recovery surface corrupt run-state with a 
   );
   assert.equal(fs.readFileSync(desk.paths.runState, 'utf8'), corruptState, 'corrupt run-state untouched');
 });
+
+test('writeRecord validates evidence shapes and settlement completeness while valid dispute/settlement records append (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'evidence-shape') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+
+  for (const [label, fields] of [
+    ['array evidence publishedAt', { evidence: [{ publishedAt: 'not-a-timestamp' }] }],
+    ['array evidence publicationTime', { evidence: [{ publicationTime: 'not-a-timestamp' }] }],
+    ['settlement evidence publishedAt', { settlement: { settledAt: now, evidence: { publishedAt: 'not-a-timestamp' } } }],
+    ['evidence object publishedAt long', { evidence: { publishedAt: long } }],
+    ['evidence null entry', { evidence: [null] }],
+    ['evidence string entry', { evidence: ['text'] }],
+    ['evidence array entry', { evidence: [[]] }],
+    ['evidence number entry', { evidence: [42] }],
+    ['amendments string entry', { amendments: ['text'] }],
+    ['amendments null entry', { amendments: [null] }],
+    ['settlement without settledAt', { settlement: { source: 'Example Wire' } }],
+    ['empty settlement', { settlement: {} }],
+  ]) {
+    boundedType(`writeRecord ${label}`, () =>
+      STATE.writeRecord({
+        desk,
+        record: { id: `r-${label.replace(/\s+/g, '-')}`, kind: 'claim', state: 'disputed', createdAt: now, ...fields },
+      }),
+    );
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+
+  // Valid dispute-shaped object evidence, valid array evidence, and valid settlements append.
+  const valid = [
+    {
+      id: 'r-dispute-object',
+      kind: 'dispute',
+      state: 'recorded',
+      createdAt: now,
+      evidence: { source: 'Example Wire', url: 'https://example.com/a', publishedAt: now, value: 5 },
+    },
+    {
+      id: 'r-evidence-array',
+      kind: 'claim',
+      state: 'settled',
+      createdAt: now,
+      evidence: [{ source: 'Example Wire', url: 'https://example.com/b', publishedAt: now, value: 5 }],
+    },
+    {
+      id: 'r-settlement-valid',
+      kind: 'claim',
+      state: 'settled',
+      createdAt: now,
+      settlement: { settledAt: now2, source: 'Example Wire' },
+    },
+    {
+      id: 'r-settlement-evidence',
+      kind: 'claim',
+      state: 'settled',
+      createdAt: now,
+      settlement: { settledAt: now2, evidence: { source: 'Example Wire', publishedAt: now } },
+    },
+  ];
+  for (const record of valid) STATE.writeRecord({ desk, record });
+  assert.equal(STATE.readRecords({ desk }).length, 1 + valid.length, 'valid evidence/settlement records append');
+});
