@@ -95,7 +95,8 @@ function frameworkDiff(framework) {
 /** Safe textual form of a comparable outcome without coercing hostile objects. */
 function outcomeComparableText(value) {
   if (typeof value === 'string') return value.trim() === '' ? null : value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : null;
+  if (typeof value === 'boolean') return String(value);
   return null;
 }
 
@@ -103,7 +104,8 @@ function outcomeComparableText(value) {
 function normaliseOutcome(value) {
   if (value === null || value === undefined) return null;
   if (typeof value === 'string') return value.trim() === '' ? null : value;
-  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'boolean') return value;
   return null;
 }
 
@@ -133,10 +135,15 @@ function calibrationReview({ calibration, yearKey }) {
     .filter((entry) => isObject(entry))
     .map((entry) => {
       const expectedText = nonEmptyExpectedText(entry.expected ?? entry.expectation ?? null);
-      const outcome = normaliseOutcome(entry.outcome ?? null);
+      const rawOutcome = entry.outcome ?? null;
+      const outcome = normaliseOutcome(rawOutcome);
       const outcomeText = outcomeComparableText(outcome);
       const compared =
         settledState(entry) && outcomeText !== null && expectedText !== null;
+      const outcomeRecorded =
+        typeof rawOutcome === 'string' ||
+        (typeof rawOutcome === 'number' && Number.isFinite(rawOutcome)) ||
+        typeof rawOutcome === 'boolean';
       return Object.freeze({
         id: entry.id,
         holder: 'system',
@@ -144,6 +151,8 @@ function calibrationReview({ calibration, yearKey }) {
         basis: entry.basis ?? null,
         asOf: entry.asOf ?? null,
         recorded: entry.recordedAt ?? entry.recorded ?? null,
+        settled: settledState(entry),
+        outcomeRecorded,
         expected: expectedText,
         outcome,
         compared,
@@ -187,6 +196,7 @@ function calibrationReview({ calibration, yearKey }) {
         basis: entry.basis ?? null,
         asOf: entry.asOf ?? null,
         recorded: entry.recordedAt ?? entry.recorded ?? null,
+        settled: settledState(entry),
         expected: expectedText,
         outcome,
         compared,

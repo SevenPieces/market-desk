@@ -1896,6 +1896,7 @@ function systemExpectationRenderable(entry) {
 
 function systemExpectationStatus(entry) {
   if (!systemExpectationRenderable(entry)) return 'missing-attribution';
+  if (entry.settled === false) return 'non-settled';
   if (
     entry.expected === null ||
     entry.expected === undefined ||
@@ -1903,11 +1904,16 @@ function systemExpectationStatus(entry) {
   ) {
     return 'missing-expected';
   }
+  if (entry.outcomeRecorded === false) return 'no-settled-outcome';
   return 'render';
 }
 
 function systemExpectationFallback(entry) {
-  return systemExpectationStatus(entry) === 'missing-expected'
+  const status = systemExpectationStatus(entry);
+  if (status === 'non-settled' || status === 'no-settled-outcome') {
+    return 'Not compared — System expectation: no settled outcome was recorded.';
+  }
+  return status === 'missing-expected'
     ? 'Not compared — System expectation: no expected content was stated.'
     : 'Not compared — System expectation: no recorded outcome or complete attribution, so no match is stated.';
 }

@@ -325,7 +325,8 @@ export function subscriptionReview({ subscriptions = [] } = {}) {
 /** Safe textual form of a comparable outcome without coercing hostile objects. */
 function outcomeComparableText(value) {
   if (typeof value === 'string') return value.trim() === '' ? null : value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : null;
+  if (typeof value === 'boolean') return String(value);
   return null;
 }
 
@@ -333,7 +334,8 @@ function outcomeComparableText(value) {
 function normaliseExpectationOutcome(value) {
   if (value === null || value === undefined) return null;
   if (typeof value === 'string') return value.trim() === '' ? null : value;
-  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'boolean') return value;
   return null;
 }
 
