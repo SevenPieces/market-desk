@@ -84,51 +84,84 @@ function displayName(value) {
     .replace(/[\r\n\t]/g, ' ')
     .replace(/[<>\[\]!|]/g, '?')
     .trim();
-  return text.length <= 40 ? text : `[value of ${text.length} chars]`;
+  return text.length < 40 ? text : `[value of ${text.length} chars]`;
+}
+
+const PROXY_PROBLEM_LIMIT = 5;
+
+/** Cap a problem list and bound its joined text for safe error output. */
+function capProblems(problems) {
+  const capped = problems.slice(0, PROXY_PROBLEM_LIMIT);
+  if (problems.length > capped.length) {
+    capped.push(`(and ${problems.length - capped.length} more)`);
+  }
+  return capped;
+}
+
+/** Bound joined problem text so no error message can exceed the safe limit. */
+export function boundedProxyProblemText(problems, totalProblems = problems.length) {
+  const shown = (Array.isArray(problems) ? problems : []).join('; ');
+  if (shown.length <= 270) return shown;
+  return `${shown.slice(0, 240)}... (${totalProblems} problems total)`;
 }
 
 function assess(indices) {
   const list = Array.isArray(indices) ? indices : [];
   const problems = [];
+  let totalProblems = 0;
+  const addProblem = (text, count = 1) => {
+    problems.push(text);
+    totalProblems += count;
+  };
   if (list.length < PROXY_SET_MIN || list.length > PROXY_SET_MAX) {
-    problems.push(`size-out-of-range (${list.length}; expected five to seven)`);
+    addProblem(`size-out-of-range (${list.length}; expected five to seven)`);
   }
   const names = list.map((index) => index?.name);
   const validNames = names
     .filter((name) => typeof name === 'string' && name.trim().length > 0)
     .map((name) => name.trim());
-  if (new Set(validNames).size !== validNames.length) problems.push('duplicate-index');
+  if (new Set(validNames).size !== validNames.length) addProblem('duplicate-index');
   for (const index of list) {
     if (index === null || typeof index !== 'object') {
-      problems.push('invalid-index-record');
+      addProblem('invalid-index-record');
       continue;
     }
     if (typeof index.name !== 'string' || index.name.trim().length === 0) {
-      problems.push('missing-index-name');
+      addProblem('missing-index-name');
       continue;
     }
     // A table header is data-derived from this name; a pipe, a line break or a
     // control character would break the Markdown table or forge structure.
+    const issueNames = [];
     if (/[|<>\[\]!\r\n\t\u0000-\u001f]/.test(index.name)) {
-      problems.push(`invalid-index-name (${displayName(index.name)})`);
+      issueNames.push('invalid-index-name');
     }
     if (!PROXY_MARKETS.includes(index.market)) {
-      problems.push(`unknown-market (${displayName(index.name)})`);
+      issueNames.push('unknown-market');
     }
     if (index.kind !== 'public_index') {
-      problems.push(`not-a-public-index (${displayName(index.name)})`);
+      issueNames.push('not-a-public-index');
+    }
+    if (issueNames.length > 0) {
+      addProblem(
+        `${issueNames.join('; ')} (${displayName(index.name)})`,
+        issueNames.length,
+      );
     }
   }
   const spansGlobal = list.some((index) => index?.market === 'global');
   const spansChina = list.some((index) => index?.market === 'china');
-  if (!spansGlobal) problems.push('no-global-market');
-  if (!spansChina) problems.push('no-china-market');
+  if (!spansGlobal) addProblem('no-global-market');
+  if (!spansChina) addProblem('no-china-market');
+  const uniqueProblems = [...new Set(problems)];
+  const capped = capProblems(uniqueProblems);
   return {
-    valid: problems.length === 0,
+    valid: totalProblems === 0,
     size: list.length,
     spansGlobal,
     spansChina,
-    problems,
+    problems: capped,
+    totalProblems,
   };
 }
 
@@ -146,13 +179,16 @@ export function validateProxySet({ indices } = {}) {
     spansGlobal: result.spansGlobal,
     spansChina: result.spansChina,
     problems: Object.freeze(result.problems),
+    totalProblems: result.totalProblems,
   });
 }
 
 function requireValid(indices) {
   const result = assess(indices);
   if (!result.valid) {
-    throw new TypeError(`invalid proxy set: ${result.problems.join('; ')}`);
+    throw new TypeError(
+      `invalid proxy set: ${boundedProxyProblemText(result.problems, result.totalProblems)}`,
+    );
   }
   return result;
 }

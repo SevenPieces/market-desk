@@ -16,6 +16,7 @@ import { DOMAINS } from './parameters.mjs';
 import { createRecord } from './records.mjs';
 import { buildTrendView } from './trend.mjs';
 import {
+  boundedProxyProblemText,
   practiceExposure,
   proxyTable,
   transmissionMap,
@@ -351,7 +352,9 @@ export function buildMonthlyArtifact(options = {}) {
   const moves = Array.isArray(proxy.moves) ? proxy.moves : [];
   const validation = validateProxySet({ indices });
   if (!validation.valid) {
-    throw new TypeError(`invalid proxy set: ${validation.problems.join('; ')}`);
+    throw new TypeError(
+      `invalid proxy set: ${boundedProxyProblemText(validation.problems, validation.totalProblems)}`,
+    );
   }
   const revision = modelRevisionSection({ modelRevision, monthKey });
 

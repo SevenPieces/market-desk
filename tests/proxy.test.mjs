@@ -77,6 +77,7 @@ import assert from 'node:assert/strict';
 
 import { SPINE, TAPE_INSTRUMENTS } from '../scripts/lib/parameters.mjs';
 import * as PROXY from '../scripts/lib/proxy.mjs';
+import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
 
 const MONTH = '2026-12';
 const MECHANISMS = SPINE.map((entry) => entry.mechanism);
@@ -370,4 +371,74 @@ test('a whitespace-padded duplicate proxy name is refused (A-17)', () => {
   });
   assert.equal(result.valid, false, 'the padded duplicate is not a second unique index');
   assert.ok(result.problems.some((problem) => /duplicate/i.test(problem)));
+});
+
+test('proxy validation bounds error output, caps problems and bounds long index names (ADV30-1)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(5000 - canary.length)}`;
+  const badIndices = Array.from({ length: 12 }, () => ({ name: canary, market: 'bad', kind: 'bad' }));
+  const fullMonthly = {
+    date: '2026-12-11',
+    month: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    proxy: { indices: badIndices },
+    recordedAt: '2026-12-11T09:00:00+08:00',
+    modelRevision: {
+      text: 'I now think the policy rate stays higher for longer than I assumed last month.',
+      asOf: '2026-12-09T09:00:00+08:00',
+      recordedAt: '2026-12-09T09:05:00+08:00',
+    },
+  };
+  const boundedProxyError = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      const canaryCount = message.split(canary).length - 1;
+      assert.ok(canaryCount <= 1, `${label}: canary appears at most once (${canaryCount})`);
+      return true;
+    });
+  };
+  boundedProxyError('confirmProxySet invalid set', () =>
+    PROXY.confirmProxySet({ proposed: { indices: badIndices } }),
+  );
+  boundedProxyError('reviewProxySet invalid set', () =>
+    PROXY.reviewProxySet({ indices: badIndices, month: '2026-12' }),
+  );
+  boundedProxyError('buildMonthlyArtifact invalid set', () => buildMonthlyArtifact(fullMonthly));
+  void long;
+
+  const badResult = PROXY.validateProxySet({ indices: badIndices });
+  assert.equal(badResult.valid, false, 'invalid set is invalid');
+  assert.ok(badResult.problems.length > 0, 'problems listed');
+  assert.ok(badResult.problems.length <= 10, `problems capped at 10 or fewer (${badResult.problems.length})`);
+  const joined = badResult.problems.join('; ');
+  const numericTotals = Object.entries(badResult)
+    .filter(([, value]) => typeof value === 'number')
+    .map(([, value]) => value);
+  const hasTotal =
+    numericTotals.includes(28) ||
+    Object.values(badResult).some((value) => value === 28) ||
+    /28|more|total/i.test(joined) ||
+    /28|more|total/i.test(JSON.stringify(badResult));
+  assert.ok(hasTotal, `problems report the total count (${joined})`);
+
+  const good = PROXY.proposeProxySet().indices;
+  const ordinaryBad = good.map((index, position) =>
+    position === 0 ? { ...index, name: 'Bogus Index', market: 'bad', kind: 'bad' } : index,
+  );
+  const ordinaryResult = PROXY.validateProxySet({ indices: ordinaryBad });
+  assert.equal(ordinaryResult.valid, false, 'ordinary invalid set invalid');
+  assert.match(ordinaryResult.problems.join('; '), /Bogus Index/, 'ordinary invalid set still names the bad index');
+
+  const longName = 'X'.repeat(40);
+  const longBad = good.map((index, position) =>
+    position === 0 ? { ...index, name: longName, market: 'bad', kind: 'bad' } : index,
+  );
+  const longResult = PROXY.validateProxySet({ indices: longBad });
+  assert.equal(longResult.valid, false, 'long-name invalid set invalid');
+  assert.match(longResult.problems.join('; '), /\[value of 40 chars\]/, 'long name is bounded with a length placeholder');
+  assert.ok(!longResult.problems.join('; ').includes(longName), 'raw long name is not echoed');
+
+  assert.equal(PROXY.validateProxySet({ indices: good }).valid, true, 'valid set passes');
 });

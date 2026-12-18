@@ -3956,3 +3956,53 @@ test('expectation field on expectation records must be a non-empty string and ex
   );
   assert.equal(STATE.readRecords({ desk }).length, 4, 'invalid expected still refused');
 });
+
+test('long desk paths and corrupt state files produce bounded errors naming the basename (ADV30-2)', (t) => {
+  const root = tempRoot(t);
+  const canary = 'CANARY-SECRET-123';
+  const longSegment = `${canary}${'A'.repeat(180)}`;
+  const boundedError = (label, fn, namePattern, basename) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      if (namePattern !== null) assert.equal(error.name, namePattern, `${label}: error name`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      assert.ok(message.includes(basename), `${label}: names ${basename} (${message})`);
+      return true;
+    });
+  };
+
+  // Long recordsDir with corrupt markers/records.
+  const longDesk = STATE.openDesk({ recordsDir: path.join(root, longSegment) });
+  fs.writeFileSync(longDesk.paths.markers, `${JSON.stringify({ daily: 'not-a-timestamp', weekly: null, monthly: null, quarterly: null, yearly: null })}\n`, 'utf8');
+  boundedError('readCompletionMarkers long dir corrupt marker', () => STATE.readCompletionMarkers({ desk: longDesk }), 'StateCorruptionError', 'completion-markers.json');
+  fs.writeFileSync(longDesk.paths.markers, '{not json\n', 'utf8');
+  boundedError('readCompletionMarkers long dir invalid json', () => STATE.readCompletionMarkers({ desk: longDesk }), 'StateCorruptionError', 'completion-markers.json');
+  fs.writeFileSync(path.join(longDesk.paths.records, 'records.jsonl'), '{not json\n', 'utf8');
+  boundedError('readRecords long dir corrupt line', () => STATE.readRecords({ desk: longDesk }), null, 'records.jsonl');
+
+  // Custom desk paths 5000+ chars.
+  const longDir = `/${canary}${'A'.repeat(5000 - canary.length)}`;
+  const customDesk = {
+    ...longDesk,
+    paths: {
+      records: longDir,
+      archive: longDir,
+      markers: `${longDir}/completion-markers.json`,
+      lock: `${longDir}/run.lock`,
+      runState: `${longDir}/run-state.json`,
+    },
+  };
+  boundedError('readCompletionMarkers 5000+ path', () => STATE.readCompletionMarkers({ desk: customDesk }), 'StateCorruptionError', 'completion-markers.json');
+  boundedError('readRunState 5000+ path', () => STATE.readRunState({ desk: customDesk }), 'StateCorruptionError', 'run-state.json');
+  boundedError('readRecords 5000+ path', () => STATE.readRecords({ desk: customDesk }), null, 'records.jsonl');
+
+  // Normal short path still names the file.
+  const shortDesk = STATE.openDesk({ recordsDir: path.join(root, 'short') });
+  fs.writeFileSync(shortDesk.paths.markers, '{not json\n', 'utf8');
+  boundedError('readCompletionMarkers short path', () => STATE.readCompletionMarkers({ desk: shortDesk }), 'StateCorruptionError', 'completion-markers.json');
+  fs.writeFileSync(path.join(shortDesk.paths.records, 'records.jsonl'), '{not json\n', 'utf8');
+  boundedError('readRecords short path', () => STATE.readRecords({ desk: shortDesk }), null, 'records.jsonl');
+});

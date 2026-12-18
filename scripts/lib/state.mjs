@@ -82,7 +82,9 @@ const CADENCE_KEYS = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'];
  */
 export class StateCorruptionError extends Error {
   constructor(file, detail, cause) {
-    super(`corrupt persisted state: ${file}${detail ? ` (${detail})` : ''}`);
+    const pathLabel = diagnosticPath(file);
+    const messageDetail = diagnosticDetail(detail);
+    super(`corrupt persisted state: ${pathLabel}${messageDetail ? ` (${messageDetail})` : ''}`);
     this.name = 'StateCorruptionError';
     this.code = 'STATE_CORRUPTION';
     this.file = file;
@@ -99,6 +101,33 @@ function isPlainObject(value) {
     return false;
   }
   return proto === Object.prototype || proto === null;
+}
+
+/** Bounded diagnostic path: keep normal short paths; bound long ones to …/basename. */
+function diagnosticPath(file) {
+  let text;
+  try {
+    text = typeof file === 'string' ? file : boundedValue(file, 120);
+  } catch {
+    return '[unprintable]';
+  }
+  if (text.length <= 160) return text;
+  let base = '';
+  try {
+    base = path.basename(text);
+  } catch {
+    base = '';
+  }
+  const boundedBase = boundedValue(base, 120);
+  return base.length > 0 && boundedBase !== '[unprintable]'
+    ? `…/${boundedBase}`
+    : `…/${boundedValue(text, 120)}`;
+}
+
+/** Bound a diagnostic detail so no state error message can grow unbounded. */
+function diagnosticDetail(detail) {
+  if (typeof detail !== 'string' || detail.length === 0) return '';
+  return detail.length <= 120 ? detail : `${detail.slice(0, 100)}...`;
 }
 
 /** A bounded rendering of an offending value: never echo unbounded content. */
@@ -152,7 +181,7 @@ function readJson(file, fallback) {
     content = fs.readFileSync(file, 'utf8');
   } catch (error) {
     if (error && error.code === 'ENOENT') return fallback;
-    throw new StateCorruptionError(file, `could not be read: ${error.message}`, error);
+    throw new StateCorruptionError(file, `could not be read (${boundedValue(error?.code ?? 'error', 30)})`, error);
   }
   try {
     return JSON.parse(content);
@@ -1521,12 +1550,16 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
  */
 export function readRecords({ desk } = {}) {
   const file = recordsLogPath(desk);
+  const diagnostic = diagnosticPath(file);
   let content;
   try {
     content = fs.readFileSync(file, 'utf8');
   } catch (error) {
     if (error && error.code === 'ENOENT') return [];
-    throw new Error(`${file} could not be read: ${error.message}`, { cause: error });
+    throw new Error(
+      `${diagnostic} could not be read (${boundedValue(error?.code ?? 'error', 30)})`,
+      { cause: error },
+    );
   }
 
   const records = [];
@@ -1538,10 +1571,10 @@ export function readRecords({ desk } = {}) {
     try {
       parsed = JSON.parse(line);
     } catch {
-      throw new SyntaxError(`${file} line ${index + 1} is not a JSON object record`);
+      throw new SyntaxError(`${diagnostic} line ${index + 1} is not a JSON object record`);
     }
     if (!isPlainObject(parsed)) {
-      throw new SyntaxError(`${file} line ${index + 1} is not a JSON object record`);
+      throw new SyntaxError(`${diagnostic} line ${index + 1} is not a JSON object record`);
     }
     if (isPlainObject(parsed.pendingAdmission)) {
       const key = pendingAdmissionKey(parsed.pendingAdmission);
