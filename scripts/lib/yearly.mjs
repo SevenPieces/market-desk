@@ -138,23 +138,29 @@ function calibrationReview({ calibration, yearKey }) {
       const proposition = entry.proposition ?? null;
       const expectedValue = entry.expected ?? entry.expectation ?? null;
       const outcome = entry.outcome ?? null;
+      const nonEmptyText = (value) =>
+        typeof value === 'string' && value.trim().length > 0 ? value : null;
+      const propositionText = nonEmptyText(proposition);
+      const expectedText = nonEmptyText(expectedValue);
       const compared =
         settledState(entry) &&
         outcome !== null &&
         outcome !== undefined &&
-        (typeof outcome === 'boolean' || expectedValue !== null);
+        (typeof outcome === 'boolean'
+          ? propositionText !== null || expectedText !== null
+          : expectedText !== null);
       let matched = false;
       let scored = false;
       if (compared) {
         if (typeof outcome === 'boolean') {
           matched = outcome === true;
           scored = true;
-        } else if (expectedValue !== null) {
+        } else if (expectedText !== null) {
           matched = String(outcome) === expectedValue;
           scored = outcome !== null && outcome !== undefined;
         } else {
           matched = false;
-          scored = typeof outcome === 'boolean';
+          scored = false;
         }
       }
       return Object.freeze({

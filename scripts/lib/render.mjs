@@ -1865,7 +1865,10 @@ function systemExpectationLine(entry) {
 }
 
 function readerExpectationLine(entry) {
-  const expectedText = entry.proposition ?? entry.expected ?? entry.expectation ?? '';
+  const expectedText =
+    [entry.proposition, entry.expected, entry.expectation].find(
+      (value) => typeof value === 'string' && value.trim().length > 0,
+    ) ?? '';
   const outcomeText =
     typeof entry.outcome === 'boolean'
       ? outcomeWord(entry.outcome)
