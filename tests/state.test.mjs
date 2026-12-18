@@ -3837,3 +3837,17 @@ test('expectation and observation publicationTime values are validated (ADV24-3)
   for (const record of valid) STATE.writeRecord({ desk, record });
   assert.equal(STATE.readRecords({ desk }).length, 1 + valid.length, 'valid publicationTime records append');
 });
+
+test('expectation content with recorded:null or recorded:undefined plus valid recordedAt still appends (ADV25-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'expectation-null-recorded') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const base = { holder: 'informed', basis: 'consensus', asOf: now, expected: 'unchanged', evidence: { publishedAt: now } };
+  const records = [
+    { id: 'ex-null-recorded', kind: 'expectation', state: 'recorded', createdAt: now, content: { ...base, recorded: null, recordedAt: now2 } },
+    { id: 'ex-undefined-recorded', kind: 'expectation', state: 'recorded', createdAt: now, content: { ...base, recorded: undefined, recordedAt: now2 } },
+  ];
+  for (const record of records) STATE.writeRecord({ desk, record });
+  assert.equal(STATE.readRecords({ desk }).length, 2, 'null/undefined recorded with valid recordedAt appends');
+});

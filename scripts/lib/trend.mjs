@@ -417,7 +417,7 @@ function expectationEntries({ expectations, domainLabel }) {
         holder: expectation.holder ?? null,
         basis: expectation.basis ?? '',
         asOf: expectation.asOf ?? '',
-        recordedAt: expectation.recordedAt ?? null,
+        recordedAt: expectation.recordedAt ?? expectation.recorded ?? null,
         expectation: expectation.expectation ?? '',
         scored: false,
       }),

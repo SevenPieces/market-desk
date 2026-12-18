@@ -35,6 +35,8 @@ import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
 import { proposeProxySet } from '../scripts/lib/proxy.mjs';
 import { buildQuarterlyArtifact } from '../scripts/lib/quarterly.mjs';
 import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
+import { buildTrendView } from '../scripts/lib/trend.mjs';
+import { DOMAINS } from '../scripts/lib/parameters.mjs';
 import { tapeSummaryRows, TAPE_PRIOR_CLOSE } from './helpers/tape-fixture.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact-html.mjs', import.meta.url));
@@ -1929,5 +1931,79 @@ test('hostile header objects in daily/weekly/monthly/quarterly/yearly render saf
         assert.ok(part.includes('[unprintable]'), `${cadence}: safe placeholder in artifact`);
       }
     }
+  }
+});
+
+test('quarterly and trend expectations fall back from recorded to recordedAt and render through the gate (ADV25-1)', () => {
+  const recorded = '2026-11-10T09:00:00+08:00';
+  const recordedAt = '2026-11-11T09:00:00+08:00';
+  const asOf = '2026-11-15T09:00:00+08:00';
+  const quarter = {
+    start: '2026-10-01T00:00:00+08:00',
+    end: '2026-12-31T23:59:59+08:00',
+  };
+
+  // recorded-only input: the quarterly entry recordedAt equals the recorded instant and renders the full line.
+  const recordedOnly = buildQuarterlyArtifact({
+    quarter,
+    expectations: [
+      { holder: 'informed', basis: 'consensus', asOf, recorded, expected: '3.0 per cent', outcome: '3.1 per cent' },
+    ],
+  });
+  const entry = recordedOnly.sections['Expectation comparison'].entries[0];
+  assert.equal(entry.recordedAt, recorded, 'recorded-only quarterly expectation maps recordedAt to recorded');
+  const rendered = renderArtifact({
+    ...recordedOnly,
+    cadence: 'quarterly',
+    date: DATE,
+    timeZone: 'Asia/Shanghai',
+    generatedAt: `${DATE}T09:00:00+08:00`,
+  });
+  assert.doesNotMatch(rendered.markdown, /Not compared/, 'the expectation line is compared, not skipped');
+  assert.match(rendered.markdown, /Informed expectation — holder: informed/, 'the full expectation line renders');
+
+  // recordedAt-only control unchanged.
+  const recordedAtOnly = buildQuarterlyArtifact({
+    quarter,
+    expectations: [
+      { holder: 'informed', basis: 'consensus', asOf, recordedAt, expected: '3.0 per cent', outcome: '3.1 per cent' },
+    ],
+  });
+  assert.equal(recordedAtOnly.sections['Expectation comparison'].entries[0].recordedAt, recordedAt, 'recordedAt-only control unchanged');
+
+  // Both fields: recordedAt is used.
+  const both = buildQuarterlyArtifact({
+    quarter,
+    expectations: [
+      { holder: 'informed', basis: 'consensus', asOf, recorded, recordedAt, expected: '3.0 per cent', outcome: '3.1 per cent' },
+    ],
+  });
+  assert.equal(both.sections['Expectation comparison'].entries[0].recordedAt, recordedAt, 'recordedAt wins when both are present');
+
+  // Trend expectationEntries recorded-only maps to recordedAt ISO.
+  const domain = DOMAINS.find((candidate) => candidate.market === true) ?? DOMAINS[0];
+  const trend = buildTrendView({
+    month: '2026-12',
+    domains: [domain],
+    expectations: [
+      { domain: domain.label, holder: 'informed', basis: 'consensus', asOf, recorded, expectation: '3.1 per cent' },
+    ],
+  });
+  const trendEntry = trend.views
+    .flatMap((view) => view.expectations.entries)
+    .find((candidate) => candidate.holder === 'informed');
+  assert.ok(trendEntry, 'the trend expectation entry exists');
+  assert.equal(trendEntry.recordedAt, recorded, 'recorded-only trend expectation maps recordedAt to recorded ISO');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-quarterly-recorded-'));
+  try {
+    const mdFile = path.join(dir, '2026-12-11-quarterly.md');
+    fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+    assertPass(
+      spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      'recorded-only quarterly expectation passes the gate',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

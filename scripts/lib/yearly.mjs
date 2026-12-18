@@ -118,7 +118,7 @@ function calibrationReview({ calibration, yearKey }) {
         proposition: entry.proposition ?? null,
         basis: entry.basis ?? null,
         asOf: entry.asOf ?? null,
-        recorded: entry.recorded ?? null,
+        recorded: entry.recordedAt ?? entry.recorded ?? null,
         expected: entry.expected ?? null,
         outcome: entry.outcome ?? null,
         compared:
@@ -141,7 +141,7 @@ function calibrationReview({ calibration, yearKey }) {
         confidence: entry.confidence ?? null,
         basis: entry.basis ?? null,
         asOf: entry.asOf ?? null,
-        recorded: entry.recorded ?? null,
+        recorded: entry.recordedAt ?? entry.recorded ?? null,
         outcome: entry.outcome ?? null,
         compared: settledState(entry) && typeof entry.outcome === 'boolean',
         matched: settledState(entry) && typeof entry.outcome === 'boolean' && entry.outcome === true,

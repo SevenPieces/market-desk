@@ -332,7 +332,7 @@ export function expectationComparison({ expectations = [] } = {}) {
       holder: expectation.holder,
       basis: expectation.basis ?? '',
       asOf: expectation.asOf ?? '',
-      recordedAt: expectation.recordedAt ?? null,
+      recordedAt: expectation.recordedAt ?? expectation.recorded ?? null,
       expected: expectation.expected ?? null,
       outcome,
       compared,

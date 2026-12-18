@@ -232,3 +232,12 @@ test('the docs state the monthly model revision asOf and recordedAt requirement 
     );
   }
 });
+
+test('records-schema states null/undefined recorded or recordedAt are treated as absent and present values must be valid (ADV25-2)', () => {
+  const schema = read('../reference/records-schema.md');
+  assert.match(
+    schema,
+    /(?:recorded|recordedAt)[^\n]{0,240}(?:null|undefined)[^\n]{0,240}(?:absent|treated as absent|as if absent|ignored|omitted)|(?:null|undefined)[^\n]{0,160}(?:recorded|recordedAt)[^\n]{0,240}(?:absent|treated as absent|as if absent|ignored|omitted)|(?:recorded|recordedAt)[^\n]{0,240}(?:null\/undefined|null or undefined|null or missing)[^\n]{0,240}(?:absent|omitted|valid)/i,
+    'records-schema explains null/undefined recorded/recordedAt handling',
+  );
+});
