@@ -2030,7 +2030,7 @@ test('trend and monthly expectations accept expected or expectation and render t
   const both = entryFor({ expected: '3.2 per cent', expectation: '3.1 per cent' });
   assert.equal(both.expectation, '3.2 per cent', 'expected wins when both are present');
   const neither = entryFor({});
-  assert.equal(neither.expectation, '', 'neither expected nor expectation yields an empty value');
+  assert.equal(neither.expectation, null, 'neither expected nor expectation yields null');
 
   const monthly = (fields) =>
     buildMonthlyArtifact({
@@ -2856,6 +2856,95 @@ test('empty or hostile expected/outcome fields render Not compared lines through
     assert.equal(qEntry.compared, true, 'quarterly valid compared true');
     assert.equal(qEntry.matched, true, 'quarterly valid matched true');
     gate(renderQuarterly(quarterlyValid), 'quarterly valid control');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('trend and monthly expectations reject non-string or blank expected values and state no expectation through both gates (ADV27-1d)', () => {
+  const asOf = '2026-11-15T09:00:00+08:00';
+  const recorded = '2026-11-10T09:00:00+08:00';
+  const domain = DOMAINS.find((candidate) => candidate.market === true) ?? DOMAINS[0];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-trend-expected-types-'));
+  const trendEntryFor = (fields) =>
+    buildTrendView({
+      month: '2026-12',
+      domains: [domain],
+      expectations: [
+        { domain: domain.label, holder: 'informed', basis: 'consensus', asOf, recorded, ...fields },
+      ],
+    }).views
+      .flatMap((view) => view.expectations.entries)
+      .find((candidate) => candidate.holder === 'informed');
+  const renderMonthly = (fields) => {
+    const artifact = buildMonthlyArtifact({
+      date: DATE,
+      month: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+      proxy: { indices: proposeProxySet().indices },
+      recordedAt: `${DATE}T09:00:00+08:00`,
+      trend: {
+        month: '2026-12',
+        domains: [domain],
+        expectations: [
+          { domain: domain.label, holder: 'informed', basis: 'consensus', asOf, recorded, ...fields },
+        ],
+      },
+      modelRevision: {
+        text: 'I now think the policy rate stays higher for longer than I assumed last month.',
+        asOf: `${DATE}T09:00:00+08:00`,
+        recordedAt: `${DATE}T09:05:00+08:00`,
+      },
+    });
+    return renderArtifact({
+      ...artifact,
+      cadence: 'monthly',
+      date: DATE,
+      timeZone: 'Asia/Shanghai',
+      generatedAt: `${DATE}T09:00:00+08:00`,
+    });
+  };
+  const checkGates = (rendered, label) => {
+    const mdFile = path.join(dir, `${label.replace(/[^a-z0-9-]+/gi, '-')}.md`);
+    const htmlFile = path.join(dir, `${label.replace(/[^a-z0-9-]+/gi, '-')}.html`);
+    fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+    fs.writeFileSync(htmlFile, rendered.html, 'utf8');
+    assertPass(
+      spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      `${label}: Markdown gate`,
+    );
+    assertPass(runGate([htmlFile]), `${label}: HTML gate`);
+  };
+  try {
+    for (const [label, fields] of [
+      ['whitespace expected + valid expectation', { expected: '   ', expectation: 'paid' }],
+      ['numeric expected', { expected: 42 }],
+      ['boolean expected', { expected: true }],
+      ['empty expected + valid expectation', { expected: '', expectation: 'paid' }],
+    ]) {
+      const entry = trendEntryFor(fields);
+      assert.equal(entry.expected, null, `${label}: entry expected null`);
+      const rendered = renderMonthly(fields);
+      assert.match(rendered.markdown, /expected: no expectation was stated/, `${label}: states no expectation`);
+      assert.doesNotMatch(rendered.markdown, /expected:\s*;/, `${label}: no empty expected field`);
+      assert.doesNotMatch(rendered.markdown, /expected: (?:paid|42|true)/, `${label}: no valid/raw expected value rendered`);
+      assert.match(rendered.html, /no expectation was stated/, `${label}: HTML states no expectation`);
+      checkGates(rendered, label);
+    }
+
+    for (const [label, fields, value, losing] of [
+      ['expected only', { expected: 'paid' }, 'paid', null],
+      ['expectation only', { expectation: 'paid' }, 'paid', null],
+      ['both', { expected: '3.2 per cent', expectation: '3.1 per cent' }, '3.2 per cent', '3.1 per cent'],
+    ]) {
+      const entry = trendEntryFor(fields);
+      assert.equal(entry.expected, value, `${label}: entry expected ${value}`);
+      const rendered = renderMonthly(fields);
+      assert.match(rendered.markdown, new RegExp(`expected: ${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), `${label}: renders expected value`);
+      if (losing !== null) {
+        assert.doesNotMatch(rendered.markdown, new RegExp(`expected: ${losing}`), `${label}: losing value not rendered`);
+      }
+      checkGates(rendered, label);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -792,8 +792,9 @@ function baseRateCell(rate) {
 
 function expectationLine(entry) {
   const label = /system/i.test(safeString(entry.holder)) ? 'System expectation' : 'Informed expectation';
-  const expected = entry.expected ?? entry.expectation ?? null;
-  const expectedText = expected === null ? '' : showValue(expected);
+  const rawExpected = entry.expected ?? entry.expectation ?? null;
+  const expectedText =
+    typeof rawExpected === 'string' && rawExpected.trim().length > 0 ? rawExpected : '';
   // An expectation with no content states that gap rather than silently
   // omitting the field the gate requires (E-4).
   const expectedPart =

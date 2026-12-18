@@ -413,7 +413,9 @@ function expectationEntries({ expectations, domainLabel }) {
         expectation.domain === domainLabel,
     )
     .map((expectation) => {
-      const expectedValue = expectation.expected ?? expectation.expectation ?? '';
+      const rawExpected = expectation.expected ?? expectation.expectation ?? null;
+      const expectedValue =
+        typeof rawExpected === 'string' && rawExpected.trim().length > 0 ? rawExpected : null;
       return Object.freeze({
         holder: expectation.holder ?? null,
         basis: expectation.basis ?? '',
