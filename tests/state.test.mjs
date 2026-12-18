@@ -3708,3 +3708,132 @@ test('expectation direct form requires holder, basis, asOf, recorded and evidenc
   });
   assert.equal(contentForm.id, 'ed-valid-content', 'valid content expectation passes');
 });
+
+test('expectation records accept recorded or recordedAt timestamps and reject missing or invalid ones (ADV24-1)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'expectation-recorded-alias') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const base = { holder: 'informed', basis: 'consensus', asOf: now, expected: 'unchanged', evidence: { publishedAt: now } };
+  const contentRecord = (id, fields) => ({ id, kind: 'expectation', state: 'recorded', createdAt: now, content: { ...base, ...fields } });
+  const directRecord = (id, fields) => ({ id, kind: 'expectation', state: 'recorded', createdAt: now, ...base, ...fields });
+
+  for (const [label, record] of [
+    ['content missing both recorded and recordedAt', contentRecord('ex-miss-c', {})],
+    ['direct missing both recorded and recordedAt', directRecord('ex-miss-d', {})],
+    ['content invalid recorded', contentRecord('ex-bad-rec-c', { recorded: 'bad', recordedAt: now2 })],
+    ['content invalid recordedAt', contentRecord('ex-bad-recAt-c', { recorded: now2, recordedAt: 'bad' })],
+    ['direct invalid recorded', directRecord('ex-bad-rec-d', { recorded: 'bad', recordedAt: now2 })],
+    ['direct invalid recordedAt', directRecord('ex-bad-recAt-d', { recorded: now2, recordedAt: 'bad' })],
+  ]) {
+    boundedType(`writeRecord ${label}`, () => STATE.writeRecord({ desk, record }));
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+
+  const valid = [
+    contentRecord('ex-c-recAt', { recordedAt: now2 }),
+    directRecord('ex-d-recAt', { recordedAt: now2 }),
+    contentRecord('ex-c-rec', { recorded: now2 }),
+    directRecord('ex-d-rec', { recorded: now2 }),
+    contentRecord('ex-c-both', { recorded: now2, recordedAt: now2 }),
+    directRecord('ex-d-both', { recorded: now2, recordedAt: now2 }),
+  ];
+  for (const record of valid) STATE.writeRecord({ desk, record });
+  assert.equal(STATE.readRecords({ desk }).length, 1 + valid.length, 'recorded/recordedAt expectation variants append');
+});
+
+test('expectation corrections accept null, empty array and plain dated entries while rejecting bad shapes (ADV24-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'expectation-corrections') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const base = { holder: 'informed', basis: 'consensus', asOf: now, recorded: now2, expected: 'unchanged', evidence: { publishedAt: now } };
+  const withCorrections = (id, corrections) => ({
+    id,
+    kind: 'expectation',
+    state: 'recorded',
+    createdAt: now,
+    content: { ...base, corrections },
+  });
+
+  for (const [label, record] of [
+    ['bad createdAt entry', withCorrections('cor-bad-1', [{ createdAt: 'bad' }])],
+    ['string entry', withCorrections('cor-bad-2', ['rec-1'])],
+    ['object entry with bad date', withCorrections('cor-bad-3', [{ createdAt: 'not-a-timestamp', note: 'x' }])],
+  ]) {
+    boundedType(`writeRecord ${label}`, () => STATE.writeRecord({ desk, record }));
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+
+  const valid = [
+    withCorrections('cor-null', null),
+    withCorrections('cor-empty', []),
+    withCorrections('cor-valid', [{ createdAt: now2 }]),
+  ];
+  for (const record of valid) STATE.writeRecord({ desk, record });
+  assert.equal(STATE.readRecords({ desk }).length, 1 + valid.length, 'null/empty/dated corrections append');
+});
+
+test('expectation and observation publicationTime values are validated (ADV24-3)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'publication-time-schema') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const base = { holder: 'informed', basis: 'consensus', asOf: now, recorded: now2, expected: 'unchanged', evidence: { publishedAt: now } };
+  for (const [label, record] of [
+    ['direct expectation publicationTime bad', { id: 'pub-ex-d', kind: 'expectation', state: 'recorded', createdAt: now, ...base, publicationTime: 'bad' }],
+    ['content expectation publicationTime bad', { id: 'pub-ex-c', kind: 'expectation', state: 'recorded', createdAt: now, content: { ...base, publicationTime: 'bad' } }],
+    ['observation publicationTime bad', { id: 'pub-obs', kind: 'observation', state: 'recorded', createdAt: now, content: { subject: 'CPI', value: '3.1%' }, publicationTime: 'bad' }],
+  ]) {
+    boundedType(`writeRecord ${label}`, () => STATE.writeRecord({ desk, record }));
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+  const valid = [
+    { id: 'pub-ex-ok', kind: 'expectation', state: 'recorded', createdAt: now, ...base, publicationTime: now },
+    { id: 'pub-obs-ok', kind: 'observation', state: 'recorded', createdAt: now, content: { subject: 'CPI', value: '3.1%' }, publicationTime: now },
+  ];
+  for (const record of valid) STATE.writeRecord({ desk, record });
+  assert.equal(STATE.readRecords({ desk }).length, 1 + valid.length, 'valid publicationTime records append');
+});

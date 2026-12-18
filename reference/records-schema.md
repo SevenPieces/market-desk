@@ -51,7 +51,7 @@ An expectation record makes every recorded expectation reconstructable together 
 - holder — informed observers, the system or the reader;
 - basis — why the expectation is held, stated in words;
 - as-of time — the time the expectation concerns or was formed for;
-- recorded time — the time it was recorded, which precedes the event it concerns;
+- recorded time — the time it was recorded, which precedes the event it concerns; the field may be `recorded` or `recordedAt` (at least one valid timestamp is required, and any present `recorded`/`recordedAt` value must be valid);
 - settling source — the named public source that can settle it;
 - evidence — the retained public source material that settles it, kept with the record;
 - amendments — a revision settles on the revised figure and the original settlement is kept as an amendment record;

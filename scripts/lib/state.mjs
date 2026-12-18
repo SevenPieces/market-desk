@@ -1023,6 +1023,7 @@ const RECORD_TIMESTAMP_FIELDS = Object.freeze([
   'createdAt',
   'recordedAt',
   'publishedAt',
+  'publicationTime',
   'asOf',
   'recorded',
   'fetchedAt',
@@ -1120,12 +1121,40 @@ function validateAmendmentsShape(amendments) {
   }
 }
 
-/** Validate expectation corrections when present: array of plain objects. */
+/** Validate expectation corrections when present: null/undefined or array of plain objects. */
 function validateCorrectionsShape(corrections) {
-  if (corrections === undefined) return;
-  if (!Array.isArray(corrections) || corrections.some((entry) => !isPlainObject(entry))) {
+  if (corrections === undefined || corrections === null) return;
+  if (!Array.isArray(corrections)) {
     throw new TypeError('writeRecord: invalid record');
   }
+  for (const entry of corrections) {
+    if (!isPlainObject(entry)) {
+      throw new TypeError('writeRecord: invalid record');
+    }
+    for (const field of ['createdAt', 'recordedAt']) {
+      if (
+        Object.prototype.hasOwnProperty.call(entry, field) &&
+        entry[field] !== undefined &&
+        entry[field] !== null &&
+        !isTimestamp(entry[field])
+      ) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+    }
+  }
+}
+
+/** Expectation recorded time: recorded or recordedAt, at least one valid; any present must be valid. */
+function validExpectationRecorded(source) {
+  let any = false;
+  for (const field of ['recorded', 'recordedAt']) {
+    if (!Object.prototype.hasOwnProperty.call(source, field)) continue;
+    const value = source[field];
+    if (value === undefined || value === null) continue;
+    any = true;
+    if (!isTimestamp(value)) return false;
+  }
+  return any;
 }
 
 /** Validate holder/basis when present on a direct top-level expectation. */
@@ -1210,7 +1239,7 @@ function validateRecordTimestamps(record) {
         typeof record.basis !== 'string' ||
         record.basis.trim().length === 0 ||
         !isTimestamp(record.asOf) ||
-        !isTimestamp(record.recorded)
+        !validExpectationRecorded(record)
       ) {
         throw new TypeError('writeRecord: invalid record');
       }
@@ -1252,14 +1281,14 @@ function validateRecordTimestamps(record) {
           typeof content.basis !== 'string' ||
           content.basis.trim().length === 0 ||
           !isTimestamp(content.asOf) ||
-          !isTimestamp(content.recorded) ||
+          !validExpectationRecorded(content) ||
           !Object.prototype.hasOwnProperty.call(content, 'evidence') ||
           content.evidence === undefined ||
           content.evidence === null
         ) {
           throw new TypeError('writeRecord: invalid record');
         }
-        for (const field of ['asOf', 'recorded', 'createdAt', 'recordedAt', 'publishedAt', 'updatedAt', 'settledAt', 'resolvedAt', 'dueAt', 'fetchedAt', 'retrievedAt']) {
+        for (const field of ['asOf', 'recorded', 'createdAt', 'recordedAt', 'publishedAt', 'publicationTime', 'updatedAt', 'settledAt', 'resolvedAt', 'dueAt', 'fetchedAt', 'retrievedAt']) {
           if (
             Object.prototype.hasOwnProperty.call(content, field) &&
             content[field] !== undefined &&
