@@ -442,3 +442,47 @@ test('proxy validation bounds error output, caps problems and bounds long index 
 
   assert.equal(PROXY.validateProxySet({ indices: good }).valid, true, 'valid set passes');
 });
+
+test('boundedProxyProblemText bounds long problems, total counts and hostile entries (ADV30-1b)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(5000 - canary.length)}`;
+  const first = PROXY.boundedProxyProblemText(['x'.repeat(300)], 'T'.repeat(5000));
+  assert.equal(typeof first, 'string', 'returns a string');
+  assert.ok(first.length <= 270, `problem text bounded (${first.length})`);
+  assert.ok(!first.includes('x'.repeat(64)), 'no long problem run echoed');
+  assert.ok(!first.includes('T'.repeat(64)), 'no long total run echoed');
+
+  const hostileText = PROXY.boundedProxyProblemText([{ toString() { throw new Error(long); } }], 1);
+  assert.equal(typeof hostileText, 'string', 'hostile problem returns a string');
+  assert.ok(hostileText.length <= 300, `hostile problem text bounded (${hostileText.length})`);
+  assert.ok(!hostileText.includes(canary), 'hostile canary absent');
+  assert.ok(!/A{64}/.test(hostileText), 'hostile no long payload run');
+  assert.match(hostileText, /\{\}|\[unprintable\]/, `hostile bounded representation (${hostileText})`);
+
+  const distinct = Array.from({ length: 6 }, (_, index) => ({ name: `${canary}-${index}`, market: 'bad', kind: 'bad' }));
+  assert.throws(
+    () => PROXY.confirmProxySet({ proposed: { indices: distinct } }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'distinct canary names throws TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      const occurrences = message.split(canary).length - 1;
+      assert.ok(occurrences <= 3, `canary appears at most three times (${occurrences})`);
+      return true;
+    },
+  );
+
+  const identical = Array.from({ length: 12 }, () => ({ name: canary, market: 'bad', kind: 'bad' }));
+  assert.throws(
+    () => PROXY.confirmProxySet({ proposed: { indices: identical } }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'identical canary names throws TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      const occurrences = message.split(canary).length - 1;
+      assert.ok(occurrences <= 1, `identical canary names appear once (${occurrences})`);
+      return true;
+    },
+  );
+});

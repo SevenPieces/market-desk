@@ -4006,3 +4006,22 @@ test('long desk paths and corrupt state files produce bounded errors naming the 
   fs.writeFileSync(path.join(shortDesk.paths.records, 'records.jsonl'), '{not json\n', 'utf8');
   boundedError('readRecords short path', () => STATE.readRecords({ desk: shortDesk }), null, 'records.jsonl');
 });
+
+test('StateCorruptionError bounds long paths and details while keeping short detail (ADV30-1b)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const longDetail = `${canary}${'A'.repeat(4991)}`;
+  const longPath = `/${'P'.repeat(159)}`;
+  const pathError = new STATE.StateCorruptionError(longPath, 'D'.repeat(120));
+  assert.ok(pathError instanceof Error, 'long path error is an Error');
+  assert.equal(pathError.name, 'StateCorruptionError', 'long path error name');
+  assert.ok(String(pathError.message).length <= 300, `long path error message bounded (${String(pathError.message).length})`);
+
+  const detailError = new STATE.StateCorruptionError('/tmp/x', longDetail);
+  const detailMessage = String(detailError.message);
+  assert.ok(detailMessage.length <= 300, `long detail message bounded (${detailMessage.length})`);
+  assert.ok(!detailMessage.includes(canary), 'long detail canary absent');
+  assert.ok(!/A{64}/.test(detailMessage), 'long detail no 64-char run');
+
+  const shortError = new STATE.StateCorruptionError('/tmp/x', 'short detail');
+  assert.match(String(shortError.message), /short detail/, 'short detail retained');
+});

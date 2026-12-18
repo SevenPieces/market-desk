@@ -84,7 +84,9 @@ export class StateCorruptionError extends Error {
   constructor(file, detail, cause) {
     const pathLabel = diagnosticPath(file);
     const messageDetail = diagnosticDetail(detail);
-    super(`corrupt persisted state: ${pathLabel}${messageDetail ? ` (${messageDetail})` : ''}`);
+    let message = `corrupt persisted state: ${pathLabel}${messageDetail ? ` (${messageDetail})` : ''}`;
+    if (message.length > 300) message = `${message.slice(0, 297)}...`;
+    super(message);
     this.name = 'StateCorruptionError';
     this.code = 'STATE_CORRUPTION';
     this.file = file;
@@ -126,8 +128,15 @@ function diagnosticPath(file) {
 
 /** Bound a diagnostic detail so no state error message can grow unbounded. */
 function diagnosticDetail(detail) {
-  if (typeof detail !== 'string' || detail.length === 0) return '';
-  return detail.length <= 120 ? detail : `${detail.slice(0, 100)}...`;
+  if (typeof detail !== 'string') {
+    try {
+      return boundedValue(detail, 120);
+    } catch {
+      return '[unprintable]';
+    }
+  }
+  if (detail.length === 0) return '';
+  return boundedValue(detail, 120);
 }
 
 /** A bounded rendering of an offending value: never echo unbounded content. */

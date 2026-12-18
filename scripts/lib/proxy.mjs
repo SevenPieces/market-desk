@@ -10,7 +10,7 @@
  * the reader's holdings, and practice exposure is never money.
  */
 import { SPINE } from './parameters.mjs';
-import { safeText } from './time.mjs';
+import { boundedValue, safeText } from './time.mjs';
 
 /** Bound an index name embedded in a builder-generated sentence (120 + run collapse). */
 function boundedIndexName(value) {
@@ -87,7 +87,7 @@ function displayName(value) {
   return text.length < 40 ? text : `[value of ${text.length} chars]`;
 }
 
-const PROXY_PROBLEM_LIMIT = 5;
+const PROXY_PROBLEM_LIMIT = 3;
 
 /** Cap a problem list and bound its joined text for safe error output. */
 function capProblems(problems) {
@@ -99,10 +99,33 @@ function capProblems(problems) {
 }
 
 /** Bound joined problem text so no error message can exceed the safe limit. */
-export function boundedProxyProblemText(problems, totalProblems = problems.length) {
-  const shown = (Array.isArray(problems) ? problems : []).join('; ');
-  if (shown.length <= 270) return shown;
-  return `${shown.slice(0, 240)}... (${totalProblems} problems total)`;
+export function boundedProxyProblemText(
+  problems,
+  totalProblems = Array.isArray(problems) ? problems.length : 0,
+) {
+  const safeItem = (item) => {
+    try {
+      return boundedValue(item, 120);
+    } catch {
+      return '[unprintable]';
+    }
+  };
+  let totalText;
+  try {
+    totalText =
+      typeof totalProblems === 'number' && Number.isFinite(totalProblems)
+        ? String(totalProblems)
+        : boundedValue(totalProblems, 40);
+  } catch {
+    totalText = '[unprintable]';
+  }
+  const shown = (Array.isArray(problems) ? problems : []).map(safeItem).join('; ');
+  if (shown.length <= 240) return shown;
+  const suffix = ` (${totalText} problems total)`;
+  const room = Math.max(0, 240 - suffix.length - 3);
+  let result = `${shown.slice(0, room)}...${suffix}`;
+  if (result.length > 240) result = `${result.slice(0, 237)}...`;
+  return result;
 }
 
 function assess(indices) {
