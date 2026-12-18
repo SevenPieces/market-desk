@@ -218,3 +218,17 @@ test('the docs state the quarterly Claim-record gate rule (ADV21-3)', () => {
     );
   }
 });
+
+test('the docs state the monthly model revision asOf and recordedAt requirement (ADV22-4)', () => {
+  for (const [name, text] of [
+    ['SKILL.md', read('../SKILL.md')],
+    ['reference/output-contract.md', read('../reference/output-contract.md')],
+    ['reference/records-schema.md', read('../reference/records-schema.md')],
+  ]) {
+    assert.match(
+      text,
+      /model[_ ]revision[\s\S]{0,500}asOf[\s\S]{0,300}recordedAt|model[_ ]revision[\s\S]{0,500}recordedAt[\s\S]{0,300}asOf|asOf[\s\S]{0,300}recordedAt[\s\S]{0,300}model[_ ]revision/i,
+      `${name} states the model revision asOf and recordedAt requirement`,
+    );
+  }
+});

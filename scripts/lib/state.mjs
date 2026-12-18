@@ -541,9 +541,8 @@ export function readRunState({ desk } = {}) {
  */
 function clearFailedRunState(desk, cadence) {
   const file = desk.paths.runState;
-  const stored = readJson(file, null);
-  if (stored === null) return;
-  assertStateObject(file, stored, 'run state');
+  const stored = assertStateObject(file, readJson(file, {}), 'run state');
+  validateRunStateStored(file, stored);
   if (stored[cadence]?.status !== 'failed') return;
   const next = { ...stored };
   delete next[cadence];
@@ -741,6 +740,13 @@ export function finishRun({ desk, run, period } = {}) {
   }
   if (typeof runToken !== 'string' || runToken.trim().length === 0) {
     throw new TypeError('finishRun: invalid run');
+  }
+  // Validate any persisted run-state before marker/gap writes or release: a
+  // corrupt state file must surface untouched rather than be half-rewritten.
+  {
+    const runStateFile = desk.paths.runState;
+    const storedRunState = assertStateObject(runStateFile, readJson(runStateFile, {}), 'run state');
+    validateRunStateStored(runStateFile, storedRunState);
   }
   const marker = declaredZoneTimestamp(periodEnd);
   try {
@@ -1013,6 +1019,38 @@ function validateEvidenceShape(evidence) {
   validateEvidenceObject(evidence);
 }
 
+/** Validate an amendments array's schema timestamps and nested settlements. */
+function validateAmendmentsShape(amendments) {
+  if (amendments === undefined || amendments === null) return;
+  if (!Array.isArray(amendments)) {
+    throw new TypeError('writeRecord: invalid record');
+  }
+  for (const amendment of amendments) {
+    if (!isPlainObject(amendment)) {
+      throw new TypeError('writeRecord: invalid record');
+    }
+    if (
+      amendment.recordedAt !== undefined &&
+      amendment.recordedAt !== null &&
+      !isTimestamp(amendment.recordedAt)
+    ) {
+      throw new TypeError('writeRecord: invalid record');
+    }
+    const original = amendment.originalSettlement;
+    if (original !== undefined && original !== null) {
+      if (!isPlainObject(original)) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      if (!isTimestamp(original.settledAt)) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      if (Object.prototype.hasOwnProperty.call(original, 'evidence')) {
+        validateEvidenceShape(original.evidence);
+      }
+    }
+  }
+}
+
 /** Validate timestamp-bearing fields and nested window objects without echoing payloads. */
 function validateRecordTimestamps(record) {
   for (const field of RECORD_TIMESTAMP_FIELDS) {
@@ -1067,39 +1105,21 @@ function validateRecordTimestamps(record) {
     }
   }
   if (Object.prototype.hasOwnProperty.call(record, 'amendments')) {
-    const amendments = record.amendments;
-    if (amendments !== undefined && amendments !== null) {
-      if (!Array.isArray(amendments)) {
-        throw new TypeError('writeRecord: invalid record');
-      }
-      for (const amendment of amendments) {
-        if (!isPlainObject(amendment)) {
-          throw new TypeError('writeRecord: invalid record');
-        }
-        if (
-          amendment.recordedAt !== undefined &&
-          amendment.recordedAt !== null &&
-          !isTimestamp(amendment.recordedAt)
-        ) {
-          throw new TypeError('writeRecord: invalid record');
-        }
-        const original = amendment.originalSettlement;
-        if (original !== undefined && original !== null) {
-          if (!isPlainObject(original)) {
-            throw new TypeError('writeRecord: invalid record');
-          }
-          if (!isTimestamp(original.settledAt)) {
-            throw new TypeError('writeRecord: invalid record');
-          }
-          if (Object.prototype.hasOwnProperty.call(original, 'evidence')) {
-            validateEvidenceShape(original.evidence);
-          }
-        }
-      }
-    }
+    validateAmendmentsShape(record.amendments);
   }
   if (Object.prototype.hasOwnProperty.call(record, 'evidence')) {
     validateEvidenceShape(record.evidence);
+  }
+  const recordKind = record.kind;
+  if (recordKind === 'model_revision') {
+    const modelRevisionContent = record.content;
+    if (
+      !isPlainObject(modelRevisionContent) ||
+      !isTimestamp(modelRevisionContent.asOf) ||
+      !isTimestamp(modelRevisionContent.recordedAt)
+    ) {
+      throw new TypeError('writeRecord: invalid record');
+    }
   }
   if (Object.prototype.hasOwnProperty.call(record, 'content')) {
     const content = record.content;
@@ -1107,9 +1127,22 @@ function validateRecordTimestamps(record) {
       if (!isPlainObject(content)) {
         throw new TypeError('writeRecord: invalid record');
       }
-      if (record.kind === 'model_revision') {
-        if (!isTimestamp(content.asOf) || !isTimestamp(content.recordedAt)) {
-          throw new TypeError('writeRecord: invalid record');
+      if (recordKind === 'expectation') {
+        for (const field of ['asOf', 'recorded', 'createdAt', 'recordedAt']) {
+          if (
+            Object.prototype.hasOwnProperty.call(content, field) &&
+            content[field] !== undefined &&
+            content[field] !== null &&
+            !isTimestamp(content[field])
+          ) {
+            throw new TypeError('writeRecord: invalid record');
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(content, 'evidence')) {
+          validateEvidenceShape(content.evidence);
+        }
+        if (Object.prototype.hasOwnProperty.call(content, 'amendments')) {
+          validateAmendmentsShape(content.amendments);
         }
       }
       if (Object.prototype.hasOwnProperty.call(content, 'pendingAdmission')) {
@@ -1192,7 +1225,16 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
   if (run === null || run === undefined) {
     throw new TypeError('blockCadence requires a started run');
   }
-  if (!isPlainObject(run) || run.cadence !== cadence) {
+  if (!isPlainObject(run)) {
+    throw new TypeError(`blocked run must be the ${cadence} run`);
+  }
+  let runCadence;
+  try {
+    runCadence = run.cadence;
+  } catch {
+    throw new TypeError(`blocked run must be the ${cadence} run`);
+  }
+  if (runCadence !== cadence) {
     throw new TypeError(`blocked run must be the ${cadence} run`);
   }
   if (!isTimestamp(now)) {
@@ -1200,15 +1242,27 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
   }
   // The supplied run must own the live lock before a gap is written: a
   // fabricated or stale run cannot block a cadence or disturb the lock.
+  let runToken;
+  let runId;
+  try {
+    runToken = run.token;
+    runId = run.id;
+  } catch {
+    throw new TypeError('blockCadence: invalid run');
+  }
   const heldLockPath = desk.paths.lock;
   const heldLock = fs.existsSync(heldLockPath) ? readLockRecord(heldLockPath) : null;
   let ownsLock = false;
-  if (heldLock !== null && heldLock.cadence === cadence) {
-    if (run.token !== undefined && run.token !== null) {
-      ownsLock = heldLock.token === run.token;
-    } else if (run.id !== null && run.id !== undefined) {
-      ownsLock = heldLock.runId === run.id;
+  try {
+    if (heldLock !== null && heldLock.cadence === cadence) {
+      if (runToken !== undefined && runToken !== null) {
+        ownsLock = typeof runToken === 'string' && runToken.trim().length > 0 && heldLock.token === runToken;
+      } else if (runId !== null && runId !== undefined) {
+        ownsLock = typeof runId === 'string' && runId.trim().length > 0 && heldLock.runId === runId;
+      }
     }
+  } catch {
+    ownsLock = false;
   }
   if (!ownsLock) {
     throw new TypeError('blockCadence requires the live run lock owned by the supplied run');

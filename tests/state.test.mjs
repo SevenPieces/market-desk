@@ -2981,3 +2981,159 @@ test('runId/owner/token/cadence/status validation rejects blank and corrupt valu
   const run = begun.run ?? begun;
   assert.equal(STATE.finishRun({ desk: deskBegin, run, period: { start: now, end: now2 } }).completed, true, 'valid beginRun/finishRun works');
 });
+
+test('finishRun surfaces corrupt stored run-state and completes when run-state is missing (ADV22-1)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const boundedCorruption = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      assert.equal(error.name, 'StateCorruptionError', `${label}: StateCorruptionError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  let counter = 0;
+  const freshDesk = (label, withMarker = true) => {
+    counter += 1;
+    const desk = STATE.openDesk({ recordsDir: path.join(root, `${label}-${counter}`) });
+    if (withMarker) STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: now, uncovered: null });
+    return desk;
+  };
+
+  const badDaily = { status: 'failed', runId: 'r1', cadence: 'daily', reason: 'x', startedAt: 'bad', resumeFrom: 'bad' };
+  const badWeekly = { status: 'failed', runId: 'r2', cadence: 'weekly', reason: 'y', startedAt: 'bad', resumeFrom: 'bad' };
+  const validDaily = { status: 'failed', runId: 'r1', cadence: 'daily', reason: 'x', startedAt: now, resumeFrom: now2 };
+  for (const [label, seeded] of [
+    ['corrupt daily', { daily: badDaily, weekly: null, monthly: null, quarterly: null, yearly: null }],
+    ['valid daily + corrupt weekly', { daily: validDaily, weekly: badWeekly, monthly: null, quarterly: null, yearly: null }],
+    ['null json', null],
+    ['array json', []],
+  ]) {
+    const desk = freshDesk('finish-corrupt');
+    const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-1', now: now2 });
+    const run = begun.run ?? begun;
+    if (seeded === null) fs.writeFileSync(desk.paths.runState, 'null\n', 'utf8');
+    else fs.writeFileSync(desk.paths.runState, `${JSON.stringify(seeded)}\n`, 'utf8');
+    const markersBefore = fs.readFileSync(desk.paths.markers, 'utf8');
+    const stateBefore = fs.readFileSync(desk.paths.runState, 'utf8');
+    boundedCorruption(`finishRun ${label}`, () =>
+      STATE.finishRun({ desk, run, period: { start: now, end: now2 } }),
+    );
+    assert.equal(fs.readFileSync(desk.paths.markers, 'utf8'), markersBefore, `marker unchanged after ${label}`);
+    assert.equal(fs.readFileSync(desk.paths.runState, 'utf8'), stateBefore, `run-state untouched after ${label}`);
+  }
+
+  // Missing run-state file still completes.
+  const deskMissing = freshDesk('finish-missing-state');
+  const begunMissing = STATE.beginRun({ desk: deskMissing, cadence: 'daily', owner: 'owner-1', now: now2 });
+  const runMissing = begunMissing.run ?? begunMissing;
+  if (fs.existsSync(deskMissing.paths.runState)) fs.rmSync(deskMissing.paths.runState);
+  assert.equal(STATE.finishRun({ desk: deskMissing, run: runMissing, period: { start: now, end: now2 } }).completed, true, 'missing run-state still completes');
+
+  // Ordinary failRun -> retry -> finishRun flow passes.
+  const deskFlow = freshDesk('finish-flow');
+  const begunFlow = STATE.beginRun({ desk: deskFlow, cadence: 'daily', owner: 'owner-1', now });
+  const runFlow = begunFlow.run ?? begunFlow;
+  assert.equal(STATE.failRun({ desk: deskFlow, run: runFlow, reason: 'boom', stoppedAt: now2 }).failed, true, 'failRun marks failed');
+  const retryBegun = STATE.beginRun({ desk: deskFlow, cadence: 'daily', owner: 'owner-2', now: now2 });
+  const retryRun = retryBegun.run ?? retryBegun;
+  assert.equal(retryBegun.acquired, true, 'retry after failRun acquires');
+  assert.equal(STATE.finishRun({ desk: deskFlow, run: retryRun, period: { start: now, end: now2 } }).completed, true, 'finishRun after failRun completes');
+});
+
+test('blockCadence handles throwing run getters with bounded errors while plain/frozen/null-proto runs work (ADV22-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const boundedError = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  let counter = 0;
+  const freshRun = (cadence) => {
+    counter += 1;
+    const desk = STATE.openDesk({ recordsDir: path.join(root, `block-${cadence}-${counter}`) });
+    const begun = STATE.beginRun({ desk, cadence, owner: 'owner-1', now });
+    assert.equal(begun.acquired, true);
+    return { desk, run: begun.run };
+  };
+
+  for (const field of ['cadence', 'token', 'id']) {
+    const { desk, run } = freshRun('weekly');
+    const getterRun = { ...run };
+    Object.defineProperty(getterRun, field, {
+      enumerable: true,
+      get() {
+        throw new Error(long);
+      },
+    });
+    boundedError(`blockCadence throwing ${field} getter`, () =>
+      STATE.blockCadence({ desk, run: getterRun, cadence: 'weekly', now: now2 }),
+    );
+  }
+
+  for (const [label, wrap] of [
+    ['plain run', (run) => ({ ...run })],
+    ['frozen run', (run) => Object.freeze({ ...run })],
+    ['null-proto run', (run) => Object.assign(Object.create(null), run)],
+  ]) {
+    const { desk, run } = freshRun('weekly');
+    let result;
+    assert.doesNotThrow(() => {
+      result = STATE.blockCadence({ desk, run: wrap(run), cadence: 'weekly', now: now2 });
+    }, `blockCadence with ${label} works`);
+    assert.ok(result && typeof result === 'object', `blockCadence with ${label} returns a result`);
+  }
+});
+
+test('writeRecord model_revision and expectation content schemas are validated (ADV22-3)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'model-rev-schema') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  for (const [label, record] of [
+    ['model_revision no content', { id: 'mr1', kind: 'model_revision', state: 'written', createdAt: now }],
+    ['model_revision content null', { id: 'mr2', kind: 'model_revision', state: 'written', createdAt: now, content: null }],
+    ['model_revision missing asOf', { id: 'mr3', kind: 'model_revision', state: 'written', createdAt: now, content: { text: 'rev', recordedAt: now2 } }],
+    ['expectation content invalid', { id: 'ex1', kind: 'expectation', state: 'recorded', createdAt: now, content: { asOf: 'bad', recorded: 'bad', evidence: { publishedAt: 'bad' } } }],
+    ['expectation top-level invalid', { id: 'ex2', kind: 'expectation', state: 'recorded', createdAt: now, asOf: 'bad', recorded: 'bad', evidence: { publishedAt: 'bad' } }],
+  ]) {
+    boundedType(`writeRecord ${label}`, () => STATE.writeRecord({ desk, record }));
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+
+  const valid = [
+    { id: 'mr-ok', kind: 'model_revision', state: 'written', createdAt: now, content: { text: 'rev', asOf: now, recordedAt: now2 } },
+    { id: 'ex-ok', kind: 'expectation', state: 'recorded', createdAt: now, content: { holder: 'informed', basis: 'consensus', asOf: now, recorded: now2, expected: 'unchanged', evidence: { publishedAt: now } } },
+  ];
+  for (const record of valid) STATE.writeRecord({ desk, record });
+  assert.equal(STATE.readRecords({ desk }).length, 1 + valid.length, 'valid model_revision and expectation content append');
+});

@@ -42,7 +42,7 @@ The weekly artifact contains every claim resolved since the previous weekly with
 
 ### Monthly artifact
 
-The monthly artifact contains the regime check of policy stance, inflation, growth and credit against the previous month; the trend and expectation view of FR-9; a month-over-month comparison of the tape and its main drivers; learning progress including concepts demonstrated, retries still open and deferred concepts re-offered this month; claims due next month and what would settle them; the proxy table of FR-26; the mechanism-to-index transmission map of FR-26; the practice-exposure figure of FR-26; and the reader's model revision, stored as a record. The builder requires the reader's model revision text to be non-empty and `modelRevision.recordedAt` to be a valid timestamp, and refuses otherwise before creating any record.
+The monthly artifact contains the regime check of policy stance, inflation, growth and credit against the previous month; the trend and expectation view of FR-9; a month-over-month comparison of the tape and its main drivers; learning progress including concepts demonstrated, retries still open and deferred concepts re-offered this month; claims due next month and what would settle them; the proxy table of FR-26; the mechanism-to-index transmission map of FR-26; the practice-exposure figure of FR-26; and the reader's model revision, stored as a record. The builder requires the reader's model revision text to be non-empty and `modelRevision.asOf` and `modelRevision.recordedAt` to be valid timestamps, and refuses otherwise before creating any record; the stored `model_revision` content requires both `asOf` and `recordedAt` valid timestamps.
 
 ### Quarterly artifact
 
