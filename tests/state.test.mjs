@@ -2332,3 +2332,137 @@ test('writeRecord rejects non-plain evidence and settlement values while plain, 
   for (const record of controls) STATE.writeRecord({ desk, record });
   assert.equal(STATE.readRecords({ desk }).length, 1 + controls.length, 'plain/frozen/JSON records with plain evidence/settlement append');
 });
+
+test('non-plain date/class-instance periods, uncovered windows and runs are rejected while plain/frozen/null-proto controls pass (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  class WindowLike {
+    constructor() {
+      this.start = now;
+      this.end = now2;
+    }
+  }
+  const dateWindow = Object.assign(new Date(0), { start: now, end: now2 });
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const plainWindow = { start: now, end: now2 };
+  const frozenWindow = Object.freeze({ start: now, end: now2 });
+  const nullProtoWindow = Object.assign(Object.create(null), { start: now, end: now2 });
+
+  // writeRecord: non-plain uncovered/window rejected; plain/frozen/null-proto append.
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'non-plain-windows') });
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  for (const [label, fields] of [
+    ['gap uncovered decorated Date', { uncovered: dateWindow }],
+    ['gap window class instance', { window: new WindowLike() }],
+  ]) {
+    boundedType(`writeRecord ${label}`, () =>
+      STATE.writeRecord({ desk, record: { id: `np-${label.replace(/\s+/g, '-')}`, kind: 'gap_record', state: 'open', createdAt: now, ...fields } }),
+    );
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+  const controlRecords = [
+    { id: 'win-plain', kind: 'gap_record', state: 'open', createdAt: now, uncovered: plainWindow },
+    { id: 'win-frozen', kind: 'gap_record', state: 'open', createdAt: now, window: frozenWindow },
+    { id: 'win-nullproto', kind: 'gap_record', state: 'open', createdAt: now, uncovered: nullProtoWindow },
+  ];
+  for (const record of controlRecords) STATE.writeRecord({ desk, record });
+  assert.equal(STATE.readRecords({ desk }).length, 1 + controlRecords.length, 'plain/frozen/null-proto windows append');
+
+  // writeCompletionMarker: non-plain uncovered rejected, markers unchanged.
+  const deskM = STATE.openDesk({ recordsDir: path.join(root, 'non-plain-marker') });
+  STATE.writeCompletionMarker({ desk: deskM, cadence: 'daily', marker: now, uncovered: null });
+  const markersBefore = fs.readFileSync(deskM.paths.markers, 'utf8');
+  boundedType('writeCompletionMarker decorated Date uncovered', () =>
+    STATE.writeCompletionMarker({ desk: deskM, cadence: 'daily', marker: now2, uncovered: dateWindow }),
+  );
+  assert.equal(fs.readFileSync(deskM.paths.markers, 'utf8'), markersBefore, 'markers unchanged after rejected uncovered');
+  boundedType('writeCompletionMarker class-instance uncovered', () =>
+    STATE.writeCompletionMarker({ desk: deskM, cadence: 'daily', marker: now2, uncovered: new WindowLike() }),
+  );
+  assert.equal(fs.readFileSync(deskM.paths.markers, 'utf8'), markersBefore, 'markers unchanged after class-instance uncovered');
+  assert.equal(
+    STATE.writeCompletionMarker({ desk: deskM, cadence: 'daily', marker: now2, uncovered: frozenWindow }).marker,
+    now2,
+    'frozen uncovered window passes',
+  );
+
+  // finishRun: non-plain nested uncovered and class-instance period rejected; markers/lock intact.
+  const deskF = STATE.openDesk({ recordsDir: path.join(root, 'non-plain-period') });
+  STATE.writeCompletionMarker({ desk: deskF, cadence: 'daily', marker: now, uncovered: null });
+  const markersBeforeF = fs.readFileSync(deskF.paths.markers, 'utf8');
+  const begun = STATE.beginRun({ desk: deskF, cadence: 'daily', owner: 'owner-1', now: now2 });
+  const run = begun.run ?? begun;
+  boundedType('finishRun decorated Date uncovered', () =>
+    STATE.finishRun({ desk: deskF, run, period: { start: now, end: now2, uncovered: dateWindow } }),
+  );
+  assert.equal(fs.readFileSync(deskF.paths.markers, 'utf8'), markersBeforeF, 'markers unchanged after rejected nested uncovered');
+  assert.equal(
+    STATE.acquireLock({ desk: deskF, owner: 'competing', now: now2, cadence: 'daily' }).acquired,
+    false,
+    'lock held after rejected nested uncovered finishRun',
+  );
+  boundedType('finishRun class-instance period', () =>
+    STATE.finishRun({ desk: deskF, run, period: new WindowLike() }),
+  );
+  assert.equal(
+    STATE.acquireLock({ desk: deskF, owner: 'competing', now: now2, cadence: 'daily' }).acquired,
+    false,
+    'lock held after rejected class-instance period',
+  );
+  const finished = STATE.finishRun({ desk: deskF, run, period: { start: now, end: now2 } });
+  assert.equal(finished.completed, true, 'plain period still completes');
+
+  // finishRun controls: frozen and null-proto periods pass.
+  for (const [label, period] of [
+    ['frozen period', Object.freeze({ start: now, end: now2 })],
+    ['null-proto period', Object.assign(Object.create(null), { start: now, end: now2 })],
+  ]) {
+    const controlDesk = STATE.openDesk({ recordsDir: path.join(root, `period-${label.replace(/\s+/g, '-')}`) });
+    STATE.writeCompletionMarker({ desk: controlDesk, cadence: 'daily', marker: now, uncovered: null });
+    const controlBegun = STATE.beginRun({ desk: controlDesk, cadence: 'daily', owner: 'owner-c', now: now2 });
+    const controlRun = controlBegun.run ?? controlBegun;
+    assert.equal(STATE.finishRun({ desk: controlDesk, run: controlRun, period }).completed, true, `${label} passes`);
+  }
+
+  // abortRun: class-instance run rejected (lock/state intact); plain/frozen/null-proto runs pass.
+  const deskA = STATE.openDesk({ recordsDir: path.join(root, 'non-plain-run') });
+  const begunA = STATE.beginRun({ desk: deskA, cadence: 'daily', owner: 'owner-a', now });
+  const runA = begunA.run ?? begunA;
+  class RunLike {
+    constructor(source) {
+      Object.assign(this, source);
+    }
+  }
+  boundedType('abortRun class-instance run', () =>
+    STATE.abortRun({ desk: deskA, run: new RunLike(runA) }),
+  );
+  assert.equal(
+    STATE.acquireLock({ desk: deskA, owner: 'competing', now, cadence: 'daily' }).acquired,
+    false,
+    'lock held after rejected class-instance abortRun',
+  );
+  assert.equal(STATE.abortRun({ desk: deskA, run: { ...runA } }).aborted, true, 'plain run abort passes');
+  for (const [label, wrap] of [
+    ['frozen run', (runValue) => Object.freeze({ ...runValue })],
+    ['null-proto run', (runValue) => Object.assign(Object.create(null), runValue)],
+  ]) {
+    const controlDesk = STATE.openDesk({ recordsDir: path.join(root, `run-${label.replace(/\s+/g, '-')}`) });
+    const controlBegun = STATE.beginRun({ desk: controlDesk, cadence: 'daily', owner: 'owner-r', now });
+    const controlRun = controlBegun.run ?? controlBegun;
+    assert.equal(STATE.abortRun({ desk: controlDesk, run: wrap(controlRun) }).aborted, true, `${label} abort passes`);
+  }
+});

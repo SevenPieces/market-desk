@@ -616,12 +616,7 @@ export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {})
  * The marker still advances only on completion.
  */
 export function finishRun({ desk, run, period } = {}) {
-  if (
-    period === null ||
-    period === undefined ||
-    typeof period !== 'object' ||
-    Array.isArray(period)
-  ) {
+  if (!isPlainObject(period)) {
     throw new TypeError('finishRun: invalid period');
   }
   const cadenceValue = runCadenceKey(run, 'finishRun');
@@ -771,7 +766,7 @@ export function failRun({ desk, run, reason, stoppedAt } = {}) {
  * only the run's own lock is released.
  */
 export function abortRun({ desk, run } = {}) {
-  if (run === null || run === undefined || typeof run !== 'object' || Array.isArray(run)) {
+  if (!isPlainObject(run)) {
     throw new TypeError('abortRun: invalid run');
   }
   releaseLock({ desk, run });
@@ -800,7 +795,7 @@ function validUncoveredWindow(value) {
   let start;
   let end;
   try {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+    if (!isPlainObject(value)) return false;
     start = value.start;
     end = value.end;
   } catch {
