@@ -70,7 +70,7 @@ function describe(value, limit = 40) {
 }
 
 function invalid(label, value) {
-  const subject = label ? `${label} timestamp` : 'timestamp';
+  const subject = label ? `${boundedValue(label)} timestamp` : 'timestamp';
   return new TypeError(`invalid ${subject}: ${describe(value)}`);
 }
 

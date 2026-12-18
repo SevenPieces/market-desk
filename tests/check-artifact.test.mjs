@@ -3965,3 +3965,32 @@ test('the quarterly Claim record requires the canonical Recorded line (ADV20-3)'
     'zero recorded and accepted passes',
   );
 });
+
+test('the quarterly Claim record accepts case variants and notes, and rejects duplicate Recorded lines (ADV21-3)', () => {
+  const file = fileURLToPath(new URL('../examples/sample-quarterly.md', import.meta.url));
+  const sample = fs.readFileSync(file, 'utf8');
+  const line = '- Recorded: 4; accepted: 3; self-selected: yes.';
+  assert.ok(sample.includes(line), 'the quarterly example carries the canonical line');
+  for (const [label, replacement] of [
+    ['upper YES', '- Recorded: 4; accepted: 3; self-selected: YES.'],
+    ['lower recorded', '- recorded: 4; accepted: 3; self-selected: yes.'],
+    ['upper RECORDED', '- RECORDED: 4; accepted: 3; self-selected: yes.'],
+    ['canonical with note', '- Recorded: 4; accepted: 3; self-selected: yes.\n- Note: sample note.'],
+    ['case variant with note', '- RECORDED: 4; accepted: 3; self-selected: YES.\n- Note: sample note.'],
+  ]) {
+    const mutated = sample.replace(line, replacement);
+    assert.notEqual(mutated, sample, `${label}: fixture mutated`);
+    assertAccepted(runCheck(mutated), `${label}: passes`);
+  }
+  for (const [label, replacement] of [
+    ['two Recorded lines', '- Recorded: 4; accepted: 3; self-selected: yes.\n- Recorded: 4; accepted: 3; self-selected: yes.'],
+    ['malformed count', '- Recorded: four; accepted: 3; self-selected: yes.'],
+    ['maybe self-selected', '- Recorded: 4; accepted: 3; self-selected: maybe.'],
+  ]) {
+    const mutated = sample.replace(line, replacement);
+    assert.notEqual(mutated, sample, `${label}: fixture mutated`);
+    const result = runCheck(mutated);
+    assert.equal(result.status, 1, `${label}: fails the gate`);
+    assert.match(result.stdout, /quarterly-claim-record/, `${label}: reports quarterly-claim-record`);
+  }
+});

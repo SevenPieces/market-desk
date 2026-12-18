@@ -487,11 +487,17 @@ export function readUncoveredPeriods({ desk } = {}) {
  */
 export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {}) {
   const cadenceValue = cadenceKey(cadence, 'writeCompletionMarker');
+  if (!isTimestamp(marker)) {
+    throw new TypeError('writeCompletionMarker: invalid marker');
+  }
+  if (uncovered !== undefined && uncovered !== null && !validUncoveredWindow(uncovered)) {
+    throw new TypeError('writeCompletionMarker: invalid uncovered period');
+  }
   const file = desk.paths.markers;
   const stored = assertStateObject(file, readJson(file, {}), 'completion markers');
   // The declared zone is Asia/Shanghai: persisted markers keep the correct
   // instant in +08:00 rather than the UTC `Z` form (A.8, parameters.md).
-  const persistedMarker = isTimestamp(marker) ? declaredZoneTimestamp(marker) : marker;
+  const persistedMarker = declaredZoneTimestamp(marker);
   const next = { ...stored, [cadenceValue]: persistedMarker };
 
   if (uncovered !== undefined) {
@@ -548,8 +554,17 @@ export function finishRun({ desk, run, period } = {}) {
   } catch {
     throw new TypeError('finishRun: invalid period [unprintable]');
   }
-  const marker = isTimestamp(periodEnd) ? declaredZoneTimestamp(periodEnd) : periodEnd;
-  const uncovered = periodUncovered ? declaredZonePeriod(periodUncovered) : null;
+  if (!isTimestamp(periodEnd)) {
+    throw new TypeError('finishRun: invalid period');
+  }
+  let uncovered = null;
+  if (periodUncovered !== null && periodUncovered !== undefined) {
+    if (!validUncoveredWindow(periodUncovered)) {
+      throw new TypeError('finishRun: invalid uncovered period');
+    }
+    uncovered = declaredZonePeriod(periodUncovered);
+  }
+  const marker = declaredZoneTimestamp(periodEnd);
   try {
     if (uncovered) {
       writeRecord({
@@ -672,6 +687,25 @@ function declaredZoneTimestamp(value) {
   const millis = toMillis(value, 'timestamp');
   const shifted = new Date(millis + 8 * 60 * 60 * 1000).toISOString();
   return `${shifted.slice(0, -1)}+08:00`;
+}
+
+/** A valid ordered uncovered window: plain object with valid timestamps start <= end. */
+function validUncoveredWindow(value) {
+  let start;
+  let end;
+  try {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+    start = value.start;
+    end = value.end;
+  } catch {
+    return false;
+  }
+  if (!isTimestamp(start) || !isTimestamp(end)) return false;
+  try {
+    return toMillis(start) <= toMillis(end);
+  } catch {
+    return false;
+  }
 }
 
 function declaredZonePeriod(uncovered) {

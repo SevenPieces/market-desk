@@ -200,3 +200,21 @@ test('the output contract states the clarified mechanism-bounds rule: fixed tabl
     'the contract states deep-treatment and explanation prose are full content',
   );
 });
+
+test('the docs state the quarterly Claim-record gate rule (ADV21-3)', () => {
+  for (const [name, text] of [
+    ['SKILL.md', read('../SKILL.md')],
+    ['reference/output-contract.md', read('../reference/output-contract.md')],
+  ]) {
+    assert.match(
+      text,
+      /(?:Claim record[^\n]{0,300}(?:Recorded|recorded)|(?:Recorded|recorded)[^\n]{0,300}Claim record)/i,
+      `${name} mentions the Claim record counts`,
+    );
+    assert.match(
+      text,
+      /(?:quarterly-claim-record|exactly one[^\n]{0,100}[Rr]ecorded[^\n]{0,100}line|one canonical[^\n]{0,100}[Rr]ecorded|Recorded: 4; accepted: 3; self-selected)/i,
+      `${name} states the Claim-record gate rule`,
+    );
+  }
+});

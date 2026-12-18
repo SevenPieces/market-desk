@@ -1530,3 +1530,63 @@ test('finishRun refuses a null/undefined/omitted period and abortRun a missing r
   assert.equal(finished.completed, true);
   assert.equal(STATE.readCompletionMarkers({ desk }).daily, now);
 });
+
+test('finishRun and writeCompletionMarker reject malformed periods and markers with bounded errors, leaving state intact (ADV21-1)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'malformed-period') });
+  const marker = '2026-12-16T10:00:00+08:00';
+  const now = '2026-12-16T12:00:00+08:00';
+  const now2 = '2026-12-16T13:00:00+08:00';
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker, uncovered: null });
+  const markersBefore = fs.readFileSync(desk.paths.markers, 'utf8');
+  const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-1', now });
+  const run = begun.run ?? begun;
+  const canary = 'CANARY-SECRET-123';
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no 64-char run`);
+      return true;
+    });
+  };
+
+  for (const [label, period] of [
+    ['empty period', {}],
+    ['bad end timestamp', { start: now, end: 'not-a-timestamp' }],
+    ['bad uncovered timestamps', { end: now, uncovered: { start: 'bad-start', end: 'bad-end' } }],
+    ['reversed uncovered', { start: marker, end: now, uncovered: { start: now2, end: now } }],
+  ]) {
+    boundedType(`finishRun ${label}`, () => STATE.finishRun({ desk, run, period }));
+    assert.equal(STATE.readCompletionMarkers({ desk }).daily, marker, `prior marker intact after ${label}`);
+    assert.equal(fs.readFileSync(desk.paths.markers, 'utf8'), markersBefore, `markers file unchanged after ${label}`);
+    assert.equal(
+      STATE.acquireLock({ desk, owner: 'competing', now, cadence: 'daily' }).acquired,
+      false,
+      `lock still held after ${label}`,
+    );
+  }
+
+  for (const [label, markerValue, uncovered] of [
+    ['bad marker', 'not-a-timestamp', null],
+    ['bad uncovered', now2, { start: 'bad-start', end: 'bad-end' }],
+    ['reversed uncovered', now2, { start: now2, end: now }],
+  ]) {
+    boundedType(`writeCompletionMarker ${label}`, () =>
+      STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: markerValue, uncovered }),
+    );
+    assert.equal(fs.readFileSync(desk.paths.markers, 'utf8'), markersBefore, `markers unchanged after ${label}`);
+  }
+  void now2;
+
+  // Ordinary operations remain unchanged.
+  assert.equal(STATE.abortRun({ desk, run }).aborted, true);
+  const begun2 = STATE.beginRun({ desk, cadence: 'daily', owner: 'owner-2', now });
+  const run2 = begun2.run ?? begun2;
+  const finished = STATE.finishRun({ desk, run: run2, period: { start: marker, end: now } });
+  assert.equal(finished.completed, true);
+  const marked = STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: now2, uncovered: null });
+  assert.equal(marked.marker, now2);
+});

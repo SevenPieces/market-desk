@@ -432,3 +432,48 @@ test('toMillis refuses a hostile value with a bounded safe error (ADV20-2)', () 
     },
   );
 });
+
+test('toMillis keeps its default label and bounds over-limit or hostile field labels (ADV21-2)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(200)}`;
+  const hostileLabel = {
+    toString() {
+      throw new Error(long);
+    },
+    toJSON() {
+      throw new Error(long);
+    },
+  };
+  assert.throws(
+    () => toMillis('nope', long),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'long label throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `long label message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'canary absent');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      assert.ok(message.includes(`[value of ${long.length} chars]`), `length placeholder (${message})`);
+      return true;
+    },
+  );
+  assert.throws(
+    () => toMillis('nope', hostileLabel),
+    (error) => {
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `hostile label message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'hostile canary absent');
+      assert.ok(!/A{64}/.test(message), 'hostile no payload run');
+      assert.ok(message.includes('[unprintable]'), `safe placeholder (${message})`);
+      return true;
+    },
+  );
+  assert.throws(
+    () => toMillis('nope'),
+    (error) => {
+      const message = String(error.message);
+      assert.match(message, /^invalid timestamp:/, 'default label unchanged');
+      assert.doesNotMatch(message, /timestamp\s+timestamp/i);
+      return true;
+    },
+  );
+});

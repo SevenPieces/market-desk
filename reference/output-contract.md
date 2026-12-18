@@ -46,7 +46,7 @@ The monthly artifact contains the regime check of policy stance, inflation, grow
 
 ### Quarterly artifact
 
-The quarterly artifact contains per-band calibration; every claim resolved in the quarter with its lesson; the judgement audit; spine progress; the C-10 subscription review; the bias note, reported only with at least ten resolved claims and otherwise stating that the sample is too small; a note of how many claims were recorded and that they were self-selected; and the A.5 expectation comparison.
+The quarterly artifact contains per-band calibration; every claim resolved in the quarter with its lesson; the judgement audit; spine progress; the C-10 subscription review; the bias note, reported only with at least ten resolved claims and otherwise stating that the sample is too small; a note of how many claims were recorded and that they were self-selected; and the A.5 expectation comparison. The quarterly Claim record section must carry exactly one Recorded statement (case-insensitive; any Markdown list marker `-`, `*`, `+`, `1.` or `1)` or none, with optional spaces around colons) with numeric Recorded and accepted counts and self-selected yes/no ending with a period; additional non-Recorded note lines are allowed, while an empty/absent/malformed section or two or more Recorded lines fails `quarterly-claim-record` with bounded output.
 
 ### Yearly artifact
 
