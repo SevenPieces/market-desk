@@ -324,27 +324,32 @@ export function subscriptionReview({ subscriptions = [] } = {}) {
  */
 /** Safe textual form of a comparable outcome without coercing hostile objects. */
 function outcomeComparableText(value) {
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return value.trim() === '' ? null : value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return null;
 }
 
-/** Treat an absent or trim-empty string outcome as no recorded outcome. */
+/** Normalise an outcome to null when absent, trim-empty, or non-comparable. */
 function normaliseExpectationOutcome(value) {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'string' && value.trim() === '') return null;
-  return value;
+  if (typeof value === 'string') return value.trim() === '' ? null : value;
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  return null;
+}
+
+/** Expected content normalises to a non-empty trimmed string or null. */
+function expectedComparableText(value) {
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
 }
 
 export function expectationComparison({ expectations = [] } = {}) {
   const entries = expectations.map((expectation) => {
     const outcome = normaliseExpectationOutcome(expectation.outcome ?? null);
     const rawExpected = expectation.expected ?? expectation.expectation ?? null;
-    const expectedText =
-      typeof rawExpected === 'string' && rawExpected.trim() === '' ? null : rawExpected;
-    // An absent outcome is not a comparison at all: null === null is not a
-    // match (FR-14/A.5).
-    const compared = outcome !== null;
+    const expectedText = expectedComparableText(rawExpected);
+    const outcomeText = outcomeComparableText(outcome);
+    // An absent outcome or expected content is not a comparison at all.
+    const compared = outcomeText !== null && expectedText !== null;
     return Object.freeze({
       holder: expectation.holder,
       basis: expectation.basis ?? '',
@@ -353,11 +358,7 @@ export function expectationComparison({ expectations = [] } = {}) {
       expected: expectedText,
       outcome,
       compared,
-      matched:
-        compared &&
-        expectedText !== null &&
-        outcomeComparableText(outcome) !== null &&
-        outcomeComparableText(outcome) === expectedText,
+      matched: compared && outcomeText === expectedText,
       scored: false,
     });
   });

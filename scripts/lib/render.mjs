@@ -1893,13 +1893,31 @@ function systemExpectationRenderable(entry) {
   );
 }
 
+function systemExpectationStatus(entry) {
+  if (!systemExpectationRenderable(entry)) return 'missing-attribution';
+  if (
+    entry.expected === null ||
+    entry.expected === undefined ||
+    (typeof entry.expected === 'string' && entry.expected.trim().length === 0)
+  ) {
+    return 'missing-expected';
+  }
+  return 'render';
+}
+
+function systemExpectationFallback(entry) {
+  return systemExpectationStatus(entry) === 'missing-expected'
+    ? 'Not compared — System expectation: no expected content was stated.'
+    : 'Not compared — System expectation: no recorded outcome or complete attribution, so no match is stated.';
+}
+
 function yearlyCalibrationLines(section) {
   const lines = [inlineText(section.statement), ''];
   for (const entry of section.systemExpectations.entries) {
     lines.push(
-      systemExpectationRenderable(entry)
+      systemExpectationStatus(entry) === 'render'
         ? `- ${systemExpectationLine(entry)}`
-        : `- Not compared — System expectation: no recorded outcome or complete attribution, so no match is stated.`,
+        : `- ${systemExpectationFallback(entry)}`,
     );
   }
   for (const entry of section.readerClaims.entries) {
@@ -1989,9 +2007,9 @@ function yearlyCalibrationHtml(section) {
     `Not compared — ${label}: no recorded outcome or complete attribution, so no match is stated.`;
   const items = [
     ...section.systemExpectations.entries.map((entry) =>
-      systemExpectationRenderable(entry)
+      systemExpectationStatus(entry) === 'render'
         ? systemExpectationLine(entry)
-        : notCompared('System expectation'),
+        : systemExpectationFallback(entry),
     ),
     ...section.readerClaims.entries.map((entry) =>
       expectationComparable(entry)

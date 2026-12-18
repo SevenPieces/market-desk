@@ -94,16 +94,22 @@ function frameworkDiff(framework) {
 
 /** Safe textual form of a comparable outcome without coercing hostile objects. */
 function outcomeComparableText(value) {
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return value.trim() === '' ? null : value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return null;
 }
 
-/** Treat an absent or trim-empty string outcome as no recorded outcome. */
+/** Normalise an outcome to null when absent, trim-empty, or non-comparable. */
 function normaliseOutcome(value) {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'string' && value.trim() === '') return null;
-  return value;
+  if (typeof value === 'string') return value.trim() === '' ? null : value;
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  return null;
+}
+
+/** Expected content normalises to a non-empty trimmed string or null. */
+function nonEmptyExpectedText(value) {
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
 }
 
 function countPhrase(count, noun) {
@@ -126,8 +132,11 @@ function calibrationReview({ calibration, yearKey }) {
   const systemEntries = (Array.isArray(input.systemExpectations) ? input.systemExpectations : [])
     .filter((entry) => isObject(entry))
     .map((entry) => {
-      const expectedValue = entry.expected ?? entry.expectation ?? null;
+      const expectedText = nonEmptyExpectedText(entry.expected ?? entry.expectation ?? null);
       const outcome = normaliseOutcome(entry.outcome ?? null);
+      const outcomeText = outcomeComparableText(outcome);
+      const compared =
+        settledState(entry) && outcomeText !== null && expectedText !== null;
       return Object.freeze({
         id: entry.id,
         holder: 'system',
@@ -135,13 +144,10 @@ function calibrationReview({ calibration, yearKey }) {
         basis: entry.basis ?? null,
         asOf: entry.asOf ?? null,
         recorded: entry.recordedAt ?? entry.recorded ?? null,
-        expected: expectedValue,
+        expected: expectedText,
         outcome,
-        compared: settledState(entry) && outcome !== null,
-        matched:
-          settledState(entry) &&
-          outcome !== null &&
-          outcome === expectedValue,
+        compared,
+        matched: compared && outcomeText === expectedText,
         scored: false,
       });
     });
@@ -149,16 +155,13 @@ function calibrationReview({ calibration, yearKey }) {
     .filter((entry) => isObject(entry))
     .map((entry) => {
       const proposition = entry.proposition ?? null;
-      const expectedValue = entry.expected ?? entry.expectation ?? null;
+      const expectedText = nonEmptyExpectedText(entry.expected ?? entry.expectation ?? null);
       const outcome = normaliseOutcome(entry.outcome ?? null);
-      const nonEmptyText = (value) =>
-        typeof value === 'string' && value.trim().length > 0 ? value : null;
-      const propositionText = nonEmptyText(proposition);
-      const expectedText = nonEmptyText(expectedValue);
+      const outcomeText = outcomeComparableText(outcome);
+      const propositionText = nonEmptyExpectedText(proposition);
       const compared =
         settledState(entry) &&
-        outcome !== null &&
-        outcome !== undefined &&
+        outcomeText !== null &&
         (typeof outcome === 'boolean'
           ? propositionText !== null || expectedText !== null
           : expectedText !== null);
@@ -169,8 +172,7 @@ function calibrationReview({ calibration, yearKey }) {
           matched = outcome === true;
           scored = true;
         } else if (expectedText !== null) {
-          const comparable = outcomeComparableText(outcome);
-          matched = comparable !== null && comparable === expectedValue;
+          matched = outcomeText !== null && outcomeText === expectedText;
           scored = outcome !== null && outcome !== undefined;
         } else {
           matched = false;
@@ -185,7 +187,7 @@ function calibrationReview({ calibration, yearKey }) {
         basis: entry.basis ?? null,
         asOf: entry.asOf ?? null,
         recorded: entry.recordedAt ?? entry.recorded ?? null,
-        expected: expectedValue,
+        expected: expectedText,
         outcome,
         compared,
         matched,
