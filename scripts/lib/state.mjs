@@ -106,14 +106,18 @@ function isPlainObject(value) {
 }
 
 /** Bounded diagnostic path: keep normal short paths; ellipsize long names/runs. */
+function sanitizeLineTerminators(value) {
+  return value.replace(/\r\n?|\n|\u2028|\u2029/g, ' ');
+}
+
 function diagnosticPath(file) {
   if (typeof file !== 'string') return '[unprintable]';
-  const text = file;
+  const text = sanitizeLineTerminators(file);
   const trimmed = text.replace(/[\\/]+$/, '');
   const lastSlash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
   const base = lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed;
   const ellipsize = (value) => `${value.slice(0, 40)}...${value.slice(-40)}`;
-  const hasLongRun = (value) => /(.)\1{63,}/.test(value);
+  const hasLongRun = (value) => /([\s\S])\1{63,}/.test(value);
   if (base.length === 0) {
     if (text.length > 160 || hasLongRun(text)) {
       let bounded = boundedValue(text, 120);
@@ -144,10 +148,11 @@ function diagnosticPath(file) {
 function diagnosticDetail(detail) {
   if (typeof detail !== 'string') return '[unprintable]';
   if (detail.length === 0) return '';
-  if (detail.length > 120 || /(.)\1{63,}/.test(detail)) {
-    return `[value of ${detail.length} chars]`;
+  const clean = sanitizeLineTerminators(detail);
+  if (clean.length > 120 || /([\s\S])\1{63,}/.test(clean)) {
+    return `[value of ${clean.length} chars]`;
   }
-  return detail;
+  return clean;
 }
 
 /** A bounded rendering of an offending value: never echo unbounded content. */

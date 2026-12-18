@@ -4181,3 +4181,52 @@ test('StateCorruptionError bounds non-string detail values while keeping string 
   bounded('5000-char canary detail', longMessage);
   assert.ok(longMessage.includes('[value of 5000 chars]'), `5000-char detail placeholder (${longMessage})`);
 });
+
+test('StateCorruptionError sanitises line terminators in paths and details (ADV30-1g)', () => {
+  const assertSingleLineBounded = (label, message) => {
+    assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+    assert.ok(!/[\r\n\u2028\u2029]/.test(message), `${label}: no raw line terminators`);
+    assert.ok(!/(.)\1{63}/s.test(message), `${label}: no 64 identical-char run`);
+  };
+  for (const [label, terminator] of [
+    ['newline', '\n'],
+    ['carriage return', '\r'],
+    ['line separator', '\u2028'],
+    ['paragraph separator', '\u2029'],
+  ]) {
+    const message = String(new STATE.StateCorruptionError('/tmp/x', terminator.repeat(120)).message);
+    assertSingleLineBounded(`detail ${label}`, message);
+  }
+  const mixedDetail = String(new STATE.StateCorruptionError('/tmp/x', `${'\n'.repeat(64)}foo`).message);
+  assertSingleLineBounded('detail newline run + foo', mixedDetail);
+
+  const aNewlineB = String(new STATE.StateCorruptionError('/tmp/x', 'a\nb').message);
+  assert.ok(!/[\r\n\u2028\u2029]/.test(aNewlineB), 'a\\nb has no raw terminator');
+  assert.ok(aNewlineB.includes('a b'), `a\\nb renders on a single line with a space (${aNewlineB})`);
+
+  for (const [label, pathValue] of [
+    ['newline path', `/tmp/${'\n'.repeat(100)}`],
+    ['carriage return path', `/tmp/${'\r'.repeat(100)}`],
+    ['line separator path', `/tmp/${'\u2028'.repeat(120)}`],
+  ]) {
+    const message = String(new STATE.StateCorruptionError(pathValue, 'x').message);
+    assertSingleLineBounded(label, message);
+  }
+
+  const markerPathMessage = String(new STATE.StateCorruptionError(`/tmp/${'\n'.repeat(100)}/completion-markers.json`, 'x').message);
+  assertSingleLineBounded('terminator path completion-markers', markerPathMessage);
+  assert.match(markerPathMessage, /(?:\.\.\.|…)\/completion-markers\.json/, 'terminator path shows ellipsis + completion-markers.json');
+
+  const fPathMessage = String(new STATE.StateCorruptionError(`/tmp/${'\n'.repeat(100)}/f.json`, 'x').message);
+  assertSingleLineBounded('terminator path f.json', fPathMessage);
+  assert.match(fPathMessage, /(?:\.\.\.|…)\/f\.json/, 'terminator path shows ellipsis + f.json');
+
+  const short = String(new STATE.StateCorruptionError('/tmp/x', 'short detail').message);
+  assert.match(short, /short detail/, 'short detail stays raw');
+  const standard = new STATE.StateCorruptionError('/tmp/desk/completion-markers.json');
+  assert.equal(
+    standard.message,
+    'corrupt persisted state: /tmp/desk/completion-markers.json',
+    'standard path message unchanged',
+  );
+});
