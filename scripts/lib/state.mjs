@@ -748,6 +748,17 @@ export function finishRun({ desk, run, period } = {}) {
     const storedRunState = assertStateObject(runStateFile, readJson(runStateFile, {}), 'run state');
     validateRunStateStored(runStateFile, storedRunState);
   }
+  {
+    const markersFile = desk.paths.markers;
+    const storedMarkers = assertStateObject(markersFile, readJson(markersFile, {}), 'completion markers');
+    validateStoredCompletionState(markersFile, storedMarkers);
+  }
+  let existingRecords;
+  try {
+    existingRecords = readRecords({ desk });
+  } catch (error) {
+    throw new StateCorruptionError(recordsLogPath(desk), 'invalid record log', error);
+  }
   const marker = declaredZoneTimestamp(periodEnd);
   try {
     if (uncovered) {
@@ -766,7 +777,7 @@ export function finishRun({ desk, run, period } = {}) {
     // Completing the cadence closes any open missing-reader-input gap for it:
     // the reader supplied the text, so a closed gap record is appended
     // (ADV2-5). A later decline opens a new gap.
-    const openMissingGaps = readRecords({ desk }).filter(
+    const openMissingGaps = existingRecords.filter(
       (record) =>
         record.kind === 'gap_record' &&
         record.state === 'open' &&
@@ -1128,7 +1139,7 @@ function validateRecordTimestamps(record) {
         throw new TypeError('writeRecord: invalid record');
       }
       if (recordKind === 'expectation') {
-        for (const field of ['asOf', 'recorded', 'createdAt', 'recordedAt']) {
+        for (const field of ['asOf', 'recorded', 'createdAt', 'recordedAt', 'publishedAt', 'updatedAt', 'settledAt', 'resolvedAt', 'dueAt', 'fetchedAt']) {
           if (
             Object.prototype.hasOwnProperty.call(content, field) &&
             content[field] !== undefined &&
@@ -1221,6 +1232,13 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
     throw new TypeError(
       `blocked cadence must be weekly, monthly or yearly, saw ${boundedValue(cadence)}`,
     );
+  }
+  if (
+    reason !== null &&
+    reason !== undefined &&
+    (typeof reason !== 'string' || reason.length > 120)
+  ) {
+    throw new TypeError('blockCadence: invalid reason');
   }
   if (run === null || run === undefined) {
     throw new TypeError('blockCadence requires a started run');

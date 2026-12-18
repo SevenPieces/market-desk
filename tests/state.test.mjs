@@ -3137,3 +3137,179 @@ test('writeRecord model_revision and expectation content schemas are validated (
   for (const record of valid) STATE.writeRecord({ desk, record });
   assert.equal(STATE.readRecords({ desk }).length, 1 + valid.length, 'valid model_revision and expectation content append');
 });
+
+test('finishRun bounds corrupt markers/records failures and ordinary gap close/add paths still pass (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const boundedError = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+
+  // Seeded corrupt markers + open missing_reader_input gap: bounded error, records/markers unchanged, lock intact.
+  const deskMarkers = STATE.openDesk({ recordsDir: path.join(root, 'finish-corrupt-markers') });
+  const blockBegun = STATE.beginRun({ desk: deskMarkers, cadence: 'weekly', owner: 'reader', now });
+  const block = STATE.blockCadence({ desk: deskMarkers, run: blockBegun.run, cadence: 'weekly', now });
+  assert.equal(block.blocked, true, 'an open missing_reader_input gap exists');
+  const activeBegun = STATE.beginRun({ desk: deskMarkers, cadence: 'weekly', owner: 'owner-2', now: now2 });
+  assert.equal(activeBegun.acquired, true, 'a new active run holds the lock');
+  const recordsBefore = fs.readFileSync(path.join(deskMarkers.paths.records, 'records.jsonl'), 'utf8');
+  fs.writeFileSync(
+    deskMarkers.paths.markers,
+    `${JSON.stringify({ daily: null, weekly: 'not-a-timestamp', monthly: null, quarterly: null, yearly: null })}\n`,
+    'utf8',
+  );
+  const markersBefore = fs.readFileSync(deskMarkers.paths.markers, 'utf8');
+  boundedError('finishRun corrupt markers + open gap', () =>
+    STATE.finishRun({ desk: deskMarkers, run: activeBegun.run, period: { start: now, end: now2 } }),
+  );
+  assert.equal(fs.readFileSync(path.join(deskMarkers.paths.records, 'records.jsonl'), 'utf8'), recordsBefore, 'records.jsonl unchanged (gap not closed)');
+  assert.equal(fs.readFileSync(deskMarkers.paths.markers, 'utf8'), markersBefore, 'corrupt markers unchanged');
+  assert.equal(fs.existsSync(deskMarkers.paths.lock), true, 'lock intact after refused finishRun');
+
+  // Corrupt records.jsonl + period.uncovered: bounded error, records.jsonl unchanged (no appended open gap).
+  const deskRecords = STATE.openDesk({ recordsDir: path.join(root, 'finish-corrupt-records') });
+  const begunRecords = STATE.beginRun({ desk: deskRecords, cadence: 'daily', owner: 'owner-1', now });
+  const recordsFile = path.join(deskRecords.paths.records, 'records.jsonl');
+  fs.writeFileSync(recordsFile, '{not json\n', 'utf8');
+  const corruptBytes = fs.readFileSync(recordsFile, 'utf8');
+  boundedError('finishRun corrupt records.jsonl + uncovered', () =>
+    STATE.finishRun({
+      desk: deskRecords,
+      run: begunRecords.run,
+      period: { start: now, end: now2, uncovered: { start: now, end: now2 } },
+    }),
+  );
+  assert.equal(fs.readFileSync(recordsFile, 'utf8'), corruptBytes, 'corrupt records.jsonl unchanged (no open gap appended)');
+
+  // Ordinary gap add/close path passes.
+  const deskClean = STATE.openDesk({ recordsDir: path.join(root, 'finish-gap-clean') });
+  const begunClean = STATE.beginRun({ desk: deskClean, cadence: 'daily', owner: 'owner-1', now });
+  const finishedClean = STATE.finishRun({
+    desk: deskClean,
+    run: begunClean.run,
+    period: { start: now, end: now2, uncovered: { start: now, end: now2 } },
+  });
+  assert.equal(finishedClean.completed, true, 'ordinary finishRun with uncovered completes');
+  assert.equal(
+    STATE.readRecords({ desk: deskClean }).filter((record) => record.kind === 'gap_record').length,
+    1,
+    'an ordinary uncovered period records one gap',
+  );
+});
+
+test('blockCadence validates reason and ordinary string reasons still record the gap (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'block-reason') });
+  const begun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now });
+  const lockBefore = fs.readFileSync(desk.paths.lock, 'utf8');
+  for (const [label, badReason] of [
+    ['object', { x: 1 }],
+    ['Date', new Date(0)],
+    ['long canary string', long],
+  ]) {
+    boundedType(`blockCadence reason ${label}`, () =>
+      STATE.blockCadence({ desk, run: begun.run, cadence: 'weekly', now: now2, reason: badReason }),
+    );
+    assert.equal(
+      STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record').length,
+      0,
+      `no gap written after reason ${label}`,
+    );
+    assert.equal(fs.readFileSync(desk.paths.lock, 'utf8'), lockBefore, `lock unchanged after reason ${label}`);
+  }
+
+  const deskOk = STATE.openDesk({ recordsDir: path.join(root, 'block-reason-ok') });
+  const begunOk = STATE.beginRun({ desk: deskOk, cadence: 'weekly', owner: 'reader', now });
+  const blocked = STATE.blockCadence({
+    desk: deskOk,
+    run: begunOk.run,
+    cadence: 'weekly',
+    now: now2,
+    reason: 'reader account missing',
+  });
+  assert.equal(blocked.blocked, true, 'ordinary string reason blocks and records the gap');
+  assert.equal(blocked.missing, 'reader account');
+});
+
+test('expectation content rejects invalid publishedAt while valid content appends (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'expectation-published') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  assert.throws(
+    () =>
+      STATE.writeRecord({
+        desk,
+        record: {
+          id: 'ex-bad-pub',
+          kind: 'expectation',
+          state: 'recorded',
+          createdAt: now,
+          content: {
+            holder: 'informed',
+            basis: 'consensus',
+            asOf: now,
+            recorded: now2,
+            expected: 'unchanged',
+            publishedAt: 'bad',
+            evidence: { publishedAt: 'bad' },
+          },
+        },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'invalid expectation publishedAt throws TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, 'message bounded');
+      assert.ok(!message.includes(canary), 'canary absent');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      return true;
+    },
+  );
+  assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, 'records.jsonl unchanged after invalid expectation publishedAt');
+  const valid = STATE.writeRecord({
+    desk,
+    record: {
+      id: 'ex-valid',
+      kind: 'expectation',
+      state: 'recorded',
+      createdAt: now,
+      content: {
+        holder: 'informed',
+        basis: 'consensus',
+        asOf: now,
+        recorded: now2,
+        expected: 'unchanged',
+        publishedAt: now,
+        evidence: { publishedAt: now },
+      },
+    },
+  });
+  assert.ok(valid.id === 'ex-valid', 'valid expectation content appends');
+});
