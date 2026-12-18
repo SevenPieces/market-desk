@@ -111,15 +111,16 @@ function calibrationReview({ calibration, yearKey }) {
   const settledState = (entry) => entry.state === undefined || entry.state === 'settled';
   const systemEntries = (Array.isArray(input.systemExpectations) ? input.systemExpectations : [])
     .filter((entry) => isObject(entry))
-    .map((entry) =>
-      Object.freeze({
+    .map((entry) => {
+      const expectedValue = entry.expected ?? entry.expectation ?? null;
+      return Object.freeze({
         id: entry.id,
         holder: 'system',
         proposition: entry.proposition ?? null,
         basis: entry.basis ?? null,
         asOf: entry.asOf ?? null,
         recorded: entry.recordedAt ?? entry.recorded ?? null,
-        expected: entry.expected ?? null,
+        expected: expectedValue,
         outcome: entry.outcome ?? null,
         compared:
           settledState(entry) && entry.outcome !== null && entry.outcome !== undefined,
@@ -127,14 +128,17 @@ function calibrationReview({ calibration, yearKey }) {
           settledState(entry) &&
           entry.outcome !== null &&
           entry.outcome !== undefined &&
-          entry.outcome === entry.expected,
+          entry.outcome === expectedValue,
         scored: false,
-      }),
-    );
+      });
+    });
   const readerEntries = (Array.isArray(input.readerClaims) ? input.readerClaims : [])
     .filter((entry) => isObject(entry))
-    .map((entry) =>
-      Object.freeze({
+    .map((entry) => {
+      const expectedValue = entry.expected ?? entry.expectation ?? null;
+      const outcome = entry.outcome ?? null;
+      const hasExpected = expectedValue !== null;
+      return Object.freeze({
         id: entry.id,
         holder: 'reader',
         proposition: entry.proposition ?? null,
@@ -142,12 +146,19 @@ function calibrationReview({ calibration, yearKey }) {
         basis: entry.basis ?? null,
         asOf: entry.asOf ?? null,
         recorded: entry.recordedAt ?? entry.recorded ?? null,
-        outcome: entry.outcome ?? null,
-        compared: settledState(entry) && typeof entry.outcome === 'boolean',
-        matched: settledState(entry) && typeof entry.outcome === 'boolean' && entry.outcome === true,
-        scored: settledState(entry) && typeof entry.outcome === 'boolean',
-      }),
-    );
+        expected: expectedValue,
+        outcome,
+        compared: hasExpected
+          ? settledState(entry) && outcome !== null && outcome !== undefined
+          : settledState(entry) && typeof outcome === 'boolean',
+        matched: hasExpected
+          ? settledState(entry) && outcome !== null && outcome !== undefined && outcome === expectedValue
+          : settledState(entry) && typeof outcome === 'boolean' && outcome === true,
+        scored: hasExpected
+          ? settledState(entry)
+          : settledState(entry) && typeof outcome === 'boolean',
+      });
+    });
   const systemMatched = systemEntries.filter((entry) => entry.matched).length;
   const readerMatched = readerEntries.filter((entry) => entry.matched).length;
   const systemCompared = systemEntries.filter((entry) => entry.compared).length;

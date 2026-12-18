@@ -3898,3 +3898,61 @@ test('expectation expected must be a non-empty string in content and direct form
   STATE.writeRecord({ desk, record: { id: 'ex-d-valid', kind: 'expectation', state: 'recorded', createdAt: now, ...base, expected: '3.1 per cent' } });
   assert.equal(STATE.readRecords({ desk }).length, 3, 'valid expected strings append in content and direct forms');
 });
+
+test('expectation field on expectation records must be a non-empty string and expected invalid still fails (ADV25-1c)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'expectation-field-type') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const base = { holder: 'informed', basis: 'consensus', asOf: now, recorded: now2, evidence: { publishedAt: now } };
+  for (const [label, bad] of [
+    ['object', {}],
+    ['empty string', ''],
+    ['whitespace', '   '],
+    ['number', 42],
+  ]) {
+    boundedType(`writeRecord content expectation ${label}`, () =>
+      STATE.writeRecord({
+        desk,
+        record: { id: `ex-c-exp-${label.replace(/\s+/g, '-')}`, kind: 'expectation', state: 'recorded', createdAt: now, content: { ...base, expected: '3.1 per cent', expectation: bad } },
+      }),
+    );
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after content expectation ${label}`);
+    boundedType(`writeRecord direct expectation ${label}`, () =>
+      STATE.writeRecord({
+        desk,
+        record: { id: `ex-d-exp-${label.replace(/\s+/g, '-')}`, kind: 'expectation', state: 'recorded', createdAt: now, ...base, expected: '3.1 per cent', expectation: bad },
+      }),
+    );
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after direct expectation ${label}`);
+  }
+  for (const [label, record] of [
+    ['content valid expectation', { id: 'ex-c-exp-ok', kind: 'expectation', state: 'recorded', createdAt: now, content: { ...base, expectation: '3.1 per cent' } }],
+    ['direct valid expectation', { id: 'ex-d-exp-ok', kind: 'expectation', state: 'recorded', createdAt: now, ...base, expectation: '3.1 per cent' }],
+    ['both valid', { id: 'ex-both-ok', kind: 'expectation', state: 'recorded', createdAt: now, content: { ...base, expected: '3.2 per cent', expectation: '3.1 per cent' } }],
+  ]) {
+    assert.doesNotThrow(() => STATE.writeRecord({ desk, record }), `${label}: appends`);
+  }
+  assert.equal(STATE.readRecords({ desk }).length, 4, 'valid expectation/expected combinations append');
+  boundedType('expected invalid + expectation valid', () =>
+    STATE.writeRecord({
+      desk,
+      record: { id: 'ex-exp-expected-bad', kind: 'expectation', state: 'recorded', createdAt: now, content: { ...base, expected: 42, expectation: '3.1 per cent' } },
+    }),
+  );
+  assert.equal(STATE.readRecords({ desk }).length, 4, 'invalid expected still refused');
+});

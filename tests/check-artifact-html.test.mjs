@@ -2143,3 +2143,67 @@ test('quarterly expectations accept expectation-only input and prefer expected w
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('yearly system expectations accept expectation-only input and render through both gates (ADV25-1c)', () => {
+  const asOf = '2026-01-05T09:00:00+08:00';
+  const recorded = '2026-01-02T09:00:00+08:00';
+  const build = (fields) =>
+    buildYearlyArtifact({
+      date: DATE,
+      year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+      recordedAt: `${DATE}T09:00:00+08:00`,
+      letter: {
+        text: 'Dear self, this year taught me to write the channel before the conclusion.',
+        nextYearFocus: 'Trace how a credit impulse reaches China property prices.',
+      },
+      calibration: {
+        systemExpectations: [
+          {
+            id: 'sys-1',
+            proposition: 'US CPI stays above 3 per cent through the third quarter.',
+            basis: 'Recorded monthly CPI observations and the scheduled release calendar.',
+            asOf,
+            recorded,
+            outcome: 'above 3 per cent',
+            ...fields,
+          },
+        ],
+        readerClaims: [],
+      },
+    });
+  const expectationOnly = build({ expectation: 'above 3 per cent' });
+  const entry = expectationOnly.sections['Annual calibration review'].systemExpectations.entries[0];
+  assert.equal(entry.expected, 'above 3 per cent', 'expectation-only yearly input maps expected');
+  assert.equal(entry.matched, true, 'matched is computed from the mapped expected value');
+  const expectedOnly = build({ expected: 'above 3 per cent' });
+  assert.equal(
+    expectedOnly.sections['Annual calibration review'].systemExpectations.entries[0].expected,
+    'above 3 per cent',
+    'expected-only control unchanged',
+  );
+  const both = build({ expected: 'below 2 per cent', expectation: 'above 3 per cent' });
+  assert.equal(
+    both.sections['Annual calibration review'].systemExpectations.entries[0].expected,
+    'below 2 per cent',
+    'expected wins when both are present',
+  );
+
+  const rendered = renderArtifact(expectationOnly);
+  assert.match(rendered.markdown, /System expectation — holder: the system/, 'full system expectation line renders');
+  assert.match(rendered.markdown, /expected: above 3 per cent/, 'the expected value renders in Markdown');
+  assert.match(rendered.html, /above 3 per cent/, 'the expected value renders in HTML');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-yearly-expectation-'));
+  try {
+    const mdFile = path.join(dir, `${DATE}-yearly.md`);
+    const htmlFile = path.join(dir, `${DATE}-yearly.html`);
+    fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+    fs.writeFileSync(htmlFile, rendered.html, 'utf8');
+    assertPass(
+      spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      'yearly expectation-only Markdown gate',
+    );
+    assertPass(runGate([htmlFile]), 'yearly expectation-only HTML gate');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

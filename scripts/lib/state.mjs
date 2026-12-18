@@ -1157,13 +1157,15 @@ function validExpectationRecorded(source) {
   return any;
 }
 
-/** Validate optional expectation expected content when present/non-null. */
+/** Validate optional expectation expected/expectation content when present/non-null. */
 function validateOptionalExpectationExpected(source) {
-  if (!Object.prototype.hasOwnProperty.call(source, 'expected')) return;
-  const value = source.expected;
-  if (value === undefined || value === null) return;
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new TypeError('writeRecord: invalid record');
+  for (const field of ['expected', 'expectation']) {
+    if (!Object.prototype.hasOwnProperty.call(source, field)) continue;
+    const value = source[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      throw new TypeError('writeRecord: invalid record');
+    }
   }
 }
 
