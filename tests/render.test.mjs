@@ -2154,3 +2154,54 @@ test('an over-limit render cadence is bounded with a length placeholder (ADV20-1
     },
   );
 });
+
+test('daily carry.count validation bounds long or hostile values and keeps the cap message (ADV28-1 remaining)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(5000 - canary.length)}`;
+  const base = makeArtifact();
+  const artifactFor = (count) => ({ ...base, carry: { count, items: [], deferred: 0 } });
+  assert.throws(
+    () => renderArtifact(artifactFor(long)),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'long carry.count throws TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'canary absent');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      assert.ok(message.includes('[value of 5000 chars]'), `length placeholder (${message})`);
+      return true;
+    },
+  );
+  assert.throws(
+    () => renderArtifact(artifactFor({ toString: () => long })),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'hostile carry.count throws TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'canary absent');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      assert.match(message, /\{\}|\[unprintable\]/, `bounded object representation (${message})`);
+      return true;
+    },
+  );
+  assert.throws(
+    () => renderArtifact(artifactFor({ toJSON() { throw new Error(long); }, toString: () => long })),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'unprintable carry.count throws TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), 'canary absent');
+      assert.ok(!/A{64}/.test(message), 'no long payload run');
+      assert.ok(message.includes('[unprintable]'), `unprintable placeholder (${message})`);
+      return true;
+    },
+  );
+  assert.throws(
+    () => renderArtifact(artifactFor(6)),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'carry.count 6 throws TypeError');
+      assert.match(String(error.message), /daily carry queue is capped at five, saw 6/, 'cap message unchanged');
+      return true;
+    },
+  );
+});

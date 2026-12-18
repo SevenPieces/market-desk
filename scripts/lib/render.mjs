@@ -2562,7 +2562,7 @@ export function renderArtifact(artifact = {}) {
   }
   const carryCount = artifact.carry?.count ?? 0;
   if (!Number.isInteger(carryCount) || carryCount < 0 || carryCount > 5) {
-    throw new TypeError(`daily carry queue is capped at five, saw ${safeString(carryCount)}`);
+    throw new TypeError(`daily carry queue is capped at five, saw ${boundedValue(carryCount)}`);
   }
   if (Array.isArray(artifact.carry?.items) && artifact.carry.items.length > 5) {
     throw new TypeError(`daily carry queue is capped at five, saw ${artifact.carry.items.length} items`);
