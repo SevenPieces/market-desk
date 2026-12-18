@@ -38,9 +38,12 @@
  *   - demonstration is two successful explanations on separate days, a
  *     prior-knowledge pass or the first-run diagnostic; every demonstrated
  *     concept is re-checked exactly once at the next quarterly review; the
- *     re-check gates the next concept only on the two-explanation route; a
- *     failed re-check reopens the concept and schedules a retry without
- *     revoking demonstrated dependants (FR-19);
+ *     re-check result records the demonstration route and whether that route
+ *     gates the unlocking of the next concept; a failed re-check reopens the
+ *     concept on every route and schedules a retry without revoking
+ *     demonstrated dependants, and a reopened concept no longer counts as
+ *     demonstrated so a dependent cannot be admitted until it is demonstrated
+ *     again (FR-19);
  *   - the diagnostic covers the first six mechanisms, stops when each tested
  *     concept has two correct answers or one wrong answer, re-places without
  *     admitting concepts, and is offered on the first run and after more than
@@ -257,10 +260,24 @@ test('the demonstration routes and the quarterly re-check are stated', () => {
   has(document, /prior[- ]knowledge/i, 'a prior-knowledge route');
   has(document, /first[- ]run\s+diagnostic/i, 'the first-run diagnostic route');
   hasSentence(document, [/once/i, /quarterly\s+review/i], 'exactly once at the next quarterly review');
-  hasSentence(document, [/two[- ]explanation/i, /(gate|unlock)/i, /next\s+concept/i], 'the two-explanation route gates the next concept');
+  hasSentence(
+    document,
+    [/quarterly\s+re-?check\s+result/i, /(gate|unlock)/i, /next\s+concept/i],
+    'the re-check result records the route that gates the unlocking of the next concept',
+  );
   hasSentence(document, [/failed\s+re-?check/i, /(re-?open|reopens)/i], 'a failed re-check reopens the concept');
+  hasSentence(
+    document,
+    [/failed\s+re-?check/i, /(re-?open|reopens)/i, /every\s+route/i],
+    'a failed re-check reopens the concept on every route',
+  );
   hasSentence(document, [/failed\s+re-?check|re-?check/i, /retry/i], 'a failed re-check schedules a retry');
   hasSentence(document, [/dependants?|dependents?/i, /(not|without|never)/i, /revok/i], 'demonstrated dependants are not revoked');
+  hasSentence(
+    document,
+    [/reopened\s+concept/i, /no\s+longer/i, /demonstrated/i, /cannot\s+be\s+admitted/i],
+    'a reopened concept no longer counts as demonstrated and blocks dependent admission',
+  );
 });
 
 test('the deferral rules are stated', () => {
