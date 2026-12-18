@@ -4257,3 +4257,74 @@ test('StateCorruptionError bounds short newline runs and keeps standard path/det
   const rawShort = String(new STATE.StateCorruptionError('/tmp/x', 'short detail').message);
   assert.match(rawShort, /short detail/, 'short detail stays raw');
 });
+
+test('StateCorruptionError bounds 63-char terminator paths and keeps detail spacing (ADV33-1)', () => {
+  const assertSafe = (label, message) => {
+    assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+    assert.ok(!/[\r\n\u2028\u2029]/.test(message), `${label}: single-line, no raw terminators`);
+    assert.ok(!/([\s\S])\1{63,}/.test(message), `${label}: no 64-char run of any character`);
+  };
+  for (const [label, pathValue] of [
+    ['63 newlines', '\n'.repeat(63)],
+    ['63 spaces', ' '.repeat(63)],
+    ['63 CRLF', '\r\n'.repeat(63)],
+    ['63 line separators', '\u2028'.repeat(63)],
+    ['63 paragraph separators', '\u2029'.repeat(63)],
+  ]) {
+    const message = String(new STATE.StateCorruptionError(pathValue, 'x').message);
+    assertSafe(label, message);
+    assert.ok(message.includes(' (x)'), `${label}: space before parenthesised detail (${message})`);
+    const shortMessage = String(new STATE.StateCorruptionError(pathValue, 'short detail').message);
+    assertSafe(`${label} short detail`, shortMessage);
+    assert.ok(shortMessage.includes(' (short detail)'), `${label}: space before short detail`);
+    const bareMessage = String(new STATE.StateCorruptionError(pathValue).message);
+    assertSafe(`${label} no detail`, bareMessage);
+    assert.ok(!bareMessage.includes('(') && !bareMessage.includes(')'), `${label}: no parentheses without detail`);
+  }
+
+  const newlineRunMessage = String(new STATE.StateCorruptionError('\n'.repeat(63), 'x').message);
+  assert.match(newlineRunMessage, /\[?63 chars\]?/, `placeholder counts 63 chars (${newlineRunMessage})`);
+  assert.doesNotMatch(newlineRunMessage, /64 chars/, 'placeholder does not count the separator as 64');
+  const spaceRunMessage = String(new STATE.StateCorruptionError(' '.repeat(63), 'x').message);
+  assert.match(spaceRunMessage, /\[?63 chars\]?/, `space placeholder counts 63 chars (${spaceRunMessage})`);
+  assert.doesNotMatch(spaceRunMessage, /64 chars/, 'space placeholder does not count the separator as 64');
+
+  const trailingPath = `/tmp/${'\n'.repeat(63)}x`;
+  const trailingMessage = String(new STATE.StateCorruptionError(trailingPath, 'x').message);
+  assertSafe('trailing path', trailingMessage);
+  assert.ok(trailingMessage.includes(`/tmp/${' '.repeat(63)}x`), `trailing path unchanged with 63 spaces (${trailingMessage})`);
+  assert.ok(trailingMessage.endsWith('x (x)'), `trailing path ends with x (x) (${trailingMessage})`);
+
+  assert.equal(
+    new STATE.StateCorruptionError('/tmp/desk/completion-markers.json').message,
+    'corrupt persisted state: /tmp/desk/completion-markers.json',
+    'standard no-detail message exact',
+  );
+  assert.equal(
+    new STATE.StateCorruptionError('/tmp/desk/completion-markers.json', 'short detail').message,
+    'corrupt persisted state: /tmp/desk/completion-markers.json (short detail)',
+    'standard short-detail message exact',
+  );
+});
+
+test('StateCorruptionError bounds CRLF and mixed terminator details by character count (ADV33-2)', () => {
+  const assertSafe = (label, message) => {
+    assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+    assert.ok(!/[\r\n\u2028\u2029]/.test(message), `${label}: no raw terminators`);
+    assert.ok(!/([\s\S])\1{63,}/.test(message), `${label}: no 64-char run of any character`);
+  };
+  for (const [label, detail, placeholder] of [
+    ['CRLF x120', '\r\n'.repeat(120), '[value of 240 chars]'],
+    ['CRLF x63', '\r\n'.repeat(63), '[value of 126 chars]'],
+    ['aCRLF x63', 'a\r\n'.repeat(63), '[value of 189 chars]'],
+    ['LF x120', '\n'.repeat(120), '[value of 120 chars]'],
+    ['A x120', 'A'.repeat(120), '[value of 120 chars]'],
+  ]) {
+    const message = String(new STATE.StateCorruptionError('/tmp/x', detail).message);
+    assertSafe(label, message);
+    assert.ok(message.includes(placeholder), `${label}: includes ${placeholder} (${message})`);
+  }
+  const rawSpaces = String(new STATE.StateCorruptionError('/tmp/x', '\r\n'.repeat(60)).message);
+  assertSafe('CRLF x60 raw', rawSpaces);
+  assert.ok(rawSpaces.includes(' '.repeat(60)), `CRLF x60 keeps 60 raw spaces (${rawSpaces})`);
+});

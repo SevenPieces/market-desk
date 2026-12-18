@@ -82,11 +82,17 @@ const CADENCE_KEYS = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'];
  */
 export class StateCorruptionError extends Error {
   constructor(file, detail, cause) {
-    const pathLabel = diagnosticPath(file);
+    const collapseRuns = (value) =>
+      value.replace(/([\s\S])\1{63,}/g, (run, ch) => `${ch.repeat(8)}...[${run.length} chars]`);
+    let pathLabel = collapseRuns(diagnosticPath(file));
+    const leadingSpaceRun = pathLabel.match(/^ +/);
+    if (leadingSpaceRun !== null && leadingSpaceRun[0].length >= 63) {
+      pathLabel = `${' '.repeat(8)}...[${leadingSpaceRun[0].length} chars]${pathLabel.slice(leadingSpaceRun[0].length)}`;
+    }
     const messageDetail = detail ? diagnosticDetail(detail) : '';
     const separator = messageDetail && !pathLabel.endsWith(' ') ? ' ' : '';
     let message = `corrupt persisted state: ${pathLabel}${messageDetail ? `${separator}(${messageDetail})` : ''}`;
-    message = message.replace(/([\s\S])\1{63,}/g, (run, ch) => `${ch.repeat(8)}...[${run.length} chars]`);
+    message = collapseRuns(message);
     if (message.length > 300) message = `${message.slice(0, 297)}...`;
     super(message);
     this.name = 'StateCorruptionError';
@@ -151,8 +157,8 @@ function diagnosticDetail(detail) {
   if (typeof detail !== 'string') return '[unprintable]';
   if (detail.length === 0) return '';
   const clean = sanitizeLineTerminators(detail);
-  if (clean.length > 120 || /([\s\S])\1{63,}/.test(clean)) {
-    return `[value of ${clean.length} chars]`;
+  if (detail.length > 120 || /([\s\S])\1{63,}/.test(clean)) {
+    return `[value of ${detail.length} chars]`;
   }
   return clean;
 }
