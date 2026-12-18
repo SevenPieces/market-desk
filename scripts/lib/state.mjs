@@ -84,11 +84,13 @@ export class StateCorruptionError extends Error {
   constructor(file, detail, cause) {
     const collapseRuns = (value) =>
       value.replace(/([\s\S])\1{63,}/g, (run, ch) => `${ch.repeat(8)}...[${run.length} chars]`);
-    let pathLabel = collapseRuns(diagnosticPath(file));
+    let pathLabel = diagnosticPath(file);
     const leadingSpaceRun = pathLabel.match(/^ +/);
     if (leadingSpaceRun !== null && leadingSpaceRun[0].length >= 63) {
-      pathLabel = `${' '.repeat(8)}...[${leadingSpaceRun[0].length} chars]${pathLabel.slice(leadingSpaceRun[0].length)}`;
+      const originalCount = originalLeadingSpaceCharCount(file, leadingSpaceRun[0].length);
+      pathLabel = `${' '.repeat(8)}...[${originalCount} chars]${pathLabel.slice(leadingSpaceRun[0].length)}`;
     }
+    pathLabel = collapseRuns(pathLabel);
     const messageDetail = detail ? diagnosticDetail(detail) : '';
     const separator = messageDetail && !pathLabel.endsWith(' ') ? ' ' : '';
     let message = `corrupt persisted state: ${pathLabel}${messageDetail ? `${separator}(${messageDetail})` : ''}`;
@@ -150,6 +152,28 @@ function diagnosticPath(file) {
     }
   }
   return display;
+}
+
+/** Count original leading characters whose sanitized form is the leading space run. */
+function originalLeadingSpaceCharCount(file, sanitizedRunLength) {
+  if (typeof file !== 'string' || sanitizedRunLength <= 0) return sanitizedRunLength;
+  const tokens = file.match(/\r\n?|\n|\u2028|\u2029|[^\r\n\u2028\u2029]/g) ?? [];
+  let count = 0;
+  let spaces = 0;
+  for (const token of tokens) {
+    if (spaces >= sanitizedRunLength) break;
+    const isSpaceToken =
+      token === ' ' ||
+      token === '\r\n' ||
+      token === '\r' ||
+      token === '\n' ||
+      token === '\u2028' ||
+      token === '\u2029';
+    if (!isSpaceToken) break;
+    count += token.length;
+    spaces += 1;
+  }
+  return count > 0 ? count : sanitizedRunLength;
 }
 
 /** Bound a diagnostic detail so no state error message can grow unbounded. */

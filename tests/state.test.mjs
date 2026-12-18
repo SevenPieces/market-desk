@@ -4328,3 +4328,51 @@ test('StateCorruptionError bounds CRLF and mixed terminator details by character
   assertSafe('CRLF x60 raw', rawSpaces);
   assert.ok(rawSpaces.includes(' '.repeat(60)), `CRLF x60 keeps 60 raw spaces (${rawSpaces})`);
 });
+
+test('StateCorruptionError counts original path runs for CRLF and terminator paths (ADV33-1b)', () => {
+  const assertSafe = (label, message) => {
+    assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+    assert.ok(!/[\r\n\u2028\u2029]/.test(message), `${label}: single-line`);
+    assert.ok(!/([\s\S])\1{63,}/.test(message), `${label}: no 64-char run`);
+  };
+  const crlfRun = String(new STATE.StateCorruptionError('\r\n'.repeat(63), 'x').message);
+  assertSafe('CRLF run', crlfRun);
+  assert.ok(crlfRun.includes(' (x)'), `CRLF run space before (x) (${crlfRun})`);
+  assert.ok(crlfRun.includes('[126 chars]'), `CRLF run counts original 126 chars (${crlfRun})`);
+
+  const crlfSuffix = String(new STATE.StateCorruptionError(`${'\r\n'.repeat(63)}x`, 'x').message);
+  assertSafe('CRLF run + x', crlfSuffix);
+  assert.ok(crlfSuffix.includes('[126 chars]x (x)'), `CRLF run + x renders [126 chars]x (x) (${crlfSuffix})`);
+
+  const crlfBare = String(new STATE.StateCorruptionError('\r\n'.repeat(63)).message);
+  assertSafe('CRLF run no detail', crlfBare);
+  assert.ok(crlfBare.includes('[126 chars]'), `CRLF no-detail counts 126 chars (${crlfBare})`);
+  assert.ok(!crlfBare.includes('(') && !crlfBare.includes(')'), 'CRLF no-detail has no parentheses');
+
+  for (const [label, pathValue] of [
+    ['newline', '\n'.repeat(63)],
+    ['space', ' '.repeat(63)],
+    ['line separator', '\u2028'.repeat(63)],
+    ['paragraph separator', '\u2029'.repeat(63)],
+  ]) {
+    const message = String(new STATE.StateCorruptionError(pathValue, 'x').message);
+    assertSafe(label, message);
+    assert.ok(message.includes('[63 chars]'), `${label}: placeholder [63 chars] (${message})`);
+    assert.ok(message.includes(' (x)'), `${label}: space before (x)`);
+  }
+
+  const crlfDetail = String(new STATE.StateCorruptionError('/tmp/x', '\r\n'.repeat(120)).message);
+  assertSafe('CRLF detail', crlfDetail);
+  assert.ok(crlfDetail.includes('[value of 240 chars]'), `CRLF detail counts 240 chars (${crlfDetail})`);
+
+  assert.equal(
+    new STATE.StateCorruptionError('/tmp/desk/completion-markers.json').message,
+    'corrupt persisted state: /tmp/desk/completion-markers.json',
+    'standard no-detail message exact',
+  );
+  assert.equal(
+    new STATE.StateCorruptionError('/tmp/desk/completion-markers.json', 'short detail').message,
+    'corrupt persisted state: /tmp/desk/completion-markers.json (short detail)',
+    'standard short-detail message exact',
+  );
+});
