@@ -417,6 +417,53 @@ function recoverStaleLock({ desk, cadence } = {}) {
 }
 
 /**
+ * Require the run to own the live lock when a lock file exists. Corrupt lock
+ * files surface as bounded StateCorruptionError; a run that does not own the
+ * lock (token/id mismatch or cadence mismatch) is refused with a bounded
+ * TypeError and nothing is written or released. No lock file (the run already
+ * released it, e.g. after blockCadence) keeps the pre-existing behaviour.
+ */
+function assertRunOwnsLiveLock(desk, run, cadence, where, { requireTokenWhenNoLock = false } = {}) {
+  const lockPath = desk.paths.lock;
+  if (!fs.existsSync(lockPath)) {
+    if (requireTokenWhenNoLock) {
+      let token;
+      try {
+        token = run.token;
+      } catch {
+        throw new TypeError(`${where}: invalid run`);
+      }
+      if (typeof token !== 'string' || token.trim().length === 0) {
+        throw new TypeError(`${where}: invalid run`);
+      }
+    }
+    return;
+  }
+  const held = readLockRecord(lockPath);
+  validateLockRecord(lockPath, held);
+  let token;
+  let id;
+  try {
+    token = run.token;
+    id = run.id;
+  } catch {
+    throw new TypeError(`${where}: invalid run`);
+  }
+  let owned = false;
+  if (token !== undefined && token !== null) {
+    owned = typeof token === 'string' && token.trim().length > 0 && held.token === token;
+  } else if (id !== undefined && id !== null) {
+    owned = typeof id === 'string' && id.trim().length > 0 && held.runId === id;
+  }
+  if (
+    !owned ||
+    (held.cadence !== null && held.cadence !== undefined && held.cadence !== cadence)
+  ) {
+    throw new TypeError(`${where}: run does not own the lock`);
+  }
+}
+
+/**
  * Begin a record-modifying run. The lock is taken for the whole run; a second
  * run while one is active is refused with no interleaved write. A lock left by
  * a run whose owner is no longer running is recovered first: the crashed run
@@ -738,9 +785,16 @@ export function finishRun({ desk, run, period } = {}) {
   } catch {
     throw new TypeError('finishRun: invalid run');
   }
-  if (typeof runToken !== 'string' || runToken.trim().length === 0) {
+  if (
+    runToken !== undefined &&
+    runToken !== null &&
+    (typeof runToken !== 'string' || runToken.trim().length === 0)
+  ) {
     throw new TypeError('finishRun: invalid run');
   }
+  assertRunOwnsLiveLock(desk, run, cadenceValue, 'finishRun', {
+    requireTokenWhenNoLock: true,
+  });
   // Validate any persisted run-state before marker/gap writes or release: a
   // corrupt state file must surface untouched rather than be half-rewritten.
   {
@@ -777,12 +831,18 @@ export function finishRun({ desk, run, period } = {}) {
     // Completing the cadence closes any open missing-reader-input gap for it:
     // the reader supplied the text, so a closed gap record is appended
     // (ADV2-5). A later decline opens a new gap.
+    const closedGapIds = new Set(
+      existingRecords
+        .filter((record) => record.kind === 'gap_record' && typeof record.closes === 'string')
+        .map((record) => record.closes),
+    );
     const openMissingGaps = existingRecords.filter(
       (record) =>
         record.kind === 'gap_record' &&
         record.state === 'open' &&
         record.gap === 'missing_reader_input' &&
-        record.cadence === cadenceValue,
+        record.cadence === cadenceValue &&
+        !closedGapIds.has(record.id),
     );
     for (const gap of openMissingGaps) {
       writeRecord({
@@ -849,6 +909,7 @@ export function failRun({ desk, run, reason, stoppedAt } = {}) {
   if (typeof reason !== 'string') {
     throw new TypeError('failRun: invalid reason');
   }
+  assertRunOwnsLiveLock(desk, run, cadenceValue, 'failRun');
   const file = desk.paths.runState;
   try {
     const stored = assertStateObject(file, readJson(file, {}), 'run state');
@@ -969,6 +1030,8 @@ const RECORD_TIMESTAMP_FIELDS = Object.freeze([
   'publishedAt',
   'asOf',
   'recorded',
+  'fetchedAt',
+  'retrievedAt',
   'resolvedAt',
   'resolutionTime',
   'at',
@@ -1062,6 +1125,26 @@ function validateAmendmentsShape(amendments) {
   }
 }
 
+/** Validate expectation corrections when present: array of plain objects. */
+function validateCorrectionsShape(corrections) {
+  if (corrections === undefined) return;
+  if (!Array.isArray(corrections) || corrections.some((entry) => !isPlainObject(entry))) {
+    throw new TypeError('writeRecord: invalid record');
+  }
+}
+
+/** Validate holder/basis when present on a direct top-level expectation. */
+function validateOptionalExpectationText(source) {
+  for (const field of ['holder', 'basis']) {
+    if (!Object.prototype.hasOwnProperty.call(source, field)) continue;
+    const value = source[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      throw new TypeError('writeRecord: invalid record');
+    }
+  }
+}
+
 /** Validate timestamp-bearing fields and nested window objects without echoing payloads. */
 function validateRecordTimestamps(record) {
   for (const field of RECORD_TIMESTAMP_FIELDS) {
@@ -1122,6 +1205,25 @@ function validateRecordTimestamps(record) {
     validateEvidenceShape(record.evidence);
   }
   const recordKind = record.kind;
+  if (recordKind === 'expectation') {
+    const hasContent = Object.prototype.hasOwnProperty.call(record, 'content');
+    if (!hasContent) {
+      if (!isTimestamp(record.asOf) || !isTimestamp(record.recorded)) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      if (
+        !Object.prototype.hasOwnProperty.call(record, 'evidence') ||
+        record.evidence === undefined ||
+        record.evidence === null
+      ) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      validateOptionalExpectationText(record);
+    }
+    if (Object.prototype.hasOwnProperty.call(record, 'corrections')) {
+      validateCorrectionsShape(record.corrections);
+    }
+  }
   if (recordKind === 'model_revision') {
     const modelRevisionContent = record.content;
     if (
@@ -1134,12 +1236,28 @@ function validateRecordTimestamps(record) {
   }
   if (Object.prototype.hasOwnProperty.call(record, 'content')) {
     const content = record.content;
+    if (recordKind === 'expectation' && !isPlainObject(content)) {
+      throw new TypeError('writeRecord: invalid record');
+    }
     if (content !== undefined && content !== null) {
       if (!isPlainObject(content)) {
         throw new TypeError('writeRecord: invalid record');
       }
       if (recordKind === 'expectation') {
-        for (const field of ['asOf', 'recorded', 'createdAt', 'recordedAt', 'publishedAt', 'updatedAt', 'settledAt', 'resolvedAt', 'dueAt', 'fetchedAt']) {
+        if (
+          typeof content.holder !== 'string' ||
+          content.holder.trim().length === 0 ||
+          typeof content.basis !== 'string' ||
+          content.basis.trim().length === 0 ||
+          !isTimestamp(content.asOf) ||
+          !isTimestamp(content.recorded) ||
+          !Object.prototype.hasOwnProperty.call(content, 'evidence') ||
+          content.evidence === undefined ||
+          content.evidence === null
+        ) {
+          throw new TypeError('writeRecord: invalid record');
+        }
+        for (const field of ['asOf', 'recorded', 'createdAt', 'recordedAt', 'publishedAt', 'updatedAt', 'settledAt', 'resolvedAt', 'dueAt', 'fetchedAt', 'retrievedAt']) {
           if (
             Object.prototype.hasOwnProperty.call(content, field) &&
             content[field] !== undefined &&
@@ -1154,6 +1272,9 @@ function validateRecordTimestamps(record) {
         }
         if (Object.prototype.hasOwnProperty.call(content, 'amendments')) {
           validateAmendmentsShape(content.amendments);
+        }
+        if (Object.prototype.hasOwnProperty.call(content, 'corrections')) {
+          validateCorrectionsShape(content.corrections);
         }
       }
       if (Object.prototype.hasOwnProperty.call(content, 'pendingAdmission')) {
@@ -1269,7 +1390,11 @@ export function blockCadence({ desk, run = null, cadence, now, reason = null } =
     throw new TypeError('blockCadence: invalid run');
   }
   const heldLockPath = desk.paths.lock;
-  const heldLock = fs.existsSync(heldLockPath) ? readLockRecord(heldLockPath) : null;
+  let heldLock = null;
+  if (fs.existsSync(heldLockPath)) {
+    heldLock = readLockRecord(heldLockPath);
+    validateLockRecord(heldLockPath, heldLock);
+  }
   let ownsLock = false;
   try {
     if (heldLock !== null && heldLock.cadence === cadence) {

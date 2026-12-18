@@ -3313,3 +3313,219 @@ test('expectation content rejects invalid publishedAt while valid content append
   });
   assert.ok(valid.id === 'ex-valid', 'valid expectation content appends');
 });
+
+test('finishRun/failRun refuse wrong-cadence or fake runs and corruption while owned runs work (ADV23-1)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const boundedCorruption = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      assert.equal(error.name, 'StateCorruptionError', `${label}: StateCorruptionError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const recordsFile = (desk) => path.join(desk.paths.records, 'records.jsonl');
+  const lockBytes = (desk) => fs.readFileSync(desk.paths.lock, 'utf8');
+
+  // Weekly run holds lock; fake daily run refused; daily marker unchanged, weekly lock held, records unchanged.
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'wrong-cadence') });
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: now, uncovered: null });
+  const weekly = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: now2 });
+  assert.equal(weekly.acquired, true, 'weekly run holds the lock');
+  const lockBefore = lockBytes(desk);
+  const recordsBefore = fs.existsSync(recordsFile(desk)) ? fs.readFileSync(recordsFile(desk), 'utf8') : null;
+  boundedType('finishRun fake daily run with weekly lock', () =>
+    STATE.finishRun({
+      desk,
+      run: { cadence: 'daily', token: 'fake' },
+      period: { start: now, end: now2 },
+    }),
+  );
+  assert.equal(STATE.readCompletionMarkers({ desk }).daily, now, 'daily marker unchanged');
+  assert.equal(lockBytes(desk), lockBefore, 'weekly lock still held');
+  assert.equal(
+    fs.existsSync(recordsFile(desk)) ? fs.readFileSync(recordsFile(desk), 'utf8') : null,
+    recordsBefore,
+    'records unchanged',
+  );
+  const stateBefore = fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null;
+  boundedType('failRun fake daily run with weekly lock', () =>
+    STATE.failRun({
+      desk,
+      run: { cadence: 'daily', token: 'fake', id: 'fake-run', startedAt: now, stoppedAt: now2 },
+      reason: 'boom',
+    }),
+  );
+  assert.equal(
+    fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null,
+    stateBefore,
+    'run-state unchanged after fake failRun',
+  );
+  assert.equal(lockBytes(desk), lockBefore, 'weekly lock untouched after fake failRun');
+
+  // Token matching but cadence differs is refused.
+  const realWeeklyRun = weekly.run;
+  boundedType('finishRun weekly token with daily cadence', () =>
+    STATE.finishRun({
+      desk,
+      run: { ...realWeeklyRun, cadence: 'daily' },
+      period: { start: now, end: now2 },
+    }),
+  );
+  assert.equal(lockBytes(desk), lockBefore, 'lock untouched after mismatched-cadence finishRun');
+  boundedType('failRun weekly token with daily cadence', () =>
+    STATE.failRun({
+      desk,
+      run: { ...realWeeklyRun, cadence: 'daily' },
+      reason: 'boom',
+      stoppedAt: now2,
+    }),
+  );
+  assert.equal(
+    fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null,
+    stateBefore,
+    'run-state unchanged after mismatched-cadence failRun',
+  );
+
+  // Corrupt lock + finishRun -> bounded StateCorruptionError, state untouched.
+  const corruptLock = '{not json\n';
+  fs.writeFileSync(desk.paths.lock, corruptLock, 'utf8');
+  const markersBefore = fs.existsSync(desk.paths.markers) ? fs.readFileSync(desk.paths.markers, 'utf8') : null;
+  boundedCorruption('finishRun corrupt lock', () =>
+    STATE.finishRun({ desk, run: realWeeklyRun, period: { start: now, end: now2 } }),
+  );
+  assert.equal(fs.readFileSync(desk.paths.lock, 'utf8'), corruptLock, 'corrupt lock untouched');
+  assert.equal(
+    fs.existsSync(desk.paths.markers) ? fs.readFileSync(desk.paths.markers, 'utf8') : null,
+    markersBefore,
+    'markers untouched after corrupt lock',
+ );
+
+  // Controls: owned runs finishRun/failRun work; finishRun after blockCadence with no lock completes.
+  const deskF = STATE.openDesk({ recordsDir: path.join(root, 'owned-finish') });
+  const begunF = STATE.beginRun({ desk: deskF, cadence: 'daily', owner: 'reader', now });
+  assert.equal(STATE.finishRun({ desk: deskF, run: begunF.run, period: { start: now, end: now2 } }).completed, true, 'owned finishRun works');
+  const deskFail = STATE.openDesk({ recordsDir: path.join(root, 'owned-fail') });
+  const begunFail = STATE.beginRun({ desk: deskFail, cadence: 'daily', owner: 'reader', now });
+  assert.equal(STATE.failRun({ desk: deskFail, run: begunFail.run, reason: 'boom', stoppedAt: now2 }).failed, true, 'owned failRun works');
+  const deskBlocked = STATE.openDesk({ recordsDir: path.join(root, 'blocked-finish') });
+  const begunBlocked = STATE.beginRun({ desk: deskBlocked, cadence: 'monthly', owner: 'reader', now });
+  const blocked = STATE.blockCadence({ desk: deskBlocked, run: begunBlocked.run, cadence: 'monthly', now });
+  assert.equal(blocked.blocked, true, 'blockCadence opened a gap');
+  assert.equal(fs.existsSync(deskBlocked.paths.lock), false, 'blockCadence released the lock');
+  assert.equal(
+    STATE.finishRun({ desk: deskBlocked, run: begunBlocked.run, period: { start: now, end: now2 } }).completed,
+    true,
+    'finishRun after blockCadence with no lock still completes',
+  );
+});
+
+test('monthly block/finish cycles close each gap exactly once and repeat finish adds no duplicate (ADV23-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'monthly-cycles') });
+  const starts = [
+    '2026-10-01T12:00:00+08:00',
+    '2026-11-01T12:00:00+08:00',
+    '2026-12-01T12:00:00+08:00',
+  ];
+  const ends = [
+    '2026-10-02T12:00:00+08:00',
+    '2026-11-02T12:00:00+08:00',
+    '2026-12-02T12:00:00+08:00',
+  ];
+  const gaps = () => STATE.readRecords({ desk }).filter((record) => record.kind === 'gap_record');
+  const openGapIds = [];
+  for (let index = 0; index < 3; index += 1) {
+    const begun = STATE.beginRun({ desk, cadence: 'monthly', owner: 'reader', now: starts[index] });
+    assert.equal(begun.acquired, true, `cycle ${index}: monthly run acquires`);
+    const blocked = STATE.blockCadence({ desk, run: begun.run, cadence: 'monthly', now: starts[index] });
+    assert.equal(blocked.blocked, true, `cycle ${index}: blockCadence blocks`);
+    const openId = blocked.record.id;
+    openGapIds.push(openId);
+    const finished = STATE.finishRun({ desk, run: begun.run, period: { start: starts[index], end: ends[index] } });
+    assert.equal(finished.completed, true, `cycle ${index}: finishRun completes`);
+    const closedForId = gaps().filter((record) => record.state === 'closed' && record.closes === openId);
+    assert.equal(closedForId.length, 1, `cycle ${index}: gap ${openId} has exactly one closed record`);
+  }
+  for (const openId of openGapIds) {
+    assert.equal(
+      gaps().filter((record) => record.state === 'closed' && record.closes === openId).length,
+      1,
+      `gap ${openId} is closed exactly once across cycles`,
+    );
+  }
+  const beforeSecondFinish = gaps().length;
+  const begunExtra = STATE.beginRun({ desk, cadence: 'monthly', owner: 'reader', now: '2027-01-01T12:00:00+08:00' });
+  assert.equal(begunExtra.acquired, true, 'a later monthly run acquires');
+  const finishedAgain = STATE.finishRun({
+    desk,
+    run: begunExtra.run,
+    period: { start: '2027-01-01T12:00:00+08:00', end: '2027-01-02T12:00:00+08:00' },
+  });
+  assert.equal(finishedAgain.completed, true, 'a finish with no new block completes');
+  assert.equal(gaps().length, beforeSecondFinish, 'a finish with no new block adds no duplicate closed record');
+  for (const openId of openGapIds) {
+    assert.equal(
+      gaps().filter((record) => record.state === 'closed' && record.closes === openId).length,
+      1,
+      `gap ${openId} still closed exactly once after repeat finish`,
+    );
+  }
+});
+
+test('expectation record schema validates top-level timestamps and content fields (ADV23-3)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'expectation-schema') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const validContent = { holder: 'informed', basis: 'consensus', asOf: now, recorded: now2, expected: 'unchanged', evidence: { publishedAt: now } };
+  for (const [label, record] of [
+    ['top-level fetchedAt bad', { id: 'ex-fetched', kind: 'expectation', state: 'recorded', createdAt: now, fetchedAt: 'bad', content: validContent }],
+    ['top-level retrievedAt bad', { id: 'ex-retrieved', kind: 'expectation', state: 'recorded', createdAt: now, retrievedAt: 'bad', content: validContent }],
+    ['content retrievedAt bad', { id: 'ex-content-retrieved', kind: 'expectation', state: 'recorded', createdAt: now, content: { ...validContent, retrievedAt: 'bad' } }],
+    ['content missing fields', { id: 'ex-missing', kind: 'expectation', state: 'recorded', createdAt: now, content: { holder: 'reader', basis: 'x' } }],
+    ['content corrections not array', { id: 'ex-corrections', kind: 'expectation', state: 'recorded', createdAt: now, content: { ...validContent, corrections: 'not-array' } }],
+  ]) {
+    boundedType(`writeRecord ${label}`, () => STATE.writeRecord({ desk, record }));
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+  STATE.writeRecord({
+    desk,
+    record: { id: 'ex-valid', kind: 'expectation', state: 'recorded', createdAt: now, content: validContent },
+  });
+  STATE.writeRecord({
+    desk,
+    record: { id: 'ex-valid-corrections', kind: 'expectation', state: 'recorded', createdAt: now, content: { ...validContent, corrections: [] } },
+  });
+  assert.equal(STATE.readRecords({ desk }).length, 3, 'valid expectation content and corrections array append');
+});
