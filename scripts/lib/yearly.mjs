@@ -135,28 +135,41 @@ function calibrationReview({ calibration, yearKey }) {
   const readerEntries = (Array.isArray(input.readerClaims) ? input.readerClaims : [])
     .filter((entry) => isObject(entry))
     .map((entry) => {
+      const proposition = entry.proposition ?? null;
       const expectedValue = entry.expected ?? entry.expectation ?? null;
       const outcome = entry.outcome ?? null;
-      const hasExpected = expectedValue !== null;
+      const compared =
+        settledState(entry) &&
+        outcome !== null &&
+        outcome !== undefined &&
+        (Boolean(proposition) || expectedValue !== null);
+      let matched = false;
+      let scored = false;
+      if (compared) {
+        if (typeof outcome === 'boolean') {
+          matched = outcome === true;
+          scored = true;
+        } else if (expectedValue !== null) {
+          matched = String(outcome) === expectedValue;
+          scored = outcome !== null && outcome !== undefined;
+        } else {
+          matched = false;
+          scored = typeof outcome === 'boolean';
+        }
+      }
       return Object.freeze({
         id: entry.id,
         holder: 'reader',
-        proposition: entry.proposition ?? null,
+        proposition,
         confidence: entry.confidence ?? null,
         basis: entry.basis ?? null,
         asOf: entry.asOf ?? null,
         recorded: entry.recordedAt ?? entry.recorded ?? null,
         expected: expectedValue,
         outcome,
-        compared: hasExpected
-          ? settledState(entry) && outcome !== null && outcome !== undefined
-          : settledState(entry) && typeof outcome === 'boolean',
-        matched: hasExpected
-          ? settledState(entry) && outcome !== null && outcome !== undefined && outcome === expectedValue
-          : settledState(entry) && typeof outcome === 'boolean' && outcome === true,
-        scored: hasExpected
-          ? settledState(entry)
-          : settledState(entry) && typeof outcome === 'boolean',
+        compared,
+        matched,
+        scored,
       });
     });
   const systemMatched = systemEntries.filter((entry) => entry.matched).length;

@@ -2207,3 +2207,103 @@ test('yearly system expectations accept expectation-only input and render throug
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('yearly reader claims accept expectation aliases and string outcomes and render through both gates (ADV25-1d)', () => {
+  const asOf = '2026-01-05T09:00:00+08:00';
+  const recorded = '2026-01-02T09:00:00+08:00';
+  const buildClaim = (fields) =>
+    buildYearlyArtifact({
+      date: DATE,
+      year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+      recordedAt: `${DATE}T09:00:00+08:00`,
+      letter: {
+        text: 'Dear self, this year taught me to write the channel before the conclusion.',
+        nextYearFocus: 'Trace how a credit impulse reaches China property prices.',
+      },
+      calibration: {
+        systemExpectations: [],
+        readerClaims: [
+          {
+            id: 'claim-1',
+            proposition: 'US CPI stays above 3 per cent.',
+            confidence: 0.7,
+            basis: 'Recorded monthly CPI observations.',
+            asOf,
+            recorded,
+            ...fields,
+          },
+        ],
+      },
+    });
+  const entryFor = (fields) => {
+    const artifact = buildClaim(fields);
+    return {
+      artifact,
+      entry: artifact.sections['Annual calibration review'].readerClaims.entries[0],
+    };
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-yearly-reader-'));
+  const gateYearly = (artifact, label) => {
+    const rendered = renderArtifact(artifact);
+    const mdFile = path.join(dir, `${label.replace(/\s+/g, '-')}.md`);
+    const htmlFile = path.join(dir, `${label.replace(/\s+/g, '-')}.html`);
+    fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+    fs.writeFileSync(htmlFile, rendered.html, 'utf8');
+    assertPass(
+      spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      `${label}: Markdown gate`,
+    );
+    assertPass(runGate([htmlFile]), `${label}: HTML gate`);
+    return rendered;
+  };
+  try {
+    // 1. proposition + boolean outcome true, no expected alias.
+    const plain = entryFor({ outcome: true });
+    assert.equal(plain.entry.compared, true, 'plain claim compared');
+    assert.equal(plain.entry.matched, true, 'plain claim matched');
+    assert.equal(plain.entry.scored, true, 'plain claim scored');
+    gateYearly(plain.artifact, 'plain boolean true');
+
+    // 2. expectation 'paid' + proposition + boolean outcome true -> matched true, scored true, renders proposition.
+    const withExpectation = entryFor({ expectation: 'paid', proposition: 'US CPI stays above 3 per cent.', outcome: true });
+    assert.equal(withExpectation.entry.matched, true, 'expectation alias keeps boolean matched semantics');
+    assert.equal(withExpectation.entry.scored, true, 'expectation alias scored');
+    const renderedProposition = gateYearly(withExpectation.artifact, 'proposition+expectation');
+    assert.match(renderedProposition.markdown, /US CPI stays above 3 per cent\./, 'renders the proposition');
+
+    // 3. expectation 'paid' with no proposition + outcome true -> renders expected value, not an empty expected field.
+    const noProposition = entryFor({ proposition: undefined, expectation: 'paid', outcome: true });
+    const renderedPaid = gateYearly(noProposition.artifact, 'expectation only');
+    assert.match(renderedPaid.markdown, /paid/, 'renders the expected value');
+    assert.doesNotMatch(renderedPaid.markdown, /expected:\s*;/, 'no empty expected field');
+
+    // 4. expectation only, outcome omitted -> false/false/false.
+    const noOutcome = entryFor({ expectation: 'paid', outcome: undefined });
+    assert.equal(noOutcome.entry.compared, false, 'no outcome compared false');
+    assert.equal(noOutcome.entry.matched, false, 'no outcome matched false');
+    assert.equal(noOutcome.entry.scored, false, 'no outcome scored false');
+
+    // 5. expected string + matching string outcome -> matched true, scored true.
+    const stringMatch = entryFor({ expected: 'paid', outcome: 'paid' });
+    assert.equal(stringMatch.entry.matched, true, 'string outcome match');
+    assert.equal(stringMatch.entry.scored, true, 'string outcome scored');
+
+    // 6. expected string + non-matching string outcome -> matched false, scored true.
+    const stringMismatch = entryFor({ expected: 'paid', outcome: 'open' });
+    assert.equal(stringMismatch.entry.matched, false, 'string outcome mismatch');
+    assert.equal(stringMismatch.entry.scored, true, 'string outcome mismatch scored');
+
+    // 7. no expected alias, proposition + outcome false -> matched false, scored true.
+    const booleanFalse = entryFor({ outcome: false });
+    assert.equal(booleanFalse.entry.matched, false, 'boolean false matched false');
+    assert.equal(booleanFalse.entry.scored, true, 'boolean false scored true');
+
+    // 8. no expected alias, no outcome -> false/false/false.
+    const neither = entryFor({ outcome: undefined });
+    assert.equal(neither.entry.compared, false, 'no expected/no outcome compared false');
+    assert.equal(neither.entry.matched, false, 'no expected/no outcome matched false');
+    assert.equal(neither.entry.scored, false, 'no expected/no outcome scored false');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

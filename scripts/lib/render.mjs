@@ -1865,7 +1865,8 @@ function systemExpectationLine(entry) {
 }
 
 function readerExpectationLine(entry) {
-  return `Reader expectation — holder: the reader; basis: ${inlineText(entry.basis)}; as of: ${weeklyTimeText(entry.asOf)}; recorded: ${weeklyTimeText(entry.recorded)}; expected: ${inlineText(entry.proposition)}; confidence: ${inlineText(showValue(entry.confidence))}; outcome: ${inlineText(outcomeWord(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: yes.`;
+  const expectedText = entry.proposition ?? entry.expected ?? entry.expectation ?? '';
+  return `Reader expectation — holder: the reader; basis: ${inlineText(entry.basis)}; as of: ${weeklyTimeText(entry.asOf)}; recorded: ${weeklyTimeText(entry.recorded)}; expected: ${inlineText(expectedText)}; confidence: ${inlineText(showValue(entry.confidence))}; outcome: ${inlineText(outcomeWord(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: yes.`;
 }
 
 function expectationComparable(entry) {
