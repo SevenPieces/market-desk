@@ -84,7 +84,9 @@ export class StateCorruptionError extends Error {
   constructor(file, detail, cause) {
     const pathLabel = diagnosticPath(file);
     const messageDetail = detail ? diagnosticDetail(detail) : '';
-    let message = `corrupt persisted state: ${pathLabel}${messageDetail ? ` (${messageDetail})` : ''}`;
+    const separator = messageDetail && !pathLabel.endsWith(' ') ? ' ' : '';
+    let message = `corrupt persisted state: ${pathLabel}${messageDetail ? `${separator}(${messageDetail})` : ''}`;
+    message = message.replace(/([\s\S])\1{63,}/g, (run, ch) => `${ch.repeat(8)}...[${run.length} chars]`);
     if (message.length > 300) message = `${message.slice(0, 297)}...`;
     super(message);
     this.name = 'StateCorruptionError';

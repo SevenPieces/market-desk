@@ -4230,3 +4230,30 @@ test('StateCorruptionError sanitises line terminators in paths and details (ADV3
     'standard path message unchanged',
   );
 });
+
+test('StateCorruptionError bounds short newline runs and keeps standard path/detail controls (ADV30-1h)', () => {
+  const check = (label, message) => {
+    assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+    assert.ok(!/[\r\n\u2028\u2029]/.test(message), `${label}: no raw line terminators`);
+    assert.ok(!/([\s\S])\1{63,}/.test(message), `${label}: no 64-char run of any character`);
+  };
+  const pathRun = String(new STATE.StateCorruptionError(`/tmp/${'\n'.repeat(63)}`, 'x').message);
+  check('path with 63 newlines', pathRun);
+  const onlyRun = String(new STATE.StateCorruptionError('\n'.repeat(63), 'x').message);
+  check('path of 63 newlines only', onlyRun);
+
+  const standardWithDetail = new STATE.StateCorruptionError('/tmp/desk/completion-markers.json', 'short detail');
+  assert.equal(
+    standardWithDetail.message,
+    'corrupt persisted state: /tmp/desk/completion-markers.json (short detail)',
+    'standard path with short detail unchanged',
+  );
+  const standard = new STATE.StateCorruptionError('/tmp/desk/completion-markers.json');
+  assert.equal(
+    standard.message,
+    'corrupt persisted state: /tmp/desk/completion-markers.json',
+    'standard path without detail unchanged',
+  );
+  const rawShort = String(new STATE.StateCorruptionError('/tmp/x', 'short detail').message);
+  assert.match(rawShort, /short detail/, 'short detail stays raw');
+});
