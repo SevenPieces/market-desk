@@ -105,25 +105,32 @@ function isPlainObject(value) {
   return proto === Object.prototype || proto === null;
 }
 
-/** Bounded diagnostic path: keep normal short paths; bound long ones to …/basename. */
+/** Bounded diagnostic path: keep normal short paths; ellipsize long names/runs. */
 function diagnosticPath(file) {
-  let text;
-  try {
-    text = typeof file === 'string' ? file : boundedValue(file, 120);
-  } catch {
-    return '[unprintable]';
+  if (typeof file !== 'string') {
+    try {
+      return boundedValue(file, 40);
+    } catch {
+      return '[unprintable]';
+    }
   }
-  if (text.length <= 160) return text;
-  let base = '';
-  try {
-    base = path.basename(text);
-  } catch {
-    base = '';
+  const text = file;
+  const lastSlash = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
+  const base = lastSlash >= 0 ? text.slice(lastSlash + 1) : text;
+  const ellipsize = (value) => `${value.slice(0, 40)}...${value.slice(-40)}`;
+  const hasLongRun = (value) => /(.)\1{63,}/.test(value);
+  let display;
+  if (base.length > 120) {
+    display = `…/${ellipsize(base)}`;
+  } else if (text.length > 160) {
+    display = `…/${base}`;
+  } else {
+    display = text;
   }
-  if (base.length === 0) return `…/${boundedValue(text, 120)}`;
-  const boundedBase =
-    base.length <= 120 ? base : `${base.slice(0, 40)}...${base.slice(-40)}`;
-  return `…/${boundedBase}`;
+  if (hasLongRun(display)) {
+    display = `…/${ellipsize(base.length > 0 ? base : text)}`;
+  }
+  return display;
 }
 
 /** Bound a diagnostic detail so no state error message can grow unbounded. */

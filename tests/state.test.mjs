@@ -4060,3 +4060,45 @@ test('StateCorruptionError message formatting omits empty details and ellipsizes
     'standard basename path message unchanged',
   );
 });
+
+test('StateCorruptionError bounds long paths by ellipsized basename while keeping standard paths (ADV30-1d)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const boundedText = (label, errorMessage, max = 300) => {
+    assert.ok(errorMessage.length <= max, `${label}: message bounded (${errorMessage.length})`);
+    assert.ok(!/B{64}/.test(errorMessage), `${label}: no 64-char B run`);
+    assert.ok(!/A{64}/.test(errorMessage), `${label}: no 64-char A run`);
+    assert.ok(!/D{64}/.test(errorMessage), `${label}: no 64-char D run`);
+  };
+
+  const bPath = `/tmp/${'B'.repeat(121)}`;
+  const bMessage = String(new STATE.StateCorruptionError(bPath, 'x').message);
+  boundedText('long B path', bMessage);
+  assert.equal((bMessage.match(/B/g) ?? []).length, 80, 'keeps first and last 40 B characters');
+  assert.ok(bMessage.includes('B'.repeat(40)), 'contains a 40-char B fragment');
+  assert.match(bMessage, /\.\.\.|…/, 'long B path is ellipsized');
+
+  const canaryPath = `/tmp/${canary}${'A'.repeat(80)}`;
+  const canaryMessage = String(new STATE.StateCorruptionError(canaryPath, 'x').message);
+  boundedText('canary path', canaryMessage);
+  assert.ok((canaryMessage.split(canary).length - 1) <= 1, 'canary appears at most once in the bounded path');
+  assert.ok(!canaryMessage.includes('A'.repeat(64)), 'no long A run in canary path');
+
+  const objectPath = { x: `${canary}${'A'.repeat(80)}` };
+  const objectMessage = String(new STATE.StateCorruptionError(objectPath, 'x').message);
+  boundedText('object path', objectMessage);
+  assert.ok(!objectMessage.includes(canary), 'canary absent from object path message');
+  assert.match(objectMessage, /\{\}|\[unprintable\]|\[value of \d+ chars\]/, 'object path rendered as bounded placeholder/object');
+
+  const standard = new STATE.StateCorruptionError('/tmp/desk/completion-markers.json');
+  assert.equal(
+    standard.message,
+    'corrupt persisted state: /tmp/desk/completion-markers.json',
+    'standard short path unchanged',
+  );
+
+  const deepPath = `/${'D'.repeat(5000)}/completion-markers.json`;
+  const deepMessage = String(new STATE.StateCorruptionError(deepPath, 'x').message);
+  assert.ok(deepMessage.length <= 300, `deep path message bounded (${deepMessage.length})`);
+  assert.ok(!/D{64}/.test(deepMessage), 'deep path has no 64-char run');
+  assert.match(deepMessage, /(?:\.\.\.|…)\/completion-markers\.json/, 'deep path shows ellipsis + completion-markers.json');
+});
