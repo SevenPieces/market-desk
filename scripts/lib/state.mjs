@@ -29,9 +29,12 @@ function cadenceKey(value, where) {
 
 /** Read a run's cadence safely, mapping getter/throwing values to bounded TypeErrors. */
 function runCadenceKey(run, where) {
+  if (!isPlainObject(run)) {
+    throw new TypeError(`${where}: invalid run`);
+  }
   let value;
   try {
-    value = run === null || run === undefined ? undefined : run.cadence;
+    value = run.cadence;
   } catch {
     throw new TypeError(`${where}: invalid run cadence [unprintable]`);
   }
@@ -54,6 +57,11 @@ function lockErrorReason(error) {
     : 'lock could not be created';
 }
 
+
+/** A valid owner label: non-empty trimmed string of bounded length. */
+function isValidOwner(owner) {
+  return typeof owner === 'string' && owner.trim().length > 0 && owner.length <= 120;
+}
 
 /** The environment variable that overrides the records directory. */
 export const RECORDS_DIR_ENV = 'MARKET_DESK_RECORDS_DIR';
@@ -210,6 +218,9 @@ export function acquireLock({ desk, owner, now, cadence = null, runId = null } =
   if (!isTimestamp(now)) {
     throw new TypeError('acquireLock: invalid now');
   }
+  if (!isValidOwner(owner)) {
+    throw new TypeError('acquireLock: invalid owner');
+  }
   if (cadence !== null && cadence !== undefined) {
     if (typeof cadence !== 'string' || !CADENCE_KEYS.includes(cadence)) {
       throw new TypeError('acquireLock: invalid cadence');
@@ -263,6 +274,9 @@ export function acquireLock({ desk, owner, now, cadence = null, runId = null } =
  * release, or one made with another run's token, leaves the lock in place.
  */
 export function releaseLock({ desk, run, token, owner } = {}) {
+  if (run !== null && run !== undefined && !isPlainObject(run)) {
+    throw new TypeError('releaseLock: invalid run');
+  }
   const lockPath = desk.paths.lock;
   if (!fs.existsSync(lockPath)) return { released: false, reason: 'no lock held' };
 
@@ -309,6 +323,14 @@ function recoverStaleLock({ desk, cadence } = {}) {
   if (!fs.existsSync(lockPath)) return { recovered: false };
 
   const held = readLockRecord(lockPath);
+  if (
+    held !== null &&
+    held.runId !== undefined &&
+    held.runId !== null &&
+    typeof held.runId !== 'string'
+  ) {
+    throw new StateCorruptionError(lockPath, 'invalid lock runId');
+  }
   if (held && ownerIsAlive(held.pid)) {
     return { recovered: false, reason: `lock already held: ${lockPath}` };
   }
@@ -379,6 +401,9 @@ export function beginRun({ desk, cadence, owner, now } = {}) {
   if (!isTimestamp(now)) {
     throw new TypeError('beginRun: invalid now');
   }
+  if (!isValidOwner(owner)) {
+    throw new TypeError('beginRun: invalid owner');
+  }
   const cadenceValue = cadenceKey(cadence, 'beginRun');
   const id = `run-${randomUUID()}`;
   let lock = acquireLock({ desk, owner, now, cadence: cadenceValue, runId: id });
@@ -436,6 +461,34 @@ function validateRunStateStored(file, stored) {
       if (value !== undefined && value !== null && !isTimestamp(value)) {
         throw new StateCorruptionError(file, `invalid run-state ${field} for ${cadence}`);
       }
+    }
+    if (
+      entry.runId !== undefined &&
+      entry.runId !== null &&
+      typeof entry.runId !== 'string'
+    ) {
+      throw new StateCorruptionError(file, `invalid run-state runId for ${cadence}`);
+    }
+    if (
+      entry.status !== undefined &&
+      entry.status !== null &&
+      typeof entry.status !== 'string'
+    ) {
+      throw new StateCorruptionError(file, `invalid run-state status for ${cadence}`);
+    }
+    if (
+      entry.cadence !== undefined &&
+      entry.cadence !== null &&
+      (typeof entry.cadence !== 'string' || !CADENCE_KEYS.includes(entry.cadence))
+    ) {
+      throw new StateCorruptionError(file, `invalid run-state cadence for ${cadence}`);
+    }
+    if (
+      entry.reason !== undefined &&
+      entry.reason !== null &&
+      typeof entry.reason !== 'string'
+    ) {
+      throw new StateCorruptionError(file, `invalid run-state reason for ${cadence}`);
     }
   }
 }
@@ -728,11 +781,21 @@ export function failRun({ desk, run, reason, stoppedAt } = {}) {
   if (toMillis(stoppedAt) < toMillis(startedAt)) {
     throw new TypeError('failRun: invalid stoppedAt');
   }
-  const file = desk.paths.runState;
   let runId;
   try {
-    const stored = assertStateObject(file, readJson(file, {}), 'run state');
     runId = run.id;
+  } catch {
+    throw new TypeError('failRun: invalid run');
+  }
+  if (typeof runId !== 'string' || runId.trim().length === 0) {
+    throw new TypeError('failRun: invalid run');
+  }
+  if (typeof reason !== 'string') {
+    throw new TypeError('failRun: invalid reason');
+  }
+  const file = desk.paths.runState;
+  try {
+    const stored = assertStateObject(file, readJson(file, {}), 'run state');
     writeJsonAtomic(file, {
       ...stored,
       [cadenceValue]: {
