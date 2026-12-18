@@ -315,6 +315,13 @@ function recoverStaleLock({ desk, cadence } = {}) {
   if (lockStartedAt !== null) {
     const marker = readCompletionMarkers({ desk })[crashedCadence];
     if (marker !== null && toMillis(marker) >= toMillis(lockStartedAt, 'marker')) {
+      // Validate persisted run-state before treating a completed lock as a
+      // clean cleanup: corrupt run-state must surface, not be left behind.
+      validateRunStateStored(desk.paths.runState, assertStateObject(
+        desk.paths.runState,
+        readJson(desk.paths.runState, {}),
+        'run state',
+      ));
       try {
         fs.unlinkSync(lockPath);
       } catch (error) {
@@ -326,31 +333,8 @@ function recoverStaleLock({ desk, cadence } = {}) {
 
   const file = desk.paths.runState;
   const stored = assertStateObject(file, readJson(file, {}), 'run state');
+  validateRunStateStored(file, stored);
   const previous = isPlainObject(stored[crashedCadence]) ? stored[crashedCadence] : null;
-  if (previous !== null) {
-    const previousStartedAt = previous.startedAt;
-    if (
-      previousStartedAt !== undefined &&
-      previousStartedAt !== null &&
-      !isTimestamp(previousStartedAt)
-    ) {
-      throw new StateCorruptionError(
-        file,
-        `invalid failed-run startedAt for ${crashedCadence}`,
-      );
-    }
-    const previousResumeFrom = previous.resumeFrom;
-    if (
-      previousResumeFrom !== undefined &&
-      previousResumeFrom !== null &&
-      !isTimestamp(previousResumeFrom)
-    ) {
-      throw new StateCorruptionError(
-        file,
-        `invalid failed-run resumeFrom for ${crashedCadence}`,
-      );
-    }
-  }
   const resumeFrom = previous?.resumeFrom ?? lockStartedAt;
 
   writeJsonAtomic(file, {
@@ -432,16 +416,30 @@ export function beginRun({ desk, cadence, owner, now } = {}) {
  * directory. A state file that is not readable JSON is a visible
  * state-corruption error, never silently read as empty.
  */
-export function readRunState({ desk } = {}) {
-  const file = desk.paths.runState;
-  const stored = assertStateObject(file, readJson(file, {}), 'run state');
-  const state = {};
+/** Validate stored run-state entries and their timestamp fields. */
+function validateRunStateStored(file, stored) {
   for (const cadence of CADENCE_KEYS) {
     const entry = stored[cadence] ?? null;
     if (entry !== null && !isPlainObject(entry)) {
       throw new StateCorruptionError(file, `invalid run-state entry for ${cadence}`);
     }
-    state[cadence] = entry;
+    if (entry === null) continue;
+    for (const field of ['startedAt', 'resumeFrom']) {
+      const value = entry[field];
+      if (value !== undefined && value !== null && !isTimestamp(value)) {
+        throw new StateCorruptionError(file, `invalid run-state ${field} for ${cadence}`);
+      }
+    }
+  }
+}
+
+export function readRunState({ desk } = {}) {
+  const file = desk.paths.runState;
+  const stored = assertStateObject(file, readJson(file, {}), 'run state');
+  validateRunStateStored(file, stored);
+  const state = {};
+  for (const cadence of CADENCE_KEYS) {
+    state[cadence] = stored[cadence] ?? null;
   }
   return state;
 }
@@ -523,6 +521,41 @@ export function readUncoveredPeriods({ desk } = {}) {
  * supplied, the cadence's stated uncovered period is persisted alongside the
  * markers (null clears it); the marker values themselves are unchanged.
  */
+/** Validate persisted completion markers and uncovered periods before rewriting. */
+function validateStoredCompletionState(file, stored) {
+  for (const cadence of CADENCE_KEYS) {
+    const value = stored[cadence] ?? null;
+    if (value !== null && !isTimestamp(value)) {
+      throw new StateCorruptionError(
+        file,
+        `invalid completion marker for ${cadence}: ${boundedValue(value)}`,
+      );
+    }
+  }
+  if (
+    stored.uncovered !== undefined &&
+    stored.uncovered !== null &&
+    !isPlainObject(stored.uncovered)
+  ) {
+    throw new StateCorruptionError(file, 'uncovered periods is not a JSON object');
+  }
+  const persisted = isPlainObject(stored.uncovered) ? stored.uncovered : {};
+  for (const cadence of CADENCE_KEYS) {
+    const value = persisted[cadence];
+    const entries = value === undefined || value === null ? [] : Array.isArray(value) ? value : [value];
+    for (const entry of entries) {
+      if (
+        !isPlainObject(entry) ||
+        !isTimestamp(entry.start) ||
+        !isTimestamp(entry.end) ||
+        toMillis(entry.start) > toMillis(entry.end)
+      ) {
+        throw new StateCorruptionError(file, `invalid uncovered period for ${cadence}`);
+      }
+    }
+  }
+}
+
 export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {}) {
   const cadenceValue = cadenceKey(cadence, 'writeCompletionMarker');
   if (!isTimestamp(marker)) {
@@ -533,6 +566,7 @@ export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {})
   }
   const file = desk.paths.markers;
   const stored = assertStateObject(file, readJson(file, {}), 'completion markers');
+  validateStoredCompletionState(file, stored);
   // The declared zone is Asia/Shanghai: persisted markers keep the correct
   // instant in +08:00 rather than the UTC `Z` form (A.8, parameters.md).
   const persistedMarker = declaredZoneTimestamp(marker);
@@ -866,12 +900,106 @@ function validateRecordTimestamps(record) {
         throw new TypeError('writeRecord: invalid record');
       }
       if (
-        pending.conceptOrder !== undefined &&
-        (!Number.isInteger(pending.conceptOrder) ||
-          pending.conceptOrder < 1 ||
-          pending.conceptOrder > 12)
+        !Number.isInteger(pending.conceptOrder) ||
+        pending.conceptOrder < 1 ||
+        pending.conceptOrder > 12
       ) {
         throw new TypeError('writeRecord: invalid record');
+      }
+    }
+  }
+  // Schema-defined nested timestamp fields (settlement, amendments, evidence,
+  // and model_revision content). Free-form content/evidence fields stay as-is.
+  if (Object.prototype.hasOwnProperty.call(record, 'settlement')) {
+    const settlement = record.settlement;
+    if (settlement !== undefined && settlement !== null) {
+      if (!isPlainObject(settlement)) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      if (
+        settlement.settledAt !== undefined &&
+        settlement.settledAt !== null &&
+        !isTimestamp(settlement.settledAt)
+      ) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(record, 'amendments')) {
+    const amendments = record.amendments;
+    if (amendments !== undefined && amendments !== null) {
+      if (!Array.isArray(amendments)) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      for (const amendment of amendments) {
+        if (!isPlainObject(amendment)) continue;
+        if (
+          amendment.recordedAt !== undefined &&
+          amendment.recordedAt !== null &&
+          !isTimestamp(amendment.recordedAt)
+        ) {
+          throw new TypeError('writeRecord: invalid record');
+        }
+        const original = amendment.originalSettlement;
+        if (original !== undefined && original !== null) {
+          if (!isPlainObject(original)) {
+            throw new TypeError('writeRecord: invalid record');
+          }
+          if (
+            original.settledAt !== undefined &&
+            original.settledAt !== null &&
+            !isTimestamp(original.settledAt)
+          ) {
+            throw new TypeError('writeRecord: invalid record');
+          }
+        }
+      }
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(record, 'evidence')) {
+    const evidence = record.evidence;
+    if (evidence !== undefined && evidence !== null) {
+      if (!Array.isArray(evidence)) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      for (const entry of evidence) {
+        if (!isPlainObject(entry)) continue;
+        if (
+          entry.asOf !== undefined &&
+          entry.asOf !== null &&
+          !isTimestamp(entry.asOf)
+        ) {
+          throw new TypeError('writeRecord: invalid record');
+        }
+      }
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(record, 'content')) {
+    const content = record.content;
+    if (content !== undefined && content !== null) {
+      if (!isPlainObject(content)) {
+        throw new TypeError('writeRecord: invalid record');
+      }
+      if (record.kind === 'model_revision') {
+        if (!isTimestamp(content.asOf) || !isTimestamp(content.recordedAt)) {
+          throw new TypeError('writeRecord: invalid record');
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(content, 'pendingAdmission')) {
+        const pending = content.pendingAdmission;
+        if (pending !== undefined && pending !== null) {
+          if (!isPlainObject(pending)) {
+            throw new TypeError('writeRecord: invalid record');
+          }
+          if (
+            !isTimestamp(pending.at) ||
+            !Number.isInteger(pending.conceptOrder) ||
+            pending.conceptOrder < 1 ||
+            pending.conceptOrder > 12
+          ) {
+            throw new TypeError('writeRecord: invalid record');
+          }
+        }
       }
     }
   }

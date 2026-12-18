@@ -2001,3 +2001,188 @@ test('finishRun rejects a reversed period and failRun a stoppedAt before started
     'finishRun with ordered period succeeds',
   );
 });
+
+test('writeRecord validates nested schema timestamps and valid nested records still append (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'record-nested') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const hostile = {
+    toString() { throw new Error(long); },
+    toJSON() { throw new Error(long); },
+  };
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const recordFor = (field, bad) => {
+    const base = { id: `r-${field}`, kind: 'claim', state: 'settled', createdAt: now };
+    if (field === 'settlement.settledAt') return { ...base, settlement: { settledAt: bad } };
+    if (field === 'amendments[].recordedAt') return { ...base, amendments: [{ recordedAt: bad }] };
+    if (field === 'amendments[].originalSettlement.settledAt') return { ...base, amendments: [{ originalSettlement: { settledAt: bad } }] };
+    if (field === 'model_revision.content.asOf') return { ...base, kind: 'model_revision', state: 'written', content: { asOf: bad, recordedAt: now2 } };
+    if (field === 'model_revision.content.recordedAt') return { ...base, kind: 'model_revision', state: 'written', content: { asOf: now2, recordedAt: bad } };
+    if (field === 'content.pendingAdmission.at') return { ...base, content: { pendingAdmission: { conceptOrder: 1, at: bad } } };
+    if (field === 'evidence[0].asOf') return { ...base, evidence: [{ asOf: bad }] };
+    throw new Error(`unknown field ${field}`);
+  };
+  for (const field of [
+    'settlement.settledAt',
+    'amendments[].recordedAt',
+    'amendments[].originalSettlement.settledAt',
+    'model_revision.content.asOf',
+    'model_revision.content.recordedAt',
+    'content.pendingAdmission.at',
+    'evidence[0].asOf',
+  ]) {
+    for (const [label, bad] of [
+      ['not-a-timestamp', 'not-a-timestamp'],
+      ['long', long],
+      ['hostile', hostile],
+    ]) {
+      boundedType(`writeRecord ${field} ${label}`, () => STATE.writeRecord({ desk, record: recordFor(field, bad) }));
+      assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${field} ${label}`);
+    }
+  }
+
+  // Valid nested values still append.
+  const validRecords = [
+    { id: 'r-settlement', kind: 'claim', state: 'settled', createdAt: now, settlement: { settledAt: now2 } },
+    { id: 'r-amendment', kind: 'claim', state: 'settled', createdAt: now, amendments: [{ recordedAt: now2, originalSettlement: { settledAt: now2 } }] },
+    { id: 'r-revision', kind: 'model_revision', state: 'written', createdAt: now, content: { asOf: now2, recordedAt: now2 } },
+    { id: 'r-pending', kind: 'claim', state: 'draft', createdAt: now, content: { pendingAdmission: { conceptOrder: 1, at: now2 } } },
+    { id: 'r-evidence', kind: 'claim', state: 'settled', createdAt: now, evidence: [{ asOf: now2 }] },
+  ];
+  for (const record of validRecords) STATE.writeRecord({ desk, record });
+  assert.equal(STATE.readRecords({ desk }).length, 1 + validRecords.length, 'valid nested records still append');
+});
+
+test('pendingAdmission requires conceptOrder and at; valid conceptOrder 1..12 appends (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'pending-guard') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  for (const [label, record] of [
+    ['top-level missing conceptOrder', { id: 'p1', kind: 'claim', state: 'draft', createdAt: now, pendingAdmission: { at: now2 } }],
+    ['top-level undefined conceptOrder', { id: 'p2', kind: 'claim', state: 'draft', createdAt: now, pendingAdmission: { conceptOrder: undefined, at: now2 } }],
+    ['content missing conceptOrder', { id: 'p3', kind: 'claim', state: 'draft', createdAt: now, content: { pendingAdmission: { at: now2 } } }],
+    ['content undefined conceptOrder', { id: 'p4', kind: 'claim', state: 'draft', createdAt: now, content: { pendingAdmission: { conceptOrder: undefined, at: now2 } } }],
+  ]) {
+    boundedType(`writeRecord ${label}`, () => STATE.writeRecord({ desk, record }));
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+  for (const conceptOrder of [1, 12]) {
+    STATE.writeRecord({ desk, record: { id: `p-ok-${conceptOrder}`, kind: 'claim', state: 'draft', createdAt: now, content: { pendingAdmission: { conceptOrder, at: now2 } } } });
+  }
+  assert.equal(STATE.readRecords({ desk }).length, 3, 'valid pendingAdmission records append');
+});
+
+test('writeCompletionMarker surfaces corrupt seeded markers/uncovered with a bounded StateCorruptionError and leaves the file untouched (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const marker = '2026-12-08T00:00:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const boundedCorruption = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      assert.equal(error.name, 'StateCorruptionError', `${label}: StateCorruptionError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  for (const [label, seeded] of [
+    ['weekly bad marker', { daily: marker, weekly: 'not-a-timestamp', monthly: null, quarterly: null, yearly: null }],
+    ['uncovered bad window', { daily: marker, weekly: null, monthly: null, quarterly: null, yearly: null, uncovered: { daily: [{ start: 'bad', end: 'bad' }] } }],
+    ['marker long canary', { daily: long, weekly: null, monthly: null, quarterly: null, yearly: null }],
+  ]) {
+    const desk = STATE.openDesk({ recordsDir: path.join(root, `markers-${label.replace(/\s+/g, '-')}`) });
+    fs.writeFileSync(desk.paths.markers, `${JSON.stringify(seeded)}\n`, 'utf8');
+    const bytesBefore = fs.readFileSync(desk.paths.markers, 'utf8');
+    boundedCorruption(`writeCompletionMarker ${label}`, () =>
+      STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: now, uncovered: null }),
+    );
+    assert.equal(fs.readFileSync(desk.paths.markers, 'utf8'), bytesBefore, `markers file unchanged after ${label}`);
+  }
+  const validDesk = STATE.openDesk({ recordsDir: path.join(root, 'markers-valid') });
+  const written = STATE.writeCompletionMarker({ desk: validDesk, cadence: 'daily', marker: now, uncovered: { start: marker, end: now } });
+  assert.equal(written.marker, now, 'valid markers/uncovered write passes');
+});
+
+test('readRunState and completed-lock recovery surface corrupt run-state with a bounded StateCorruptionError (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const marker = '2026-12-08T00:00:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const boundedCorruption = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      assert.equal(error.name, 'StateCorruptionError', `${label}: StateCorruptionError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      assert.match(message, /run-state\.json/i, `${label}: names the file`);
+      return true;
+    });
+  };
+  for (const [label, bad] of [
+    ['startedAt not-a-timestamp', { status: 'failed', runId: 'r1', cadence: 'daily', reason: 'x', startedAt: 'not-a-timestamp', resumeFrom: now }],
+    ['resumeFrom long', { status: 'failed', runId: 'r2', cadence: 'daily', reason: 'x', startedAt: now, resumeFrom: long }],
+  ]) {
+    const desk = STATE.openDesk({ recordsDir: path.join(root, `runstate-${label.replace(/\s+/g, '-')}`) });
+    fs.writeFileSync(
+      desk.paths.runState,
+      `${JSON.stringify({ daily: bad, weekly: null, monthly: null, quarterly: null, yearly: null })}\n`,
+      'utf8',
+    );
+    const bytesBefore = fs.readFileSync(desk.paths.runState, 'utf8');
+    boundedCorruption(`readRunState ${label}`, () => STATE.readRunState({ desk }));
+    assert.equal(fs.readFileSync(desk.paths.runState, 'utf8'), bytesBefore, `run-state unchanged after readRunState ${label}`);
+  }
+
+  // Completed-lock recovery with corrupt prior run-state surfaces the corruption and leaves state untouched.
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'completed-corrupt-state') });
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker });
+  const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'completed', now });
+  assert.equal(begun.acquired, true);
+  STATE.writeCompletionMarker({ desk, cadence: 'daily', marker: now });
+  const lock = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+  fs.writeFileSync(desk.paths.lock, `${JSON.stringify({ ...lock, pid: deadPid() })}\n`, 'utf8');
+  const corruptState = `${JSON.stringify({ daily: { status: 'failed', runId: 'r1', cadence: 'daily', reason: 'x', startedAt: 'not-a-timestamp', resumeFrom: 'also-bad' }, weekly: null, monthly: null, quarterly: null, yearly: null })}\n`;
+  fs.writeFileSync(desk.paths.runState, corruptState, 'utf8');
+  boundedCorruption('completed-lock recovery corrupt run-state', () =>
+    STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: '2026-12-10T12:00:00+08:00' }),
+  );
+  assert.equal(fs.readFileSync(desk.paths.runState, 'utf8'), corruptState, 'corrupt run-state untouched');
+});

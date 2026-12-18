@@ -280,6 +280,9 @@ function modelRevisionSection({ modelRevision, monthKey }) {
   ) {
     throw new TypeError('monthly model revision requires non-empty reader-written text');
   }
+  if (!isTimestamp(modelRevision.asOf)) {
+    throw new TypeError('monthly model revision requires a valid asOf timestamp');
+  }
   if (!isTimestamp(modelRevision.recordedAt)) {
     throw new TypeError('monthly model revision requires a valid recordedAt timestamp');
   }

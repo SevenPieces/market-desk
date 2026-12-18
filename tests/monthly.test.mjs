@@ -72,6 +72,7 @@ import { getRecordKind } from '../scripts/lib/records.mjs';
 import { DOMAINS } from '../scripts/lib/parameters.mjs';
 import { renderArtifact } from '../scripts/lib/render.mjs';
 import { buildMonthlyArtifact } from '../scripts/lib/monthly.mjs';
+import { proposeProxySet } from '../scripts/lib/proxy.mjs';
 import {
   regimeAreaForSeries,
   regimeLabel,
@@ -1321,4 +1322,57 @@ test('trend and monthly helpers refuse long invalid identifiers with bounded Typ
   bounded('baseRate series', () => baseRate({ series: long }));
   bounded('buildTrendView month', () => buildTrendView({ month: long }));
   bounded('buildMonthlyArtifact trend month', () => buildMonthlyArtifact({ trend: { month: long } }));
+});
+
+test('buildMonthlyArtifact rejects invalid modelRevision asOf and recordedAt with bounded TypeErrors (NEW-2)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const hostile = {
+    toString() { throw new Error(long); },
+    toJSON() { throw new Error(long); },
+  };
+  const input = {
+    date: DATE,
+    month: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+    proxy: { indices: proposeProxySet().indices },
+    recordedAt: `${DATE}T09:00:00+08:00`,
+  };
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  for (const field of ['asOf', 'recordedAt']) {
+    for (const [label, bad] of [
+      ['not-a-timestamp', 'not-a-timestamp'],
+      ['long', long],
+      ['hostile', hostile],
+    ]) {
+      boundedType(`buildMonthlyArtifact modelRevision.${field} ${label}`, () =>
+        buildMonthlyArtifact({
+          ...input,
+          modelRevision: {
+            text: 'I now think the policy rate stays higher for longer.',
+            asOf: `${DATE}T09:00:00+08:00`,
+            recordedAt: `${DATE}T09:05:00+08:00`,
+            [field]: bad,
+          },
+        }),
+      );
+    }
+  }
+  const valid = buildMonthlyArtifact({
+    ...input,
+    modelRevision: {
+      text: 'I now think the policy rate stays higher for longer.',
+      asOf: `${DATE}T09:00:00+08:00`,
+      recordedAt: `${DATE}T09:05:00+08:00`,
+    },
+  });
+  assert.ok(valid.sections['Model revision'], 'a valid modelRevision still builds');
 });
