@@ -2875,3 +2875,109 @@ test('empty stored/lock runId is corruption and finishRun rejects non-string tok
   const runOk = begunOk.run ?? begunOk;
   assert.equal(STATE.finishRun({ desk: deskOk, run: runOk, period: { start: now, end: now2 } }).completed, true, 'ordinary string token works');
 });
+
+test('runId/owner/token/cadence/status validation rejects blank and corrupt values while padded runId and valid controls work (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const nextNow = '2026-12-10T12:00:00+08:00';
+  const marker = '2026-12-08T00:00:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const long = `${canary}${'A'.repeat(4983)}`;
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  const boundedCorruption = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof Error, `${label}: throws an Error`);
+      assert.equal(error.name, 'StateCorruptionError', `${label}: StateCorruptionError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+  let counter = 0;
+  const freshDesk = (label) => {
+    counter += 1;
+    return STATE.openDesk({ recordsDir: path.join(root, `${label}-${counter}`) });
+  };
+
+  // Blank runId rejected by acquireLock; no lock created.
+  for (const [label, badRunId] of [
+    ['empty', ''],
+    ['whitespace', '   '],
+  ]) {
+    const desk = freshDesk('blank-runid');
+    boundedType(`acquireLock runId ${label}`, () =>
+      STATE.acquireLock({ desk, owner: 'reader', now, runId: badRunId }),
+    );
+    assert.equal(fs.existsSync(desk.paths.lock), false, `acquireLock runId ${label}: no lock created`);
+  }
+
+  // Padded runId accepted and stored; recovery from that lock works.
+  const deskPad = freshDesk('padded-runid');
+  const padded = STATE.acquireLock({ desk: deskPad, owner: 'reader', now, cadence: 'daily', runId: '  run-x  ' });
+  assert.equal(padded.acquired, true, 'padded runId acquires');
+  const paddedLock = JSON.parse(fs.readFileSync(deskPad.paths.lock, 'utf8'));
+  assert.equal(typeof paddedLock.runId, 'string', 'padded runId is stored as a string');
+  assert.equal(paddedLock.runId.trim(), 'run-x', 'padded runId is stored trimmed or verbatim to run-x');
+  assert.ok(paddedLock.runId.length > 0, 'padded runId stored non-empty');
+  fs.writeFileSync(deskPad.paths.lock, `${JSON.stringify({ ...paddedLock, pid: deadPid() })}\n`, 'utf8');
+  const recovered = STATE.beginRun({ desk: deskPad, cadence: 'daily', owner: 'reader', now: nextNow });
+  assert.equal(recovered.acquired, true, 'recovery from the padded-runId lock works');
+  assert.equal(recovered.run.retryingFailedRun, true, 'recovery from the padded-runId lock marks failed run');
+  void long;
+
+  // Lock record owner/token empty or whitespace and cadence unknown string on recovery.
+  for (const [label, field, bad] of [
+    ['owner empty', 'owner', ''],
+    ['owner whitespace', 'owner', '   '],
+    ['token empty', 'token', ''],
+    ['token whitespace', 'token', '   '],
+    ['cadence unknown', 'cadence', 'hourly'],
+  ]) {
+    const desk = freshDesk('corrupt-lock');
+    STATE.writeCompletionMarker({ desk, cadence: 'daily', marker });
+    const begun = STATE.beginRun({ desk, cadence: 'daily', owner: 'crashed', now });
+    assert.equal(begun.acquired, true);
+    const lock = JSON.parse(fs.readFileSync(desk.paths.lock, 'utf8'));
+    const corruptLock = `${JSON.stringify({ ...lock, pid: deadPid(), [field]: bad })}\n`;
+    fs.writeFileSync(desk.paths.lock, corruptLock, 'utf8');
+    const stateBefore = fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null;
+    boundedCorruption(`recovery lock ${label}`, () =>
+      STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: nextNow }),
+    );
+    assert.equal(fs.readFileSync(desk.paths.lock, 'utf8'), corruptLock, `corrupt lock untouched after ${label}`);
+    const stateAfter = fs.existsSync(desk.paths.runState) ? fs.readFileSync(desk.paths.runState, 'utf8') : null;
+    assert.equal(stateAfter, stateBefore, `run-state untouched after ${label}`);
+  }
+
+  // Stored run-state entry status ''.
+  const deskStatus = freshDesk('empty-status');
+  fs.writeFileSync(
+    deskStatus.paths.runState,
+    `${JSON.stringify({ daily: { status: '', runId: 'r1', cadence: 'daily', reason: 'x', startedAt: now, resumeFrom: now2 }, weekly: null, monthly: null, quarterly: null, yearly: null })}\n`,
+    'utf8',
+  );
+  boundedCorruption('readRunState empty status', () => STATE.readRunState({ desk: deskStatus }));
+
+  // Valid controls unchanged.
+  const deskControl = freshDesk('valid-controls');
+  const acquired = STATE.acquireLock({ desk: deskControl, owner: 'reader', now, runId: 'run-ok' });
+  assert.equal(acquired.acquired, true, 'valid acquireLock with runId works');
+  assert.equal(STATE.releaseLock({ desk: deskControl, token: acquired.token }).released, true, 'valid run release works');
+  const deskBegin = freshDesk('valid-begin');
+  STATE.writeCompletionMarker({ desk: deskBegin, cadence: 'daily', marker: now, uncovered: null });
+  const begun = STATE.beginRun({ desk: deskBegin, cadence: 'daily', owner: 'owner-1', now: now2 });
+  const run = begun.run ?? begun;
+  assert.equal(STATE.finishRun({ desk: deskBegin, run, period: { start: now, end: now2 } }).completed, true, 'valid beginRun/finishRun works');
+});

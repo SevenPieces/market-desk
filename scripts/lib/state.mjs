@@ -226,7 +226,11 @@ export function acquireLock({ desk, owner, now, cadence = null, runId = null } =
       throw new TypeError('acquireLock: invalid cadence');
     }
   }
-  if (runId !== null && runId !== undefined && typeof runId !== 'string') {
+  if (
+    runId !== null &&
+    runId !== undefined &&
+    (typeof runId !== 'string' || runId.trim().length === 0)
+  ) {
     throw new TypeError('acquireLock: invalid runId');
   }
   const lockPath = desk.paths.lock;
@@ -331,19 +335,23 @@ function validateLockRecord(lockPath, held) {
   if (now !== undefined && now !== null && !isTimestamp(now)) {
     throw new StateCorruptionError(lockPath, 'invalid lock now');
   }
-  for (const field of ['owner', 'token', 'cadence', 'runId']) {
+  for (const field of ['owner', 'token', 'runId']) {
     const value = held[field];
-    if (value !== undefined && value !== null && typeof value !== 'string') {
+    if (
+      value !== undefined &&
+      value !== null &&
+      (typeof value !== 'string' || value.trim().length === 0)
+    ) {
       throw new StateCorruptionError(lockPath, `invalid lock ${field}`);
     }
   }
-  const runId = held.runId;
+  const cadence = held.cadence;
   if (
-    runId !== undefined &&
-    runId !== null &&
-    (typeof runId !== 'string' || runId.trim().length === 0)
+    cadence !== undefined &&
+    cadence !== null &&
+    (typeof cadence !== 'string' || !CADENCE_KEYS.includes(cadence))
   ) {
-    throw new StateCorruptionError(lockPath, 'invalid lock runId');
+    throw new StateCorruptionError(lockPath, 'invalid lock cadence');
   }
 }
 
@@ -494,7 +502,7 @@ function validateRunStateStored(file, stored) {
     if (
       entry.status !== undefined &&
       entry.status !== null &&
-      typeof entry.status !== 'string'
+      entry.status !== 'failed'
     ) {
       throw new StateCorruptionError(file, `invalid run-state status for ${cadence}`);
     }
