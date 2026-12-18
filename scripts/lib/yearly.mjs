@@ -142,7 +142,7 @@ function calibrationReview({ calibration, yearKey }) {
         settledState(entry) &&
         outcome !== null &&
         outcome !== undefined &&
-        (Boolean(proposition) || expectedValue !== null);
+        (typeof outcome === 'boolean' || expectedValue !== null);
       let matched = false;
       let scored = false;
       if (compared) {

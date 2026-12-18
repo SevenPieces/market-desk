@@ -2307,3 +2307,103 @@ test('yearly reader claims accept expectation aliases and string outcomes and re
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('yearly reader claims render string outcomes, not-compared lines and boolean controls through both gates (ADV26-1)', () => {
+  const asOf = '2026-01-05T09:00:00+08:00';
+  const recorded = '2026-01-02T09:00:00+08:00';
+  const buildClaim = (fields) =>
+    buildYearlyArtifact({
+      date: DATE,
+      year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+      recordedAt: `${DATE}T09:00:00+08:00`,
+      letter: {
+        text: 'Dear self, this year taught me to write the channel before the conclusion.',
+        nextYearFocus: 'Trace how a credit impulse reaches China property prices.',
+      },
+      calibration: {
+        systemExpectations: [],
+        readerClaims: [
+          {
+            id: 'claim-1',
+            proposition: 'US CPI stays above 3 per cent.',
+            confidence: 0.7,
+            basis: 'Recorded monthly CPI observations.',
+            asOf,
+            recorded,
+            ...fields,
+          },
+        ],
+      },
+    });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-yearly-outcome-'));
+  const gateYearly = (artifact, label) => {
+    const rendered = renderArtifact(artifact);
+    const mdFile = path.join(dir, `${label.replace(/\s+/g, '-')}.md`);
+    const htmlFile = path.join(dir, `${label.replace(/\s+/g, '-')}.html`);
+    fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+    fs.writeFileSync(htmlFile, rendered.html, 'utf8');
+    assertPass(
+      spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      `${label}: Markdown gate`,
+    );
+    assertPass(runGate([htmlFile]), `${label}: HTML gate`);
+    return rendered;
+  };
+  const entryFor = (fields) => {
+    const artifact = buildClaim(fields);
+    return {
+      artifact,
+      entry: artifact.sections['Annual calibration review'].readerClaims.entries[0],
+      section: artifact.sections['Annual calibration review'],
+    };
+  };
+  try {
+    const paid = entryFor({ expected: 'paid', outcome: 'paid' });
+    assert.equal(paid.entry.compared, true, 'paid outcome compared');
+    assert.equal(paid.entry.matched, true, 'paid outcome matched');
+    assert.equal(paid.entry.scored, true, 'paid outcome scored');
+    const paidRendered = gateYearly(paid.artifact, 'string paid');
+    assert.match(paidRendered.markdown, /outcome: paid; matched: yes; scored: yes/, 'paid outcome line renders');
+    assert.match(paidRendered.html, /outcome: paid/);
+    assert.match(paidRendered.html, /matched: yes/);
+    assert.match(paidRendered.html, /scored: yes/);
+
+    const notPaid = entryFor({ expected: 'paid', outcome: 'not paid' });
+    assert.equal(notPaid.entry.matched, false, 'not paid outcome matched false');
+    assert.equal(notPaid.entry.scored, true, 'not paid outcome scored true');
+    const notPaidRendered = gateYearly(notPaid.artifact, 'string not paid');
+    assert.match(notPaidRendered.markdown, /outcome: not paid; matched: no; scored: yes/, 'not paid outcome line renders');
+
+    const open = entryFor({ proposition: undefined, expectation: 'paid', outcome: 'open' });
+    assert.equal(open.entry.matched, false, 'open outcome matched false');
+    assert.equal(open.entry.scored, true, 'open outcome scored true');
+    const openRendered = gateYearly(open.artifact, 'string open');
+    assert.match(openRendered.markdown, /outcome: open; matched: no; scored: yes/, 'open outcome line renders');
+
+    const notCompared = entryFor({ expected: undefined, proposition: 'US CPI stays above 3 per cent.', outcome: 'above 3 per cent' });
+    assert.equal(notCompared.entry.compared, false, 'unaliased string outcome not compared');
+    assert.equal(notCompared.entry.matched, false, 'unaliased string outcome not matched');
+    assert.equal(notCompared.entry.scored, false, 'unaliased string outcome not scored');
+    assert.equal(notCompared.section.readerClaims.comparedCount, 0, 'compared count is 0');
+    assert.match(notCompared.section.statement, /1 entry was not compared/i, 'statement counts 1 not compared');
+    const notComparedRendered = gateYearly(notCompared.artifact, 'not compared');
+    assert.match(notComparedRendered.markdown, /Not compared — Reader expectation/, 'Not compared line renders');
+    assert.doesNotMatch(notComparedRendered.markdown, /outcome: open/, 'unaliased string outcome does not render as open');
+
+    const booleanExpected = entryFor({ expected: 'paid', outcome: true });
+    assert.equal(booleanExpected.entry.compared, true, 'boolean expected control compared');
+    assert.equal(booleanExpected.entry.matched, true, 'boolean expected control matched');
+    assert.equal(booleanExpected.entry.scored, true, 'boolean expected control scored');
+    const booleanExpectedRendered = gateYearly(booleanExpected.artifact, 'boolean with expected');
+    assert.match(booleanExpectedRendered.markdown, /outcome: paid; matched: yes; scored: yes/, 'boolean expected control renders paid');
+
+    const booleanPlain = entryFor({ expected: undefined, proposition: 'US CPI stays above 3 per cent.', outcome: true });
+    assert.equal(booleanPlain.entry.compared, true, 'plain boolean compared');
+    assert.equal(booleanPlain.entry.matched, true, 'plain boolean matched');
+    assert.equal(booleanPlain.entry.scored, true, 'plain boolean scored');
+    const booleanPlainRendered = gateYearly(booleanPlain.artifact, 'boolean plain');
+    assert.match(booleanPlainRendered.markdown, /outcome: paid/, 'plain boolean renders paid');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
