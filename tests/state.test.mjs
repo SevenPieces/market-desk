@@ -2265,3 +2265,70 @@ test('writeRecord validates evidence shapes and settlement completeness while va
   for (const record of valid) STATE.writeRecord({ desk, record });
   assert.equal(STATE.readRecords({ desk }).length, 1 + valid.length, 'valid evidence/settlement records append');
 });
+
+test('writeRecord rejects non-plain evidence and settlement values while plain, frozen and JSON records append (NEW-2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'non-plain') });
+  const now = '2026-12-09T12:00:00+08:00';
+  const now2 = '2026-12-09T12:30:00+08:00';
+  const canary = 'CANARY-SECRET-123';
+  const recordsFile = path.join(desk.paths.records, 'records.jsonl');
+  STATE.writeRecord({ desk, record: { id: 'base', kind: 'claim', state: 'draft', createdAt: now, content: { proposition: 'a', reasoning: 'b' } } });
+  const bytesBefore = fs.readFileSync(recordsFile, 'utf8');
+  class Thing {
+    constructor() {
+      this.source = 'Example Wire';
+    }
+  }
+  const boundedType = (label, fn) => {
+    assert.throws(fn, (error) => {
+      assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+      assert.ok(!message.includes(canary), `${label}: canary absent`);
+      assert.ok(!/A{64}/.test(message), `${label}: no long payload run`);
+      return true;
+    });
+  };
+
+  for (const [label, fields] of [
+    ['evidence Date', { evidence: new Date(0) }],
+    ['evidence [Date]', { evidence: [new Date(0)] }],
+    ['amendments [Date]', { amendments: [new Date(0)] }],
+    ['evidence Map', { evidence: new Map() }],
+    ['evidence class instance', { evidence: new Thing() }],
+    ['evidence RegExp', { evidence: /re/ }],
+    ['evidence Set', { evidence: new Set() }],
+    ['evidence String object', { evidence: new String('x') }], // eslint-disable-line no-new-wrappers
+    ['evidence Error', { evidence: new Error('e') }],
+    ['evidence Promise', { evidence: Promise.resolve() }],
+    ['settlement decorated Date', { settlement: Object.assign(new Date(0), { settledAt: now }) }],
+    ['originalSettlement evidence Date', { amendments: [{ originalSettlement: { settledAt: now, evidence: new Date(0) } }] }],
+  ]) {
+    boundedType(`writeRecord ${label}`, () =>
+      STATE.writeRecord({
+        desk,
+        record: { id: `np-${label.replace(/[^a-z0-9]+/gi, '-')}`, kind: 'claim', state: 'settled', createdAt: now, ...fields },
+      }),
+    );
+    assert.equal(fs.readFileSync(recordsFile, 'utf8'), bytesBefore, `records.jsonl unchanged after ${label}`);
+  }
+
+  // Plain, frozen and JSON-round-tripped records with plain evidence/settlement still append.
+  const plainEvidence = { source: 'Example Wire', url: 'https://example.com/a', publishedAt: now, value: 5 };
+  const plainSettlement = { settledAt: now2, source: 'Example Wire' };
+  const controls = [
+    { id: 'plain-record', kind: 'claim', state: 'settled', createdAt: now, evidence: plainEvidence, settlement: plainSettlement },
+    Object.freeze({
+      id: 'frozen-record',
+      kind: 'claim',
+      state: 'settled',
+      createdAt: now,
+      evidence: Object.freeze({ ...plainEvidence }),
+      settlement: Object.freeze({ ...plainSettlement }),
+    }),
+    JSON.parse(JSON.stringify({ id: 'json-record', kind: 'claim', state: 'settled', createdAt: now, evidence: plainEvidence, settlement: plainSettlement })),
+  ];
+  for (const record of controls) STATE.writeRecord({ desk, record });
+  assert.equal(STATE.readRecords({ desk }).length, 1 + controls.length, 'plain/frozen/JSON records with plain evidence/settlement append');
+});
