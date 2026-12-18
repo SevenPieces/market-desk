@@ -92,6 +92,20 @@ function frameworkDiff(framework) {
   });
 }
 
+/** Safe textual form of a comparable outcome without coercing hostile objects. */
+function outcomeComparableText(value) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return null;
+}
+
+/** Treat an absent or trim-empty string outcome as no recorded outcome. */
+function normaliseOutcome(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  return value;
+}
+
 function countPhrase(count, noun) {
   if (count === 1) return `${count} ${noun}`;
   const plural = /[^aeiou]y$/i.test(noun) ? `${noun.slice(0, -1)}ies` : `${noun}s`;
@@ -113,6 +127,7 @@ function calibrationReview({ calibration, yearKey }) {
     .filter((entry) => isObject(entry))
     .map((entry) => {
       const expectedValue = entry.expected ?? entry.expectation ?? null;
+      const outcome = normaliseOutcome(entry.outcome ?? null);
       return Object.freeze({
         id: entry.id,
         holder: 'system',
@@ -121,14 +136,12 @@ function calibrationReview({ calibration, yearKey }) {
         asOf: entry.asOf ?? null,
         recorded: entry.recordedAt ?? entry.recorded ?? null,
         expected: expectedValue,
-        outcome: entry.outcome ?? null,
-        compared:
-          settledState(entry) && entry.outcome !== null && entry.outcome !== undefined,
+        outcome,
+        compared: settledState(entry) && outcome !== null,
         matched:
           settledState(entry) &&
-          entry.outcome !== null &&
-          entry.outcome !== undefined &&
-          entry.outcome === expectedValue,
+          outcome !== null &&
+          outcome === expectedValue,
         scored: false,
       });
     });
@@ -137,7 +150,7 @@ function calibrationReview({ calibration, yearKey }) {
     .map((entry) => {
       const proposition = entry.proposition ?? null;
       const expectedValue = entry.expected ?? entry.expectation ?? null;
-      const outcome = entry.outcome ?? null;
+      const outcome = normaliseOutcome(entry.outcome ?? null);
       const nonEmptyText = (value) =>
         typeof value === 'string' && value.trim().length > 0 ? value : null;
       const propositionText = nonEmptyText(proposition);
@@ -156,7 +169,8 @@ function calibrationReview({ calibration, yearKey }) {
           matched = outcome === true;
           scored = true;
         } else if (expectedText !== null) {
-          matched = String(outcome) === expectedValue;
+          const comparable = outcomeComparableText(outcome);
+          matched = comparable !== null && comparable === expectedValue;
           scored = outcome !== null && outcome !== undefined;
         } else {
           matched = false;

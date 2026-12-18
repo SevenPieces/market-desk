@@ -322,10 +322,26 @@ export function subscriptionReview({ subscriptions = [] } = {}) {
  * with their outcomes to assess the model rather than the forecaster, and
  * neither kind is scored.
  */
+/** Safe textual form of a comparable outcome without coercing hostile objects. */
+function outcomeComparableText(value) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return null;
+}
+
+/** Treat an absent or trim-empty string outcome as no recorded outcome. */
+function normaliseExpectationOutcome(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  return value;
+}
+
 export function expectationComparison({ expectations = [] } = {}) {
   const entries = expectations.map((expectation) => {
-    const outcome = expectation.outcome ?? null;
-    const expectedValue = expectation.expected ?? expectation.expectation ?? '';
+    const outcome = normaliseExpectationOutcome(expectation.outcome ?? null);
+    const rawExpected = expectation.expected ?? expectation.expectation ?? null;
+    const expectedText =
+      typeof rawExpected === 'string' && rawExpected.trim() === '' ? null : rawExpected;
     // An absent outcome is not a comparison at all: null === null is not a
     // match (FR-14/A.5).
     const compared = outcome !== null;
@@ -334,10 +350,14 @@ export function expectationComparison({ expectations = [] } = {}) {
       basis: expectation.basis ?? '',
       asOf: expectation.asOf ?? '',
       recordedAt: expectation.recordedAt ?? expectation.recorded ?? null,
-      expected: expectedValue,
+      expected: expectedText,
       outcome,
       compared,
-      matched: compared && outcome === expectedValue,
+      matched:
+        compared &&
+        expectedText !== null &&
+        outcomeComparableText(outcome) !== null &&
+        outcomeComparableText(outcome) === expectedText,
       scored: false,
     });
   });

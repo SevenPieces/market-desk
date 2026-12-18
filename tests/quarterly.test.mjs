@@ -766,3 +766,27 @@ test('a time or date after "at" is not the claim threshold for falsifier consist
     'the CPI exact-value control is unchanged',
   );
 });
+
+test('quarterly expectations treat empty or whitespace outcomes as not compared (ADV27-1)', () => {
+  const asOf = '2026-11-15T09:00:00+08:00';
+  const recorded = '2026-11-10T09:00:00+08:00';
+  const build = (fields) =>
+    QUARTERLY.buildQuarterlyArtifact({
+      quarter: QUARTER,
+      expectations: [
+        { holder: 'informed', basis: 'consensus', asOf, recorded, ...fields },
+      ],
+    }).sections['Expectation comparison'].entries[0];
+
+  for (const [label, fields, expectedCompared, expectedMatched] of [
+    ['empty outcome no expected', { outcome: '' }, false, false],
+    ['empty outcome with expected paid', { expected: 'paid', outcome: '' }, false, false],
+    ['whitespace outcome with expected paid', { expected: 'paid', outcome: '   ' }, false, false],
+    ['matched string', { expected: 'paid', outcome: 'paid' }, true, true],
+    ['null outcome', { expected: 'paid', outcome: null }, false, false],
+  ]) {
+    const entry = build(fields);
+    assert.equal(entry.compared, expectedCompared, `${label}: compared ${expectedCompared}`);
+    assert.equal(entry.matched, expectedMatched, `${label}: matched ${expectedMatched}`);
+  }
+});

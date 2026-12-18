@@ -1861,7 +1861,7 @@ function yearlyDiffLines(section) {
 }
 
 function systemExpectationLine(entry) {
-  return `System expectation — holder: the system; basis: ${inlineText(entry.basis)}; as of: ${weeklyTimeText(entry.asOf)}; recorded: ${weeklyTimeText(entry.recorded)}; expected: ${inlineText(entry.expected)}; outcome: ${inlineText(entry.outcome)}; matched: ${entry.matched ? 'yes' : 'no'}; scored: no.`;
+  return `System expectation — holder: the system; basis: ${inlineText(entry.basis)}; as of: ${weeklyTimeText(entry.asOf)}; recorded: ${weeklyTimeText(entry.recorded)}; expected: ${inlineText(entry.expected)}; outcome: ${inlineText(showValue(entry.outcome))}; matched: ${entry.matched ? 'yes' : 'no'}; scored: no.`;
 }
 
 function readerExpectationLine(entry) {
@@ -1885,11 +1885,19 @@ function expectationComparable(entry) {
   );
 }
 
+function systemExpectationRenderable(entry) {
+  return (
+    hasRealAttribution(entry.asOf) &&
+    hasRealAttribution(entry.recorded) &&
+    hasRealAttribution(entry.basis)
+  );
+}
+
 function yearlyCalibrationLines(section) {
   const lines = [inlineText(section.statement), ''];
   for (const entry of section.systemExpectations.entries) {
     lines.push(
-      expectationComparable(entry)
+      systemExpectationRenderable(entry)
         ? `- ${systemExpectationLine(entry)}`
         : `- Not compared — System expectation: no recorded outcome or complete attribution, so no match is stated.`,
     );
@@ -1981,7 +1989,7 @@ function yearlyCalibrationHtml(section) {
     `Not compared — ${label}: no recorded outcome or complete attribution, so no match is stated.`;
   const items = [
     ...section.systemExpectations.entries.map((entry) =>
-      expectationComparable(entry)
+      systemExpectationRenderable(entry)
         ? systemExpectationLine(entry)
         : notCompared('System expectation'),
     ),

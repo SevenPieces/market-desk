@@ -2494,3 +2494,117 @@ test('yearly reader claims without proposition/expected render Not compared whil
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('yearly and trend expectations treat empty or whitespace outcomes as absent (ADV27-1)', () => {
+  const asOf = '2026-01-05T09:00:00+08:00';
+  const recorded = '2026-01-02T09:00:00+08:00';
+  const buildYearly = ({ readerClaims = [], systemExpectations = [] } = {}) =>
+    buildYearlyArtifact({
+      date: DATE,
+      year: { start: '2026-01-01T00:00:00+08:00', end: '2026-12-31T23:59:59+08:00' },
+      recordedAt: `${DATE}T09:00:00+08:00`,
+      letter: {
+        text: 'Dear self, this year taught me to write the channel before the conclusion.',
+        nextYearFocus: 'Trace how a credit impulse reaches China property prices.',
+      },
+      calibration: { systemExpectations, readerClaims },
+    });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-empty-outcome-'));
+  const gateYearly = (artifact, label) => {
+    const rendered = renderArtifact(artifact);
+    const mdFile = path.join(dir, `${label.replace(/[^a-z0-9-]+/gi, '-')}.md`);
+    const htmlFile = path.join(dir, `${label.replace(/[^a-z0-9-]+/gi, '-')}.html`);
+    fs.writeFileSync(mdFile, rendered.markdown, 'utf8');
+    fs.writeFileSync(htmlFile, rendered.html, 'utf8');
+    assertPass(
+      spawnSync(process.execPath, [MARKDOWN_CLI_PATH, '--check', mdFile], { encoding: 'utf8' }),
+      `${label}: Markdown gate`,
+    );
+    assertPass(runGate([htmlFile]), `${label}: HTML gate`);
+    return rendered;
+  };
+  const readerBase = {
+    id: 'claim-1',
+    proposition: 'US CPI stays above 3 per cent.',
+    confidence: 0.7,
+    basis: 'Recorded monthly CPI observations.',
+    asOf,
+    recorded,
+  };
+  try {
+    for (const [label, outcome] of [
+      ['reader empty outcome', ''],
+      ['reader whitespace outcome', '   '],
+    ]) {
+      const artifact = buildYearly({
+        readerClaims: [{ ...readerBase, expected: 'paid', outcome }],
+      });
+      const section = artifact.sections['Annual calibration review'];
+      const entry = section.readerClaims.entries[0];
+      assert.equal(entry.compared, false, `${label}: compared false`);
+      assert.equal(entry.matched, false, `${label}: matched false`);
+      assert.equal(entry.scored, false, `${label}: scored false`);
+      assert.equal(section.readerClaims.comparedCount, 0, `${label}: comparedCount 0`);
+      assert.match(section.statement, /1 entry was not compared/i, `${label}: statement counts not compared 1`);
+      const rendered = gateYearly(artifact, label);
+      assert.match(rendered.markdown, /Not compared — Reader expectation/, `${label}: renders Not compared line`);
+    }
+
+    const systemEmpty = buildYearly({
+      systemExpectations: [
+        {
+          id: 'sys-1',
+          proposition: 'US CPI stays above 3 per cent through the third quarter.',
+          basis: 'Recorded monthly CPI observations.',
+          asOf,
+          recorded,
+          expected: 'paid',
+          outcome: '',
+        },
+      ],
+    });
+    const systemSection = systemEmpty.sections['Annual calibration review'];
+    const systemEntry = systemSection.systemExpectations.entries[0];
+    assert.equal(systemEntry.compared, false, 'system empty outcome compared false');
+    assert.equal(systemEntry.matched, false, 'system empty outcome matched false');
+    const systemRendered = gateYearly(systemEmpty, 'system empty outcome');
+    assert.match(systemRendered.markdown, /outcome: —/, 'system empty outcome renders the dash placeholder');
+    assert.match(systemRendered.markdown, /outcome: —; matched: no; scored: no/, 'system line renders dash placeholder with matched/scored');
+    assert.doesNotMatch(systemRendered.markdown, /outcome:\s*;/, 'no empty outcome field');
+
+    const systemMatched = buildYearly({
+      systemExpectations: [
+        {
+          id: 'sys-2',
+          proposition: 'US CPI stays above 3 per cent through the third quarter.',
+          basis: 'Recorded monthly CPI observations.',
+          asOf,
+          recorded,
+          expected: 'paid',
+          outcome: 'paid',
+        },
+      ],
+    });
+    const matchedEntry = systemMatched.sections['Annual calibration review'].systemExpectations.entries[0];
+    assert.equal(matchedEntry.compared, true, 'system matching string outcome compared true');
+    assert.equal(matchedEntry.matched, true, 'system matching string outcome matched true');
+
+    const domain = DOMAINS.find((candidate) => candidate.market === true) ?? DOMAINS[0];
+    const trend = buildTrendView({
+      month: '2026-12',
+      domains: [domain],
+      expectations: [
+        { domain: domain.label, holder: 'informed', basis: 'consensus', asOf: recorded, recorded, expectation: 'paid', outcome: '' },
+      ],
+    });
+    const trendEntry = trend.views
+      .flatMap((view) => view.expectations.entries)
+      .find((candidate) => candidate.holder === 'informed');
+    assert.ok(trendEntry, 'trend expectation entry exists for empty outcome');
+    if ('compared' in trendEntry) {
+      assert.equal(trendEntry.compared, false, 'trend empty outcome compared false');
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
