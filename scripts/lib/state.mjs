@@ -142,13 +142,7 @@ function diagnosticPath(file) {
 
 /** Bound a diagnostic detail so no state error message can grow unbounded. */
 function diagnosticDetail(detail) {
-  if (typeof detail !== 'string') {
-    try {
-      return boundedValue(detail, 120);
-    } catch {
-      return '[unprintable]';
-    }
-  }
+  if (typeof detail !== 'string') return '[unprintable]';
   if (detail.length === 0) return '';
   if (detail.length > 120 || /(.)\1{63,}/.test(detail)) {
     return `[value of ${detail.length} chars]`;

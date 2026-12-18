@@ -4147,3 +4147,37 @@ test('StateCorruptionError renders non-string paths and long details with bounde
   assert.match(dupMessage, /(?:\.\.\.|…)\/f\.json/, 'dup basename contains ellipsis/f.json');
   assert.equal((dupMessage.match(/f\.json/g) ?? []).length, 1, 'basename is not duplicated');
 });
+
+test('StateCorruptionError bounds non-string detail values while keeping string detail controls (ADV30-1f)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const bounded = (label, message) => {
+    assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+    assert.ok(!message.includes(canary), `${label}: canary absent`);
+    assert.ok(!/A{64}/.test(message), `${label}: no 64-char A run`);
+    assert.ok(!/B{64}/.test(message), `${label}: no 64-char B run`);
+  };
+  const hostileDetails = [
+    ['array of long A', ['A'.repeat(64)]],
+    ['object long A', { x: 'A'.repeat(64) }],
+    ['toJSON long B', { toJSON() { return 'B'.repeat(64); } }],
+    ['array canary', [canary]],
+    ['object canary', { x: canary }],
+    ['symbol canary', Symbol(canary)],
+    ['number', 42],
+    ['boolean', true],
+  ];
+  for (const [label, detail] of hostileDetails) {
+    const message = String(new STATE.StateCorruptionError('/tmp/x', detail).message);
+    bounded(label, message);
+    assert.ok(message.includes('[unprintable]'), `${label}: contains [unprintable] (${message})`);
+  }
+
+  const shortMessage = String(new STATE.StateCorruptionError('/tmp/x', 'short detail').message);
+  assert.match(shortMessage, /short detail/, 'short string detail stays raw');
+  const runMessage = String(new STATE.StateCorruptionError('/tmp/x', 'A'.repeat(120)).message);
+  bounded('120-char A detail', runMessage);
+  assert.ok(runMessage.includes('[value of 120 chars]'), `120-char string detail placeholder (${runMessage})`);
+  const longMessage = String(new STATE.StateCorruptionError('/tmp/x', `${canary}${'A'.repeat(5000 - canary.length)}`).message);
+  bounded('5000-char canary detail', longMessage);
+  assert.ok(longMessage.includes('[value of 5000 chars]'), `5000-char detail placeholder (${longMessage})`);
+});
