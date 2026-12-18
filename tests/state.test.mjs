@@ -4025,3 +4025,38 @@ test('StateCorruptionError bounds long paths and details while keeping short det
   const shortError = new STATE.StateCorruptionError('/tmp/x', 'short detail');
   assert.match(String(shortError.message), /short detail/, 'short detail retained');
 });
+
+test('StateCorruptionError message formatting omits empty details and ellipsizes long basenames (ADV30-1c)', () => {
+  const base = new STATE.StateCorruptionError('/tmp/x');
+  assert.equal(base.message, 'corrupt persisted state: /tmp/x', 'no-detail message');
+  for (const emptyDetail of [null, 0, false, '']) {
+    const error = new STATE.StateCorruptionError('/tmp/x', emptyDetail);
+    assert.equal(error.message, 'corrupt persisted state: /tmp/x', `detail ${JSON.stringify(emptyDetail)} omitted`);
+  }
+  const short = new STATE.StateCorruptionError('/tmp/x', 'short detail');
+  assert.equal(short.message, 'corrupt persisted state: /tmp/x (short detail)', 'short detail retained in parentheses');
+
+  const canary = 'CANARY-SECRET-123';
+  const longDetail = `${canary}${'A'.repeat(5000 - canary.length)}`;
+  const long = new STATE.StateCorruptionError('/tmp/x', longDetail);
+  const longMessage = String(long.message);
+  assert.ok(longMessage.length <= 300, `long detail bounded (${longMessage.length})`);
+  assert.ok(!longMessage.includes(canary), 'long detail canary absent');
+  assert.ok(!/A{64}/.test(longMessage), 'long detail no 64-char run');
+  assert.ok(longMessage.includes('[value of 5000 chars]'), `long detail length placeholder (${longMessage})`);
+
+  const longBasename = `/${'B'.repeat(200)}`;
+  const longPathError = new STATE.StateCorruptionError(longBasename, 'x');
+  const longPathMessage = String(longPathError.message);
+  assert.ok(longPathMessage.length <= 300, `long path message bounded (${longPathMessage.length})`);
+  assert.ok(!/B{64}/.test(longPathMessage), 'long path has no 64-char run');
+  assert.equal((longPathMessage.match(/B/g) ?? []).length, 80, 'long path keeps the first and last 40 characters');
+  assert.match(longPathMessage, /\.\.\.|…/, 'long path is ellipsized');
+
+  const standard = new STATE.StateCorruptionError('/tmp/desk/completion-markers.json', 'short detail');
+  assert.equal(
+    standard.message,
+    'corrupt persisted state: /tmp/desk/completion-markers.json (short detail)',
+    'standard basename path message unchanged',
+  );
+});

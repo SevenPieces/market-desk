@@ -83,7 +83,7 @@ const CADENCE_KEYS = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'];
 export class StateCorruptionError extends Error {
   constructor(file, detail, cause) {
     const pathLabel = diagnosticPath(file);
-    const messageDetail = diagnosticDetail(detail);
+    const messageDetail = detail ? diagnosticDetail(detail) : '';
     let message = `corrupt persisted state: ${pathLabel}${messageDetail ? ` (${messageDetail})` : ''}`;
     if (message.length > 300) message = `${message.slice(0, 297)}...`;
     super(message);
@@ -120,10 +120,10 @@ function diagnosticPath(file) {
   } catch {
     base = '';
   }
-  const boundedBase = boundedValue(base, 120);
-  return base.length > 0 && boundedBase !== '[unprintable]'
-    ? `…/${boundedBase}`
-    : `…/${boundedValue(text, 120)}`;
+  if (base.length === 0) return `…/${boundedValue(text, 120)}`;
+  const boundedBase =
+    base.length <= 120 ? base : `${base.slice(0, 40)}...${base.slice(-40)}`;
+  return `…/${boundedBase}`;
 }
 
 /** Bound a diagnostic detail so no state error message can grow unbounded. */
