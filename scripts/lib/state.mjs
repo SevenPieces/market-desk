@@ -107,18 +107,21 @@ function isPlainObject(value) {
 
 /** Bounded diagnostic path: keep normal short paths; ellipsize long names/runs. */
 function diagnosticPath(file) {
-  if (typeof file !== 'string') {
-    try {
-      return boundedValue(file, 40);
-    } catch {
-      return '[unprintable]';
-    }
-  }
+  if (typeof file !== 'string') return '[unprintable]';
   const text = file;
-  const lastSlash = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
-  const base = lastSlash >= 0 ? text.slice(lastSlash + 1) : text;
+  const trimmed = text.replace(/[\\/]+$/, '');
+  const lastSlash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  const base = lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed;
   const ellipsize = (value) => `${value.slice(0, 40)}...${value.slice(-40)}`;
   const hasLongRun = (value) => /(.)\1{63,}/.test(value);
+  if (base.length === 0) {
+    if (text.length > 160 || hasLongRun(text)) {
+      let bounded = boundedValue(text, 120);
+      if (hasLongRun(bounded)) bounded = ellipsize(bounded);
+      return `…/${bounded}`;
+    }
+    return text;
+  }
   let display;
   if (base.length > 120) {
     display = `…/${ellipsize(base)}`;
@@ -128,7 +131,11 @@ function diagnosticPath(file) {
     display = text;
   }
   if (hasLongRun(display)) {
-    display = `…/${ellipsize(base.length > 0 ? base : text)}`;
+    if (base.length > 80 || hasLongRun(base)) {
+      display = `…/${ellipsize(base)}`;
+    } else {
+      display = `…/${base || boundedValue(text, 40)}`;
+    }
   }
   return display;
 }
@@ -143,7 +150,10 @@ function diagnosticDetail(detail) {
     }
   }
   if (detail.length === 0) return '';
-  return boundedValue(detail, 120);
+  if (detail.length > 120 || /(.)\1{63,}/.test(detail)) {
+    return `[value of ${detail.length} chars]`;
+  }
+  return detail;
 }
 
 /** A bounded rendering of an offending value: never echo unbounded content. */

@@ -4102,3 +4102,48 @@ test('StateCorruptionError bounds long paths by ellipsized basename while keepin
   assert.ok(!/D{64}/.test(deepMessage), 'deep path has no 64-char run');
   assert.match(deepMessage, /(?:\.\.\.|…)\/completion-markers\.json/, 'deep path shows ellipsis + completion-markers.json');
 });
+
+test('StateCorruptionError renders non-string paths and long details with bounded placeholders (ADV30-1e)', () => {
+  const canary = 'CANARY-SECRET-123';
+  const bounded = (label, message, max = 300) => {
+    assert.ok(message.length <= max, `${label}: message bounded (${message.length})`);
+    assert.ok(!message.includes(canary), `${label}: canary absent`);
+    assert.ok(!/A{64}/.test(message), `${label}: no 64-char A run`);
+    assert.ok(!/D{64}/.test(message), `${label}: no 64-char D run`);
+  };
+
+  for (const [label, badPath] of [
+    ['object path', { x: canary }],
+    ['toJSON path', { toJSON() { return canary; } }],
+    ['array path', [canary]],
+    ['symbol path', Symbol(canary)],
+    ['number path', 123],
+    ['boolean path', true],
+  ]) {
+    const message = String(new STATE.StateCorruptionError(badPath, 'd').message);
+    bounded(label, message);
+    assert.ok(message.includes('[unprintable]'), `${label}: contains [unprintable] (${message})`);
+  }
+
+  const runDetail = 'A'.repeat(120);
+  const runMessage = String(new STATE.StateCorruptionError('/tmp/x', runDetail).message);
+  assert.ok(runMessage.length <= 300, `run detail message bounded (${runMessage.length})`);
+  assert.ok(!/A{64}/.test(runMessage), 'run detail no 64-char run');
+  assert.ok(runMessage.includes('[value of 120 chars]'), `run detail length placeholder (${runMessage})`);
+
+  const rawDetail = `${'0123456789abcdef'.repeat(7)}0123456`;
+  assert.equal(rawDetail.length, 119, 'raw detail is 119 chars');
+  const rawMessage = String(new STATE.StateCorruptionError('/tmp/x', rawDetail).message);
+  assert.ok(rawMessage.includes(rawDetail), '119-char non-run detail stays raw');
+
+  const trailingSlashMessage = String(new STATE.StateCorruptionError(`/tmp/${'q'.repeat(200)}/`, 'x').message);
+  assert.ok(trailingSlashMessage.length <= 300, `trailing slash message bounded (${trailingSlashMessage.length})`);
+  assert.doesNotMatch(trailingSlashMessage, /(?:\.\.\.|…)\/ \(x\)\s*$/, 'no bare ellipsis/ path with detail');
+  assert.match(trailingSlashMessage, /q/, 'bounded path display is non-empty');
+
+  const dupMessage = String(new STATE.StateCorruptionError(`/tmp/${'D'.repeat(80)}/f.json`, 'x').message);
+  assert.ok(dupMessage.length <= 300, `dup basename message bounded (${dupMessage.length})`);
+  assert.ok(!/D{64}/.test(dupMessage), 'dup basename no 64-char D run');
+  assert.match(dupMessage, /(?:\.\.\.|…)\/f\.json/, 'dup basename contains ellipsis/f.json');
+  assert.equal((dupMessage.match(/f\.json/g) ?? []).length, 1, 'basename is not duplicated');
+});
