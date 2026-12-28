@@ -333,6 +333,32 @@ test('the model revision is the reader\'s and is stored as a model_revision reco
   assert.deepEqual(kind.terminalStates, ['written']);
 });
 
+test('the reader-written model revision keeps readable parentheses in its blockquote (F5 recurrence)', () => {
+  const rendered = renderArtifact(
+    artifact({
+      modelRevision: {
+        text: 'I now think [the policy rate](https://example.com) stays higher (for longer) than I assumed.',
+        asOf: '2026-12-09T20:00:00+08:00',
+        recordedAt: '2026-12-09T20:05:00+08:00',
+      },
+    }),
+  );
+  const blockLine = rendered.markdown
+    .split('\n')
+    .find((line) => line.startsWith('> ') && line.includes('stays higher'));
+  assert.ok(blockLine, 'the model revision blockquote renders');
+  assert.ok(blockLine.includes('(for longer)'), 'blockquote parentheses stay readable');
+  assert.doesNotMatch(blockLine, /\\\(|\\\)/, 'blockquote has no backslash-escaped parentheses');
+  assert.ok(
+    blockLine.includes('\\[the policy rate\\](https://example.com)'),
+    'blockquote escapes link brackets while keeping parentheses readable',
+  );
+  assert.ok(
+    !blockLine.includes('[the policy rate](https://example.com)'),
+    'no raw Markdown link delimiter remains in the blockquote',
+  );
+});
+
 test('the renderer emits the monthly header, the nine headings in order and the monthly file names', () => {
   const rendered = renderArtifact(artifact());
 

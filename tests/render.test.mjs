@@ -552,8 +552,18 @@ test('Markdown link syntax in untrusted text cannot carry an unsafe scheme (NEW-
 
   assert.doesNotMatch(
     injected.markdown,
-    /\]\(\s*(?:javascript|data|file|vbscript):/i,
-    'no unsafe Markdown link target from untrusted text',
+    /(?<!\\)\[[^\]\n]*\]\(\s*(?:javascript|data|file|vbscript):/i,
+    'no live Markdown link target from untrusted text',
+  );
+  assert.match(
+    injected.markdown,
+    /\\\[click me\\\]\(javascript:alert\(1\)\)/,
+    'the untrusted headline escapes its brackets while keeping parentheses readable',
+  );
+  assert.match(
+    injected.markdown,
+    /\\\[open\\\]\(data:text\/html,y\)/,
+    'the untrusted whatChanged escapes its brackets while keeping parentheses readable',
   );
   assert.doesNotMatch(
     injected.html,
@@ -915,15 +925,20 @@ test('a capped period states the coverage gap inside Market summary without expe
   assert.doesNotMatch(uncappedSection, /coverage gap|uncovered/i, 'a non-capped run claims no gap');
 });
 
-test('trusted generated prose keeps parentheses while untrusted text stays escaped (F5)', () => {
+test('trusted generated prose keeps parentheses while untrusted text escapes links and HTML (F5)', () => {
   const rendered = renderArtifact(
     makeArtifact({
       generatedAt: '2026-12-09 20:00 (Asia/Shanghai)',
       items: [
         urlItem('https://example.com/a', {
           headline: 'Headline [x] (y) ! <script>alert(1)</script>',
+          whatChanged:
+            "The defense ministry's own budget (about 10 trillion yen) is separate from the approved total.",
           primary: { outlet: 'Yahoo Finance (COMEX copper HG=F)', url: 'https://example.com/a' },
         }),
+      ],
+      corrections: [
+        'Correction: the 2026-12-24 Brent item (Brent follow-up) compared the March contract ($88.33) with February.',
       ],
     }),
   );
@@ -947,11 +962,39 @@ test('trusted generated prose keeps parentheses while untrusted text stays escap
     .split('\n')
     .find((line) => /Headline/.test(line));
   assert.ok(headlineLine, 'the headline line renders');
-  for (const escaped of ['\\[', '\\]', '\\(', '\\)', '\\!', '&lt;script&gt;']) {
+  for (const escaped of ['\\[', '\\]', '\\!', '&lt;script&gt;']) {
     assert.ok(headlineLine.includes(escaped), `untrusted headline keeps ${escaped}`);
   }
+  assert.doesNotMatch(headlineLine, /\\\(|\\\)/, 'untrusted headline has no backslash-escaped parentheses');
+  assert.ok(
+    headlineLine.includes('(y)') && headlineLine.includes('(1)'),
+    'untrusted headline keeps readable parentheses',
+  );
   assert.ok(!headlineLine.includes('<script>'), 'raw HTML is not emitted in the Markdown');
   assert.doesNotMatch(rendered.html, /<script\b/i);
+
+  const changedLine = rendered.markdown
+    .split('\n')
+    .find((line) => line.startsWith('- What changed:'));
+  assert.ok(changedLine, 'the what-changed line renders');
+  assert.ok(
+    changedLine.includes('(about 10 trillion yen)'),
+    'item prose keeps literal parentheses readable',
+  );
+  assert.doesNotMatch(changedLine, /\\\(|\\\)/, 'item prose has no backslash-escaped parentheses');
+
+  const correctionLine = rendered.markdown
+    .split('\n')
+    .find((line) => line.startsWith('- Correction:'));
+  assert.ok(correctionLine, 'the correction line renders');
+  assert.ok(correctionLine.includes('(Brent follow-up)'), 'a correction keeps readable parentheses');
+  assert.ok(correctionLine.includes('($88.33)'), 'a correction keeps its parenthetical figure');
+  assert.doesNotMatch(correctionLine, /\\\(|\\\)/, 'the correction has no backslash-escaped parentheses');
+  assert.equal(
+    dailyGateAccepts(rendered.markdown),
+    true,
+    'the daily artifact with readable parentheses passes the gate',
+  );
 
   const sample = fs.readFileSync(
     fileURLToPath(new URL('../examples/sample-daily.md', import.meta.url)),
@@ -963,6 +1006,75 @@ test('trusted generated prose keeps parentheses while untrusted text stays escap
     'the shipped daily sample matches the renderer generated-prose form',
   );
   assert.doesNotMatch(sample, /\\\(Asia\/Shanghai\\\)/, 'the sample carries no escaped date parentheses');
+});
+
+test('untrusted Markdown-link-like text keeps readable parentheses but escapes its brackets (F5 recurrence)', () => {
+  const linkLike = '[link](https://example.com)';
+  const rendered = renderArtifact(
+    makeArtifact({
+      items: [
+        urlItem('https://example.com/a', {
+          headline: `Headline ${linkLike}`,
+          whatChanged: `The report at ${linkLike} explains the move.`,
+        }),
+      ],
+      corrections: [`Correction: ${linkLike} was cited in error.`],
+    }),
+  );
+
+  const lines = rendered.markdown.split('\n');
+  const headlineLine = lines.find((line) => line.startsWith('### 1.'));
+  const changedLine = lines.find((line) => line.startsWith('- What changed:'));
+  const correctionLine = lines.find((line) => line.startsWith('- Correction:'));
+  for (const [label, line] of [
+    ['headline', headlineLine],
+    ['whatChanged', changedLine],
+    ['correction', correctionLine],
+  ]) {
+    assert.ok(line, `${label}: the line renders`);
+    assert.ok(
+      line.includes('\\[link\\](https://example.com)'),
+      `${label}: brackets are escaped while parentheses stay readable`,
+    );
+    assert.ok(
+      !line.includes(linkLike),
+      `${label}: no raw Markdown link delimiter remains`,
+    );
+  }
+  assert.equal(
+    dailyGateAccepts(rendered.markdown),
+    true,
+    'the daily artifact with link-like untrusted text passes the gate',
+  );
+});
+
+test('a backslash in untrusted text cannot neutralise the escaped brackets into a live Markdown link (F5 recurrence)', () => {
+  const attempt = '\\[link\\](https://example.com)';
+  const rendered = renderArtifact(
+    makeArtifact({
+      items: [urlItem('https://example.com/a', { whatChanged: `See ${attempt} here.` })],
+    }),
+  );
+  const line = rendered.markdown
+    .split('\n')
+    .find((candidate) => candidate.startsWith('- What changed:'));
+  assert.ok(line, 'the what-changed line renders');
+  // Apply CommonMark backslash escapes: an escaped character is inert, so only
+  // unescaped delimiters can form a link.
+  let active = '';
+  for (let index = 0; index < line.length; index += 1) {
+    if (line[index] === '\\' && index + 1 < line.length) {
+      index += 1;
+      continue;
+    }
+    active += line[index];
+  }
+  assert.ok(!active.includes('[link](https://example.com)'), 'no live Markdown link forms');
+  assert.equal(
+    dailyGateAccepts(rendered.markdown),
+    true,
+    'the daily artifact with a backslash attempt passes the gate',
+  );
 });
 
 test('an empty claims-settled list says none settled while retries still say none due (F6)', () => {
@@ -1153,13 +1265,23 @@ test('run-supplied outlet and figure source labels cannot form Markdown links (N
   );
   assert.doesNotMatch(rendered.html, /href\s*=\s*["']\s*javascript:/i);
 
-  // Untrusted text with link syntax stays escaped.
+  // Untrusted text with link syntax keeps readable parentheses but escapes its
+  // brackets, so no live Markdown link forms.
   const untrusted = renderArtifact(
     makeArtifact({
       items: [urlItem('https://ok.example/a', { headline: injection })],
     }),
   );
-  assert.doesNotMatch(untrusted.markdown, /\]\(javascript:/i, 'untrusted headline stays escaped');
+  assert.doesNotMatch(
+    untrusted.markdown,
+    /(?<!\\)\[[^\]\n]*\]\(/,
+    'untrusted headline forms no live Markdown link',
+  );
+  assert.match(
+    untrusted.markdown,
+    /\\\[x\\\]\(javascript:alert\(1\)\)/,
+    'untrusted headline escapes its brackets and keeps its parentheses readable',
+  );
 
   // A trusted parenthesised label still renders with plain parentheses.
   const trustedLabel = renderArtifact(

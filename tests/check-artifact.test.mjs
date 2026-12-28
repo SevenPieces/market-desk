@@ -4388,3 +4388,64 @@ test('the gate rejects malformed or contradictory incoming carry queue lines (K2
   assertRejected(duplicateResult, 'two incoming carry lines are contradictory');
   assert.match(duplicateResult.stdout, /incoming-carry/i);
 });
+
+test('the gate accepts readable parentheses in untrusted prose and corrections while brackets stay escaped (F5 recurrence)', () => {
+  const linkLike = '[link](https://example.com/a)';
+  const rendered = renderArtifact({
+    cadence: 'daily',
+    date: DATE,
+    timeZone: 'Asia/Shanghai',
+    generatedAt: `${DATE} 20:00 (Asia/Shanghai)`,
+    marketSummary: tapeSummaryRows(),
+    clearedBarCount: 1,
+    items: [
+      {
+        id: 'dev-1',
+        headline: `Indexes rise on a policy signal ${linkLike}`,
+        domain: 'Global markets',
+        mark: 'new',
+        publicationTime: `${DATE}T14:00:00+08:00`,
+        asOf: `${DATE}T14:30:00+08:00`,
+        primary: { outlet: 'Example Wire', url: 'https://example.com/a' },
+        corroboration: [],
+        figures: [],
+        whatChanged: 'The index rose (about 2 per cent) after the report.',
+        context: {
+          label: 'S&P 500',
+          level: 150,
+          range: { window: '60-day', low: 100, high: 300 },
+          source: 'Example Market Data',
+          publicationTime: `${DATE}T15:00:00+08:00`,
+          asOf: `${DATE}T15:00:00+08:00`,
+        },
+      },
+    ],
+    carry: { count: 0, items: [], deferred: 0 },
+    retries: [],
+    rehearsals: [],
+    claimsSettled: [],
+    claimInvitation: 'About one or two claims a week, chosen by the reader.',
+    corrections: [
+      'Correction: the earlier Brent item (Brent follow-up) compared the March contract ($88.33) with February.',
+    ],
+  });
+
+  const lines = rendered.markdown.split('\n');
+  const headlineLine = lines.find((line) => line.startsWith('### 1.'));
+  const changedLine = lines.find((line) => line.startsWith('- What changed:'));
+  const correctionLine = lines.find((line) => line.startsWith('- Correction:'));
+  assert.ok(headlineLine, 'the rendered item headline is present');
+  assert.ok(changedLine, 'the rendered item whatChanged line is present');
+  assert.ok(correctionLine, 'the rendered correction line is present');
+  assert.ok(
+    headlineLine.includes('\\[link\\](https://example.com/a)'),
+    'the headline escapes link brackets while keeping parentheses readable',
+  );
+  assert.ok(!headlineLine.includes(linkLike), 'the headline carries no raw Markdown link delimiter');
+  assert.ok(changedLine.includes('(about 2 per cent)'), 'whatChanged keeps literal parentheses');
+  assert.doesNotMatch(changedLine, /\\\(|\\\)/, 'whatChanged has no backslash-escaped parentheses');
+  assert.ok(correctionLine.includes('(Brent follow-up)'), 'the correction keeps literal parentheses');
+  assert.ok(correctionLine.includes('($88.33)'), 'the correction keeps its parenthetical figure');
+  assert.doesNotMatch(correctionLine, /\\\(|\\\)/, 'the correction has no backslash-escaped parentheses');
+  assertAccepted(runCheck(rendered.markdown), 'the rendered daily with readable parentheses passes the gate');
+});

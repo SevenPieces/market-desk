@@ -141,15 +141,19 @@ function anchorHtml(label, url) {
 
 /**
  * Untrusted inline text for the Markdown artifact: one line only, with angle
- * brackets escaped so source-controlled text cannot open raw HTML or start a
- * heading/structure line (FR-28, NFR-2).
+ * brackets, square brackets, exclamation marks and backslashes escaped so
+ * source-controlled text cannot open raw HTML, forge a Markdown link/image or
+ * start a heading/structure line (FR-28, NFR-2). Literal parentheses stay
+ * readable (F5 recurrence); link syntax cannot form because the brackets are
+ * escaped, and an input backslash cannot neutralise that escaping.
  */
 function inlineText(value) {
   return safeString(value ?? '')
     .replace(/\r\n|\r|\n/g, ' ')
+    .replace(/\\/g, '\\\\')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/([\[\]()!])/g, '\\$1');
+    .replace(/([\[\]!])/g, '\\$1');
 }
 
 /**
@@ -198,7 +202,10 @@ function trusted(value) {
   return { [TRUSTED_CELL]: true, value: safeString(value ?? '') };
 }
 
-/** Untrusted text inside a Markdown table cell: pipes are escaped too. */
+/**
+ * Untrusted text inside a Markdown table cell: pipes are escaped too, while
+ * literal parentheses stay readable (F5 recurrence).
+ */
 function tableText(value) {
   if (value !== null && typeof value === 'object' && value[TRUSTED_CELL]) {
     return proseText(value.value).replace(/\|/g, '\\|');
@@ -209,12 +216,18 @@ function tableText(value) {
   return inlineText(value).replace(/\|/g, '\\|');
 }
 
-/** Untrusted block prose (a blockquote): angle brackets escaped, newlines kept. */
+/**
+ * Untrusted block prose (a blockquote): angle brackets, square brackets,
+ * exclamation marks and backslashes escaped, newlines kept; literal
+ * parentheses stay readable (F5 recurrence) while escaped brackets and
+ * backslashes prevent link/image syntax.
+ */
 function blockText(value) {
   return safeString(value ?? '')
+    .replace(/\\/g, '\\\\')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/([\[\]()!])/g, '\\$1');
+    .replace(/([\[\]!])/g, '\\$1');
 }
 
 /** Percent-encode the Markdown-hostile characters in a link target. */

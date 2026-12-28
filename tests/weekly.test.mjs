@@ -699,8 +699,13 @@ test('run-supplied weekly comparison labels containing link syntax do not form M
   );
   assert.doesNotMatch(
     rendered.markdown,
-    /\]\(javascript:/i,
-    'no Markdown link is formed from a weekly label field',
+    /(?<!\\)\[[^\]\n]*\]\(\s*javascript:/i,
+    'no live Markdown link is formed from a weekly label field',
+  );
+  assert.match(
+    rendered.markdown,
+    /Asset prices \\\[x\\\]\(javascript:alert\(1\)\)/,
+    'the untrusted weekly driver escapes brackets while keeping parentheses readable',
   );
   assert.doesNotMatch(rendered.markdown, /!\[/, 'no Markdown image is formed from a label field');
   assert.doesNotMatch(rendered.markdown, /<(?:script|img)\b/i, 'no raw HTML tag is emitted in the Markdown');
