@@ -4163,3 +4163,118 @@ test('the daily gate accepts and validates a reading own prior close in Conflict
     assert.match(result.stdout, /daily-conflict/, `${label}: reports daily-conflict on the Conflict line`);
   }
 });
+
+test('the daily gate accepts a prior-close source marked (previous-close metadata) and still refuses placeholder sources (J3)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const headerAt = lines.findIndex((line) => line.startsWith('| Instrument | Status | Value |'));
+  assert.ok(headerAt >= 0, 'the tape header exists');
+  const headers = lines[headerAt]
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+  const priorAt = headers.findIndex((heading) => heading.startsWith('Prior close'));
+  assert.ok(priorAt >= 0, 'the Prior close column exists');
+  const rowAt = lines.findIndex(
+    (line, index) => index > headerAt + 1 && line.startsWith('| S&P 500 |'),
+  );
+  assert.ok(rowAt >= 0, 'the S&P 500 row exists');
+  const cells = lines[rowAt].split('|').slice(1, -1).map((cell) => cell.trim());
+  const originalPrior = cells[priorAt];
+  assert.match(originalPrior, / — Example Market Data, published /);
+  const mutatePrior = (prior) => {
+    const nextCells = [...cells];
+    nextCells[priorAt] = prior;
+    const nextLines = [...lines];
+    nextLines[rowAt] = `| ${nextCells.join(' | ')} |`;
+    return nextLines.join('\n');
+  };
+
+  const metadataPrior = originalPrior.replace(
+    ' — Example Market Data, published ',
+    ' — Example Market Data (previous-close metadata), published ',
+  );
+  assertAccepted(
+    runCheck(mutatePrior(metadataPrior)),
+    'a prior cell whose source carries (previous-close metadata) is a real source',
+  );
+
+  const placeholderPrior = originalPrior.replace(
+    ' — Example Market Data, published ',
+    ' — Unknown (previous-close metadata), published ',
+  );
+  const placeholderResult = runCheck(mutatePrior(placeholderPrior));
+  assert.equal(placeholderResult.status, 1, 'a placeholder source with the metadata suffix still fails');
+  assert.match(placeholderResult.stdout, /daily-tape-context/);
+
+  // A normal prior cell stays accepted unchanged.
+  assertAccepted(runCheck(sample), 'normal prior cells stay unchanged and pass');
+});
+
+test('the daily gate requires canonical contract or roll-adjusted disclosure on available commodity rows (K3 Important 1)', () => {
+  const sample = dailySample();
+  const lines = sample.split('\n');
+  const headerAt = lines.findIndex((line) => line.startsWith('| Instrument | Status | Value |'));
+  assert.ok(headerAt >= 0, 'the tape header exists');
+  const headers = lines[headerAt]
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+  const barAt = headers.findIndex((heading) => heading.startsWith('Normal-range bar'));
+  assert.ok(barAt >= 0, 'the Normal-range bar column exists');
+  const replaceBarSeries = (instrument, series) => {
+    const rowAt = lines.findIndex(
+      (line, index) => index > headerAt + 1 && line.startsWith(`| ${instrument} |`),
+    );
+    assert.ok(rowAt >= 0, `${instrument} row exists`);
+    const cells = lines[rowAt].split('|').slice(1, -1).map((cell) => cell.trim());
+    const cell = cells[barAt];
+    const first = cell.indexOf(' — ');
+    const second = cell.indexOf(' — ', first + 3);
+    assert.ok(first >= 0 && second > first, `${instrument} bar cell has range/series/source parts`);
+    cells[barAt] = `${cell.slice(0, first + 3)}${series}${cell.slice(second)}`;
+    const nextLines = [...lines];
+    nextLines[rowAt] = `| ${cells.join(' | ')} |`;
+    return nextLines.join('\n');
+  };
+
+  const legacy = runCheck(
+    replaceBarSeries('Brent', 'Yahoo Finance BZ=F continuous Brent'),
+  );
+  assert.equal(legacy.status, 1, 'the legacy handcrafted continuous commodity series is rejected');
+  assert.match(legacy.stdout, /daily-tape-context \(Brent:series\)/);
+
+  const noDisclosure = runCheck(
+    replaceBarSeries('gold', 'Example Market Data gold February 2027 daily closes'),
+  );
+  assert.equal(noDisclosure.status, 1, 'an available commodity row without a suffix is rejected');
+  assert.match(noDisclosure.stdout, /daily-tape-context \(gold:series\)/);
+
+  assertAccepted(
+    runCheck(
+      replaceBarSeries(
+        'Brent',
+        'ICE Brent March 2027 daily settlement (contract: March 2027)',
+      ),
+    ),
+    'the canonical contract disclosure is accepted',
+  );
+  assertAccepted(
+    runCheck(
+      replaceBarSeries(
+        'gold',
+        'Yahoo Finance GC=F roll-adjusted gold (roll-adjusted; roll dates: 2026-11-20, 2026-12-22)',
+      ),
+    ),
+    'the canonical roll-adjusted disclosure with real ordered roll dates is accepted',
+  );
+  for (const [label, series] of [
+    ['invalid roll date', 'Yahoo Finance GC=F roll-adjusted gold (roll-adjusted; roll dates: 2026-02-30)'],
+    ['unordered roll dates', 'Yahoo Finance GC=F roll-adjusted gold (roll-adjusted; roll dates: 2026-12-22, 2026-11-20)'],
+    ['missing roll dates', 'Yahoo Finance GC=F roll-adjusted gold (roll-adjusted; roll dates: )'],
+  ]) {
+    const result = runCheck(replaceBarSeries('gold', series));
+    assert.equal(result.status, 1, `${label}: malformed roll-adjusted disclosure is rejected`);
+    assert.match(result.stdout, /daily-tape-context \(gold:series\)/);
+  }
+});

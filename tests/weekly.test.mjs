@@ -264,17 +264,17 @@ function weeklyInput(overrides = {}) {
     tape: {
       current: [
         { instrument: 'S&P 500', value: 5123.45, driver: 'Asset prices', series: 'Example Market Data S&P 500 daily closes', dailyChanges: [30, 5], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
-        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks', series: 'Example Market Data gold daily closes', dailyChanges: [25, 5], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'gold', value: 2650.4, driver: 'Commodity supply shocks', series: 'Example Market Data gold daily closes', contract: 'February 2027', dailyChanges: [25, 5], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 20, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
         { instrument: 'Nikkei 225', value: 39100.5, driver: 'Currency', series: 'Example Market Data Nikkei 225 daily closes', dailyChanges: [-210, -140], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 200, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
         { instrument: 'US dollar index', value: 103.4, driver: 'Policy rates and money', series: 'Example Market Data dollar index daily closes', dailyChanges: [1.1, -0.1], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 0.8, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
-        { instrument: 'copper', value: 4.25, driver: 'Commodity supply shocks', series: 'Example Market Data copper daily closes', dailyChanges: [0.05, 0.01], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 0.1, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
+        { instrument: 'copper', value: 4.25, driver: 'Commodity supply shocks', series: 'Example Market Data copper daily closes', contract: 'March 2027', dailyChanges: [0.05, 0.01], dailyChangeDates: ['2026-12-07', '2026-12-08'], normalRange: 0.1, normalRangeSource: 'Example Market Data', normalRangeAsOf: '2026-12-11T14:00:00+08:00', normalRangePublicationTime: '2026-12-11T13:00:00+08:00', source: 'Example Market Data', publicationTime: '2026-12-11T15:00:00+08:00', asOf: '2026-12-11T15:00:00+08:00' },
       ],
       previous: [
         { instrument: 'S&P 500', value: 5090.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' },
-        { instrument: 'gold', value: 2620.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes' },
+        { instrument: 'gold', value: 2620.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes', contract: 'February 2027' },
         { instrument: 'Nikkei 225', value: 39450.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data Nikkei 225 daily closes' },
         { instrument: 'US dollar index', value: 102.4, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data dollar index daily closes' },
-        { instrument: 'copper', value: 4.2, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data copper daily closes' },
+        { instrument: 'copper', value: 4.2, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data copper daily closes', contract: 'March 2027' },
       ],
     },
     account: account(),
@@ -618,6 +618,7 @@ test('the week-over-week comparison attributes every numeric figure (A-2)', () =
             value: 2650.4,
             driver: 'Commodity supply shocks',
             series: 'Example Market Data gold daily closes',
+            contract: 'February 2027',
             dailyChanges: [5, 3], dailyChangeDates: ['2026-12-07', '2026-12-08'],
             normalRange: 20,
             normalRangeSource: 'Example Market Data',
@@ -629,7 +630,7 @@ test('the week-over-week comparison attributes every numeric figure (A-2)', () =
         ],
         previous: [
           { instrument: 'S&P 500', value: 5090.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' },
-          { instrument: 'gold', value: 2620.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes' },
+          { instrument: 'gold', value: 2620.0, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes', contract: 'February 2027' },
         ],
       },
     }),
@@ -782,12 +783,13 @@ test("the weekly moved test uses each covered day's change, not the week-over-we
           value: 5130,
           driver: 'Commodity supply shocks',
           series: 'Example Market Data gold daily closes',
+          contract: 'February 2027',
           dailyChanges: [18, -15, 20], dailyChangeDates: ['2026-12-07', '2026-12-08', '2026-12-09'],
         },
       ],
       previous: [
         { instrument: 'S&P 500', value: 5100, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' },
-        { instrument: 'gold', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes' },
+        { instrument: 'gold', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes', contract: 'February 2027' },
       ],
     },
     account: { ...account(), explanations: [] },
@@ -1113,11 +1115,11 @@ test('the weekly comparison holds ambiguous rows out of moved and lists them (AD
             ],
           },
         }),
-        row('gold', { ambiguous: false, series: 'Example Market Data gold daily closes' }),
+        row('gold', { ambiguous: false, series: 'Example Market Data gold daily closes', contract: 'February 2027' }),
       ],
       previous: [
         { instrument: 'S&P 500', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data S&P 500 daily closes' },
-        { instrument: 'gold', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes' },
+        { instrument: 'gold', value: 5090, source: 'Example Market Data', publicationTime: '2026-12-04T15:00:00+08:00', asOf: '2026-12-04T16:00:00+08:00', series: 'Example Market Data gold daily closes', contract: 'February 2027' },
       ],
     },
   });
@@ -1922,6 +1924,7 @@ test('weekly covered-day changes show all seven days and conflict lines show bot
       publicationTime: '2026-12-10T15:00:00+08:00',
       asOf: '2026-12-10T16:00:00+08:00',
       series: 'Example Market Data gold daily closes',
+      contract: 'February 2027',
     },
     conflict: {
       ambiguous: true,
@@ -2712,4 +2715,407 @@ test('weekly Conflict and Corroboration lines show a reading own prior close and
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const WEEKLY_BRENT_SERIES = 'Yahoo Finance BZ=F continuous Brent (roll dates documented)';
+
+function weeklyBrentRow(overrides = {}) {
+  return {
+    instrument: 'Brent',
+    value: 87.94,
+    driver: 'Commodity supply shocks',
+    series: WEEKLY_BRENT_SERIES,
+    contract: 'March 2027',
+    dailyChanges: [-0.51],
+    dailyChangeDates: ['2026-12-07'],
+    normalRange: 2.11,
+    normalRangeSource: 'Yahoo Finance',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+    source: 'Yahoo Finance',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+    priorClose: {
+      value: 88.45,
+      series: WEEKLY_BRENT_SERIES,
+      source: 'Yahoo Finance',
+      publicationTime: '2026-12-10T15:00:00+08:00',
+      asOf: '2026-12-10T16:00:00+08:00',
+      contract: 'March 2027',
+    },
+    ...overrides,
+  };
+}
+
+function weeklyWithAddedRow(row) {
+  const input = weeklyInput();
+  return artifact({
+    tape: {
+      current: [...input.tape.current, row],
+      previous: input.tape.previous,
+    },
+  });
+}
+
+test('weekly comparison refuses a contract roll between prior and current and accepts a like-for-like same-contract row (K3)', () => {
+  for (const [label, overrides] of [
+    ['mismatched contracts', { priorClose: { ...weeklyBrentRow().priorClose, contract: 'February 2027' } }],
+    ['missing prior contract', { priorClose: { ...weeklyBrentRow().priorClose, contract: undefined } }],
+    ['missing current contract', { contract: undefined }],
+  ]) {
+    assert.throws(
+      () => weeklyWithAddedRow(weeklyBrentRow(overrides)),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.match(message, /contract roll/i, `${label}: states the contract roll`);
+        assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+        return true;
+      },
+      label,
+    );
+  }
+  for (const [label, contract] of [
+    ['empty contract', ''],
+    ['blank contract', '   '],
+    ['non-string contract', 7],
+  ]) {
+    assert.throws(
+      () => weeklyWithAddedRow(weeklyBrentRow({ contract })),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.match(message, /contract/, `${label}: names the contract field`);
+        assert.ok(message.length <= 200, `${label}: message bounded`);
+        return true;
+      },
+    );
+  }
+
+  const likeForLike = weeklyWithAddedRow(weeklyBrentRow());
+  const comparison = likeForLike.sections['Week-over-week comparison'];
+  const brent = comparison.rows.find((row) => row.instrument === 'Brent');
+  assert.ok(brent, 'the Brent comparison row builds');
+  assert.equal(brent.contract, 'March 2027', 'the row contract is preserved');
+  assert.equal(brent.moved, false, 'a like-for-like same-contract row is not a false move');
+  assert.ok(!comparison.moved.includes('Brent'), 'the like-for-like row is not in the moved set');
+});
+
+test('weekly comparison refuses an invalid prior-close origin and discloses provider previous-close metadata (J3)', () => {
+  assert.throws(
+    () =>
+      weeklyWithAddedRow(
+        weeklyBrentRow({
+          priorClose: { ...weeklyBrentRow().priorClose, origin: 'bogus' },
+        }),
+      ),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'an invalid weekly row priorClose origin throws a TypeError');
+      const message = String(error.message);
+      assert.match(message, /Brent/, 'names the instrument');
+      assert.match(message, /origin/, 'names the origin field');
+      assert.ok(message.length <= 200, 'message bounded');
+      return true;
+    },
+  );
+
+  const conflict = { ambiguous: false, readings: [weeklyCnbcReading()] };
+  const baseRow = weeklyChinaRow(conflict);
+  const withOrigin = (origin) => ({
+    ...baseRow,
+    priorClose: { ...baseRow.priorClose, origin },
+  });
+
+  assert.throws(
+    () => weeklyWithAddedRow(withOrigin('bogus')),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'an invalid weekly prior-close origin throws a TypeError');
+      const message = String(error.message);
+      assert.match(message, /China 10-year yield/, 'names the instrument');
+      assert.match(message, /origin/, 'names the origin field');
+      assert.ok(message.length <= 200, 'message bounded');
+      return true;
+    },
+  );
+
+  const metadata = weeklyWithAddedRow(withOrigin('provider_previous_close'));
+  const rendered = renderArtifact(metadata);
+  const corroborationLine = rendered.markdown
+    .split('\n')
+    .find((line) => /^- Corroboration: China 10-year yield/.test(line));
+  assert.ok(corroborationLine, 'the weekly Corroboration line renders');
+  assert.ok(
+    corroborationLine.includes('Example Market Data (previous-close metadata)'),
+    `the weekly prior close discloses the metadata source (saw ${corroborationLine})`,
+  );
+  assert.ok(
+    rendered.html.includes('Example Market Data (previous-close metadata)'),
+    'the weekly HTML prior close discloses the metadata source',
+  );
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-metadata-'));
+  try {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, rendered.markdown, 'utf8');
+    const result = spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+    assert.equal(
+      result.status,
+      0,
+      `the weekly gate accepts the metadata prior close\nSTDOUT: ${result.stdout}\nSTDERR: ${result.stderr}`,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('weekly comparison refuses a commodity row without structured identity and discloses canonical contract or roll-adjusted identity (K3 Important 1)', () => {
+  const legacy = weeklyBrentRow({
+    series: 'Yahoo Finance BZ=F continuous Brent',
+    contract: undefined,
+    priorClose: {
+      ...weeklyBrentRow().priorClose,
+      series: 'Yahoo Finance BZ=F continuous Brent',
+      contract: undefined,
+    },
+  });
+  assert.throws(
+    () => weeklyWithAddedRow(legacy),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'the legacy continuous row is refused');
+      const message = String(error.message);
+      assert.match(message, /Brent/, 'names the instrument');
+      assert.match(message, /contract roll/i, 'states the contract roll');
+      assert.ok(message.length <= 300, 'message is bounded');
+      return true;
+    },
+  );
+
+  for (const [label, rollDates] of [
+    ['missing rollDates', undefined],
+    ['empty rollDates', []],
+    ['invalid rollDates', ['2026-02-30']],
+    ['unordered rollDates', ['2026-12-22', '2026-11-20']],
+  ]) {
+    const row = weeklyBrentRow({
+      series: 'Yahoo Finance BZ=F roll-adjusted Brent',
+      contract: undefined,
+      priorClose: {
+        ...weeklyBrentRow().priorClose,
+        series: 'Yahoo Finance BZ=F roll-adjusted Brent',
+        contract: undefined,
+      },
+      seriesRollAdjusted: true,
+      ...(rollDates === undefined ? {} : { rollDates }),
+    });
+    assert.throws(
+      () => weeklyWithAddedRow(row),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.match(message, /rollDates|roll-adjusted/i, `${label}: names the roll-date requirement`);
+        assert.ok(message.length <= 300, `${label}: message is bounded`);
+        return true;
+      },
+      label,
+    );
+  }
+
+  const contractResult = weeklyWithAddedRow(weeklyBrentRow());
+  const contractRendered = renderArtifact(contractResult);
+  assert.ok(
+    contractRendered.markdown.includes('(contract: March 2027)'),
+    'the weekly Series and bar cells disclose the specific contract canonically',
+  );
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-contract-'));
+  try {
+    const check = (markdown) => {
+      const file = path.join(dir, '2026-12-13-weekly.md');
+      fs.writeFileSync(file, markdown, 'utf8');
+      return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+    };
+    assert.equal(check(contractRendered.markdown).status, 0, 'the specific-contract weekly passes the gate');
+    const legacyGate = check(
+      contractRendered.markdown
+        .split('\n')
+        .map((line) =>
+          line.startsWith('| Brent |')
+            ? line.replace(
+                /Yahoo Finance BZ=F continuous Brent \(roll dates documented\) \(contract: March 2027\)/g,
+                'Yahoo Finance BZ=F continuous Brent',
+              )
+            : line,
+        )
+        .join('\n'),
+    );
+    assert.equal(legacyGate.status, 1, 'the legacy continuous weekly row fails the gate');
+    assert.match(legacyGate.stdout, /weekly-comparison-row \(Brent\)/);
+
+    const rollRow = weeklyBrentRow({
+      series: 'Yahoo Finance BZ=F roll-adjusted Brent',
+      contract: undefined,
+      priorClose: {
+        ...weeklyBrentRow().priorClose,
+        series: 'Yahoo Finance BZ=F roll-adjusted Brent',
+        contract: undefined,
+      },
+      seriesRollAdjusted: true,
+      rollDates: ['2026-11-20', '2026-12-22'],
+    });
+    const rollRendered = renderArtifact(weeklyWithAddedRow(rollRow));
+    const disclosure =
+      'Yahoo Finance BZ=F roll-adjusted Brent (roll-adjusted; roll dates: 2026-11-20, 2026-12-22)';
+    const brentLine = rollRendered.markdown
+      .split('\n')
+      .find((line) => line.startsWith('| Brent |'));
+    assert.ok(brentLine, 'the roll-adjusted Brent row renders');
+    assert.equal(
+      brentLine.split(disclosure).length - 1,
+      2,
+      'the weekly Series and bar cells both carry the canonical roll-adjusted disclosure',
+    );
+    assert.equal(check(rollRendered.markdown).status, 0, 'the documented roll-adjusted weekly passes the gate');
+    const undocumentedRoll = check(
+      rollRendered.markdown.replace(
+        / \(roll-adjusted; roll dates: 2026-11-20, 2026-12-22\)/g,
+        '',
+      ),
+    );
+    assert.equal(undocumentedRoll.status, 1, 'the roll-adjusted weekly row without disclosure fails the gate');
+    assert.match(undocumentedRoll.stdout, /weekly-comparison-row \(Brent\)/);
+    assert.ok(
+      rollRendered.html.includes('Yahoo Finance BZ=F roll-adjusted Brent (roll-adjusted; roll dates: 2026-11-20, 2026-12-22)'),
+      'the weekly HTML discloses the roll-adjusted identity',
+    );
+
+    // Unavailable commodity rows are exempt from the identity requirement.
+    const unavailable = weeklyWithAddedRow({
+      instrument: 'copper',
+      status: 'unavailable',
+      unavailable: true,
+    });
+    const unavailableRendered = renderArtifact(unavailable);
+    assert.equal(
+      check(unavailableRendered.markdown).status,
+      0,
+      'the unavailable commodity weekly row passes the gate',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('weekly comparison requires the previous value to carry the current specific contract (K3 Minor 3)', () => {
+  const build = (previousOverride = {}) => {
+    const input = weeklyInput();
+    const previous = {
+      instrument: 'Brent',
+      value: 88.45,
+      source: 'Yahoo Finance',
+      publicationTime: '2026-12-04T15:00:00+08:00',
+      asOf: '2026-12-04T16:00:00+08:00',
+      series: WEEKLY_BRENT_SERIES,
+      contract: 'March 2027',
+      ...previousOverride,
+    };
+    return artifact({
+      tape: {
+        current: [...input.tape.current, weeklyBrentRow()],
+        previous: [...input.tape.previous, previous],
+      },
+    });
+  };
+  const matched = build();
+  const brent = matched.sections['Week-over-week comparison'].rows.find(
+    (row) => row.instrument === 'Brent',
+  );
+  assert.equal(brent.contract, 'March 2027');
+  assert.equal(brent.change, -0.51);
+  for (const [label, previousOverride] of [
+    ['cross-contract previous value', { contract: 'February 2027' }],
+    ['missing previous contract', { contract: undefined }],
+  ]) {
+    assert.throws(
+      () => build(previousOverride),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.match(message, /contract roll/i, `${label}: states the contract roll`);
+        assert.ok(message.length <= 300, `${label}: message is bounded`);
+        return true;
+      },
+      label,
+    );
+  }
+});
+
+test('weekly comparison enforces same-provider metadata and a same-contract conflict reading prior (J3 Minor 1, K3 Minor 2)', () => {
+  assert.throws(
+    () =>
+      weeklyWithAddedRow(
+        weeklyBrentRow({
+          priorClose: {
+            ...weeklyBrentRow().priorClose,
+            source: 'CNBC',
+            origin: 'provider_previous_close',
+          },
+        }),
+      ),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'cross-vendor metadata prior is refused');
+      const message = String(error.message);
+      assert.match(message, /Brent/, 'names the instrument');
+      assert.match(message, /same provider|provider_previous_close/i, 'names the same-provider rule');
+      assert.ok(message.length <= 300);
+      return true;
+    },
+  );
+
+  const conflictRow = (readingPriorOverride) =>
+    weeklyBrentRow({
+      conflict: {
+        ambiguous: false,
+        readings: [
+          {
+            value: 87.94,
+            source: 'Yahoo Finance',
+            publicationTime: '2026-12-11T15:00:00+08:00',
+            asOf: '2026-12-11T15:00:00+08:00',
+            priorClose: {
+              value: 88.45,
+              source: 'Yahoo Finance',
+              publicationTime: '2026-12-10T15:00:00+08:00',
+              asOf: '2026-12-10T16:00:00+08:00',
+              contract: 'March 2027',
+              ...readingPriorOverride,
+            },
+          },
+        ],
+      },
+    });
+  for (const [label, readingPriorOverride] of [
+    ['cross-contract reading prior', { contract: 'February 2027' }],
+    ['missing contract on reading prior', { contract: undefined }],
+  ]) {
+    assert.throws(
+      () => weeklyWithAddedRow(conflictRow(readingPriorOverride)),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.match(message, /contract roll/i, `${label}: states the contract roll`);
+        assert.ok(message.length <= 300, `${label}: message is bounded`);
+        return true;
+      },
+      label,
+    );
+  }
+  const same = weeklyWithAddedRow(conflictRow({}));
+  assert.equal(
+    same.sections['Week-over-week comparison'].rows.find((row) => row.instrument === 'Brent')
+      .ambiguous,
+    false,
+  );
 });

@@ -304,3 +304,218 @@ test('the docs state the instrument-native tape display precision and per-readin
     );
   }
 });
+
+test('the docs state same-series provider previous-close metadata, no normal-range substitution and the missing-session rule (J3)', () => {
+  const parameters = read('../reference/parameters.md');
+  const output = read('../reference/output-contract.md');
+  const operations = read('../reference/operations.md');
+  const skill = read('../SKILL.md');
+
+  assert.match(parameters, /provider_previous_close/, 'parameters.md names the provider_previous_close origin');
+  assert.match(parameters, /daily_bar/, 'parameters.md names the daily_bar origin');
+  for (const [name, text] of [
+    ['parameters.md', parameters],
+    ['output-contract.md', output],
+    ['operations.md', operations],
+    ['SKILL.md', skill],
+  ]) {
+    assert.match(
+      text,
+      /previous[- ]close metadata/i,
+      `${name}: states previous-close metadata disclosure`,
+    );
+    assert.match(
+      text,
+      /\(previous-close metadata\)/,
+      `${name}: names the disclosure token (previous-close metadata)`,
+    );
+    assert.match(
+      text,
+      /same\s+provider'?s?\s+own\s+previous[- ]close\s+field/i,
+      `${name}: states the same-provider previous-close metadata rule`,
+    );
+    assert.match(
+      text,
+      /(not\s+reconstructed|not\s+substituted|never\s+substituted|no\s+substitution)/i,
+      `${name}: states a missing session is not reconstructed or substituted into the history`,
+    );
+    assert.match(
+      text,
+      /(fewer\s+than\s+60|less\s+than\s+60)[^.]{0,200}(unavailable|bar\s+cannot\s+be\s+computed)/i,
+      `${name}: states fewer than 60 actual daily changes leaves the row unavailable with the gap`,
+    );
+    assert.match(
+      text,
+      /(different|other)\s+(vendor|provider)[^.]{0,160}(conflict|corroborat)/i,
+      `${name}: states another vendor's previous close is conflict/corroboration only`,
+    );
+    assert.match(
+      text,
+      /no\s+same-series\s+prior\s+close[^.]{0,160}(unavailable|gap)/i,
+      `${name}: states no same-series prior close leaves the row unavailable with the gap`,
+    );
+    assert.match(
+      text,
+      /provider_previous_close[^.]{0,220}same provider/i,
+      `${name}: states that provider previous-close metadata must come from the same provider as the quote`,
+    );
+  }
+});
+
+test('the docs state the commodity contract-roll guard and the corrected-item review rule (K3, K1-merge)', () => {
+  const parameters = read('../reference/parameters.md');
+  const output = read('../reference/output-contract.md');
+  const operations = read('../reference/operations.md');
+  const skill = read('../SKILL.md');
+  for (const [name, text] of [
+    ['parameters.md', parameters],
+    ['output-contract.md', output],
+    ['operations.md', operations],
+    ['SKILL.md', skill],
+  ]) {
+    for (const instrument of ['Brent', 'gold', 'copper']) {
+      assert.match(text, new RegExp(`\\b${instrument}\\b`), `${name}: names ${instrument}`);
+    }
+    assert.match(text, /specific\s+contract/i, `${name}: states the series identifies the specific contract`);
+    assert.match(
+      text,
+      /documented\s+roll-adjusted\s+continuous\s+series[^.]{0,120}documented\s+roll\s+dates/i,
+      `${name}: states the documented roll-adjusted continuous series with documented roll dates`,
+    );
+    assert.match(
+      text,
+      /like-for-like\s+on\s+the\s+same\s+contract/i,
+      `${name}: states quote, prior close, bar and normal range are like-for-like on the same contract`,
+    );
+    assert.match(
+      text,
+      /series\s+identity\s+is\s+mandatory[^.]{0,160}unavailable\s+rows\s+are\s+exempt/i,
+      `${name}: states mandatory series identity for available commodity rows with unavailable rows exempt`,
+    );
+    assert.match(
+      text,
+      /non-empty\s+`?contract`?\s+on\s+the\s+row\s+and\s+on\s+`?priorClose`?/i,
+      `${name}: states the non-empty contract on the row and priorClose`,
+    );
+    assert.match(
+      text,
+      /seriesRollAdjusted:\s*true/i,
+      `${name}: names the structured roll-adjusted flag`,
+    );
+    assert.match(
+      text,
+      /rollDates[^.]{0,220}YYYY-MM-DD/i,
+      `${name}: states documented rollDates as real YYYY-MM-DD calendar dates`,
+    );
+    assert.match(
+      text,
+      /row\s+without\s+either\s+structured\s+identity\s+is\s+refused/i,
+      `${name}: states a row without either structured identity is refused`,
+    );
+    assert.match(
+      text,
+      /both\s+must\s+be\s+present\s+and\s+equal/i,
+      `${name}: states both contract sides must be present and equal`,
+    );
+    assert.match(
+      text,
+      /bounded\s+TypeError[^.]{0,220}naming\s+the\s+instrument[^.]{0,160}contract\s+roll/i,
+      `${name}: states a bounded TypeError naming the instrument and stating the contract roll`,
+    );
+    assert.match(
+      text,
+      /before\s+change,\s+ratio\s+or\s+moved\s+is\s+computed/i,
+      `${name}: states the roll guard runs before change, ratio or moved`,
+    );
+    const rollSentence = sentences(text).find(
+      (sentence) =>
+        /roll/i.test(sentence) &&
+        /not\s+a\s+close-to-close\s+move/i.test(sentence) &&
+        /never\s+marks?\s+the\s+row\s+moved|never\s+qualified|never\s+qualifies|never\s+selected|never\s+selects|never\s+triggers/i.test(
+          sentence,
+        ),
+    );
+    assert.ok(
+      rollSentence,
+      `${name}: states a contract roll is not a close-to-close move and never marks moved, qualifies or selects an item, or triggers a rehearsal`,
+    );
+    assert.match(
+      text,
+      /rows?\s+without\s+contract\s+metadata[^.]{0,160}(existing\s+behavior|legacy|unchanged)/i,
+      `${name}: states rows without contract metadata keep existing behavior`,
+    );
+    assert.match(
+      text,
+      /series\s+label[^.]{0,160}names?\s+the\s+contract[^.]{0,80}documented\s+continuous\s+series/i,
+      `${name}: states the series label names the contract or documented continuous series`,
+    );
+    assert.match(
+      text,
+      /\(contract:\s*<contract>\)/,
+      `${name}: states the canonical contract disclosure in the bar and Series display`,
+    );
+    assert.match(
+      text,
+      /\(roll-adjusted;\s*roll\s+dates:\s*<d1>,\s*<d2>\)/,
+      `${name}: states the canonical roll-adjusted disclosure with roll dates`,
+    );
+    assert.match(
+      text,
+      /gates?[^.]{0,160}reject\s+an\s+undocumented\s+continuous\s+commodity\s+series/i,
+      `${name}: states the gate rejects an undocumented continuous commodity series`,
+    );
+    assert.match(
+      text,
+      /conflict\s+reading'?s?\s+own\s+`?priorClose`?\s+must\s+name\s+the\s+same\s+contract/i,
+      `${name}: states a conflict reading prior must name the same contract`,
+    );
+    assert.match(
+      text,
+      /weekly\s+comparison'?s?\s+previous\s+value\s+must\s+name\s+the\s+same\s+contract/i,
+      `${name}: states the weekly previous value must name the same contract`,
+    );
+  }
+
+  const learning = read('../reference/learning-loop.md');
+  const schema = read('../reference/records-schema.md');
+  for (const [name, text] of [
+    ['parameters.md', parameters],
+    ['output-contract.md', output],
+    ['operations.md', operations],
+    ['SKILL.md', skill],
+    ['learning-loop.md', learning],
+    ['records-schema.md', schema],
+  ]) {
+    const correctionSentence = sentences(text).find(
+      (sentence) =>
+        /correct(?:ed|ion)/i.test(sentence) &&
+        /review/i.test(sentence) &&
+        /(pending\s+admission|verdict|credit)/i.test(sentence),
+    );
+    assert.ok(
+      correctionSentence,
+      `${name}: states a correction reviews the linked explanation verdict, pending admission and credit`,
+    );
+    assert.match(
+      text,
+      /no\s+credit[^.]{0,160}(corrected\s+false\s+move|false\s+move)|corrected\s+false\s+move[^.]{0,160}no\s+credit/i,
+      `${name}: states no credit is granted for an explanation of a corrected false move`,
+    );
+  }
+});
+
+test('the 9.8 design wording states commodity contract identity and same-contract prior close (K3)', () => {
+  const design = read('../docs/design/market-desk-design.md');
+  for (const [label, fragment] of [
+    [
+      'Normal-range series',
+      'For commodity tape instruments (Brent, gold, copper) the named series identifies the specific contract or is a documented roll-adjusted continuous series with documented roll dates, and the quote, prior close, bar and normal range are like-for-like on the same contract.',
+    ],
+    [
+      'Prior close',
+      'For commodity tape instruments the previous close is from the same contract; a contract roll between bars is not a close-to-close change and never marks a row moved or qualifies an item or rehearsal.',
+    ],
+  ]) {
+    assert.ok(design.includes(fragment), `the 9.8 ${label} row carries the approved commodity wording`);
+  }
+});

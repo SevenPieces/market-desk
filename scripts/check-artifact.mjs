@@ -12,8 +12,9 @@
 import fs from 'node:fs';
 
 import { REQUIRED_SECTIONS } from './lib/contract.mjs';
-import { TAPE_INSTRUMENTS } from './lib/parameters.mjs';
+import { CONTRACT_INSTRUMENTS, TAPE_INSTRUMENTS } from './lib/parameters.mjs';
 import { containsPlaceholderToken, isPlaceholderText, isRealSource, policyRateHeadIssue } from './lib/source.mjs';
+import { parseCanonicalSeriesDisclosure } from './lib/tape-identity.mjs';
 import { movedForChange, parseDisplayedChange } from './lib/tape-format.mjs';
 import { isTimestamp, toMillis } from './lib/time.mjs';
 
@@ -200,20 +201,24 @@ function parsePriorCell(cell, { allowPercent = false } = {}) {
   return true;
 }
 
-function parseBarCell(cell) {
+function parseBarCellParts(cell) {
   const parts = splitAttributedTail(cell);
-  if (parts === null) return false;
+  if (parts === null) return null;
   const first = parts.prefix.indexOf(ATTRIBUTED_SEPARATOR);
-  if (first < 0) return false;
+  if (first < 0) return null;
   const second = parts.prefix.indexOf(ATTRIBUTED_SEPARATOR, first + ATTRIBUTED_SEPARATOR.length);
-  if (second < 0) return false;
+  if (second < 0) return null;
   const range = parts.prefix.slice(0, first).trim();
   const series = parts.prefix.slice(first + ATTRIBUTED_SEPARATOR.length, second).trim();
   const source = parts.prefix.slice(second + ATTRIBUTED_SEPARATOR.length).trim();
   const rangeNumber = parseSignedNumber(range);
-  if (rangeNumber === null || rangeNumber < 0) return false;
-  if (isPlaceholderSource(series) || isPlaceholderSource(source)) return false;
-  return true;
+  if (rangeNumber === null || rangeNumber < 0) return null;
+  if (isPlaceholderSource(series) || isPlaceholderSource(source)) return null;
+  return { range: rangeNumber, series, source };
+}
+
+function parseBarCell(cell) {
+  return parseBarCellParts(cell) !== null;
 }
 
 function parsePreviousCell(cell) {
@@ -1341,8 +1346,16 @@ function checkDailyStructure(lines, cadence, sections) {
       if (priorAt >= 0 && !parsePriorCell(priorCell)) {
         problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:prior)`);
       }
-      if (barAt >= 0 && !parseBarCell(barCell)) {
-        problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:bar)`);
+      if (barAt >= 0) {
+        const barParts = parseBarCellParts(barCell);
+        if (barParts === null) {
+          problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:bar)`);
+        } else if (
+          CONTRACT_INSTRUMENTS.includes(name) &&
+          parseCanonicalSeriesDisclosure(barParts.series) === null
+        ) {
+          problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:series)`);
+        }
       }
       if (ratioAt >= 0) {
         const ratioCell = String(cells[ratioAt] ?? '').trim();
@@ -1739,7 +1752,24 @@ function checkWeeklyComparison(cadence, sections) {
     if (seriesAt < 0 || isBlankAttribution(cells[seriesAt] ?? '')) rowProblem = true;
     if (sourceAt < 0 || isPlaceholderSource(cells[sourceAt] ?? '')) rowProblem = true;
     const barCell = barAt >= 0 ? (cells[barAt] ?? '') : '';
-    if (!parseBarCell(barCell)) rowProblem = true;
+    const barParts = parseBarCellParts(barCell);
+    if (barParts === null) rowProblem = true;
+    if (CONTRACT_INSTRUMENTS.includes(name)) {
+      const seriesCell = seriesAt >= 0 ? (cells[seriesAt] ?? '').trim() : '';
+      if (
+        seriesAt < 0 ||
+        isBlankAttribution(seriesCell) ||
+        parseCanonicalSeriesDisclosure(seriesCell) === null
+      ) {
+        rowProblem = true;
+      }
+      if (
+        barParts !== null &&
+        parseCanonicalSeriesDisclosure(barParts.series) === null
+      ) {
+        rowProblem = true;
+      }
+    }
     const previousCell = previousAt >= 0 ? (cells[previousAt] ?? '').trim() : '';
     if (previousAt >= 0 && !isBlankAttribution(previousCell)) {
       if (/^[+-]?\d/.test(previousCell) || previousCell.includes('—')) {

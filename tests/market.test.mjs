@@ -584,7 +584,8 @@ test('a material conflicting reading must be flagged ambiguous and held out of s
       value: 100,
       normalRange: 2,
       series: goldSeries,
-      priorClose: priorFor(goldSeries),
+      contract: 'Example Contract',
+      priorClose: { ...priorFor(goldSeries), contract: 'Example Contract' },
     }),
   );
   const selected = selectableTapeRows([material, gold]);
@@ -893,7 +894,10 @@ test('over-limit instrument, tier and actorDomain values are bounded with a leng
   bounded('assignDomain actorDomain', () => assignDomain({ actorDomain: long }));
 });
 
-function realTapeRow(instrument, { value, prior, normalRange, conflict }) {
+function realTapeRow(
+  instrument,
+  { value, prior, normalRange, conflict, origin, contract, priorContract },
+) {
   const series = `Example Market Data ${instrument} daily closes`;
   const params = {
     instrument,
@@ -909,12 +913,15 @@ function realTapeRow(instrument, { value, prior, normalRange, conflict }) {
       publicationTime: '2026-12-24T15:00:00+08:00',
       asOf: '2026-12-24T16:00:00+08:00',
       series,
+      ...(origin === undefined ? {} : { origin }),
+      ...(priorContract === undefined ? {} : { contract: priorContract }),
     },
     normalRange,
     normalRangeSource: 'Example Market Data',
     normalRangeAsOf: '2026-12-27T15:00:00+08:00',
     normalRangePublicationTime: '2026-12-27T14:00:00+08:00',
   };
+  if (contract !== undefined) params.contract = contract;
   if (conflict !== undefined) params.conflict = conflict;
   return tapeRow(params);
 }
@@ -929,7 +936,13 @@ test('a tape row rounds the change at instrument native precision and derives ra
     ['copper', 5.5125, 5.411, 0.115, 0.1015, 0.883, false],
   ];
   for (const [instrument, value, prior, normalRange, change, ratio, moved] of cases) {
-    const row = realTapeRow(instrument, { value, prior, normalRange });
+    const contract = instrument === 'copper' ? 'Example Contract' : undefined;
+    const row = realTapeRow(instrument, {
+      value,
+      prior,
+      normalRange,
+      ...(contract === undefined ? {} : { contract, priorContract: contract }),
+    });
     assert.equal(row.change, change, `${instrument}: native-rounded change`);
     assert.equal(row.normalRangeRatio, ratio, `${instrument}: ratio from rounded change`);
     assert.equal(row.moved, moved, `${instrument}: moved from rounded change`);
@@ -1072,4 +1085,570 @@ test('a reading priorClose is optional and validated when present (J1)', () => {
       },
     );
   }
+});
+
+test('normalRange refuses fewer than 60 actual changes and missing or non-finite changes without substitution (J3)', () => {
+  assert.throws(
+    () => normalRange(SIXTY_CHANGES.slice(0, 59)),
+    (error) => {
+      assert.ok(error instanceof RangeError, 'fewer than 60 changes throws a RangeError');
+      assert.match(String(error.message), /60 daily changes/);
+      return true;
+    },
+  );
+  for (const [label, bad] of [
+    ['undefined', undefined],
+    ['null', null],
+    ['NaN', NaN],
+    ['Infinity', Infinity],
+    ['numeric string', '1'],
+  ]) {
+    const changes = [...SIXTY_CHANGES];
+    changes[changes.length - 1] = bad;
+    assert.throws(
+      () => normalRange(changes),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        assert.match(String(error.message), /finite daily changes/);
+        return true;
+      },
+      `${label}: a missing or non-finite change is refused`,
+    );
+  }
+  const sparse = [...SIXTY_CHANGES];
+  delete sparse[sparse.length - 1];
+  assert.throws(() => normalRange(sparse), TypeError, 'a sparse hole is refused');
+});
+
+test('a same-series provider previous-close metadata prior is accepted and preserved (J3)', () => {
+  const series = 'Yahoo Finance S&P 500 daily closes';
+  const row = tapeRow({
+    instrument: 'S&P 500',
+    status: 'open',
+    value: 100,
+    source: 'Yahoo Finance',
+    publicationTime: '2026-12-23T15:00:00+08:00',
+    asOf: '2026-12-23T15:00:00+08:00',
+    series,
+    priorClose: {
+      value: 99,
+      source: 'Yahoo Finance',
+      publicationTime: '2026-12-22T15:00:00+08:00',
+      asOf: '2026-12-22T15:00:00+08:00',
+      series,
+      origin: 'provider_previous_close',
+    },
+    normalRange: 2,
+    normalRangeSource: 'Yahoo Finance',
+    normalRangePublicationTime: '2026-12-23T14:00:00+08:00',
+    normalRangeAsOf: '2026-12-23T15:00:00+08:00',
+  });
+  assert.equal(row.priorClose.origin, 'provider_previous_close', 'metadata origin is preserved');
+  assert.equal(row.priorClose.series, series, 'the prior close stays on the same named series');
+  assert.equal(row.change, 1);
+  assert.equal(row.normalRangeRatio, 0.5);
+  assert.equal(row.moved, false);
+
+  // The omitted origin is the daily_bar default and keeps the prior shape.
+  const omitted = realTapeRow('S&P 500', { value: 100, prior: 99, normalRange: 2 });
+  assert.ok(!('origin' in omitted.priorClose), 'omitted origin stays absent');
+  const explicitDaily = realTapeRow('S&P 500', {
+    value: 100,
+    prior: 99,
+    normalRange: 2,
+    origin: 'daily_bar',
+  });
+  assert.equal(explicitDaily.priorClose.origin, 'daily_bar', 'daily_bar origin is accepted');
+});
+
+test('metadata prior close is accepted only for the same named series (J3)', () => {
+  const series = 'Yahoo Finance S&P 500 daily closes';
+  assert.throws(
+    () =>
+      tapeRow({
+        instrument: 'S&P 500',
+        status: 'open',
+        value: 100,
+        source: 'Yahoo Finance',
+        publicationTime: '2026-12-23T15:00:00+08:00',
+        asOf: '2026-12-23T15:00:00+08:00',
+        series,
+        priorClose: {
+          value: 99,
+          source: 'Yahoo Finance',
+          publicationTime: '2026-12-22T15:00:00+08:00',
+          asOf: '2026-12-22T15:00:00+08:00',
+          series: 'Yahoo Finance S&P 500 index (other series)',
+          origin: 'provider_previous_close',
+        },
+        normalRange: 2,
+        normalRangeSource: 'Yahoo Finance',
+        normalRangePublicationTime: '2026-12-23T14:00:00+08:00',
+        normalRangeAsOf: '2026-12-23T15:00:00+08:00',
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a mismatched series throws a TypeError');
+      assert.match(String(error.message), /S&P 500/);
+      assert.match(String(error.message), /same named series/);
+      assert.ok(String(error.message).length <= 200);
+      return true;
+    },
+  );
+});
+
+test('an invalid prior-close origin is refused with a bounded TypeError naming the instrument (J3)', () => {
+  for (const [label, origin] of [
+    ['unknown origin', 'provider_close'],
+    ['wrong case', 'DAILY_BAR'],
+    ['empty string', ''],
+    ['null', null],
+    ['number', 1],
+    ['long hostile', `CANARY-SECRET-123${'A'.repeat(300)}`],
+  ]) {
+    assert.throws(
+      () => realTapeRow('S&P 500', { value: 100, prior: 99, normalRange: 2, origin }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /S&P 500/, `${label}: names the instrument`);
+        assert.match(message, /origin/, `${label}: names the origin field`);
+        assert.ok(message.length <= 200, `${label}: message bounded (${message.length})`);
+        assert.ok(!message.includes('CANARY-SECRET-123'), `${label}: canary absent`);
+        return true;
+      },
+    );
+  }
+  const reading = (overrides = {}) => ({
+    value: 100,
+    source: 'Other Wire',
+    publicationTime: '2026-12-27T15:00:00+08:00',
+    asOf: '2026-12-27T15:00:00+08:00',
+    ...overrides,
+  });
+  const readingPrior = {
+    value: 99,
+    source: 'Other Wire',
+    publicationTime: '2026-12-24T15:00:00+08:00',
+    asOf: '2026-12-24T16:00:00+08:00',
+    origin: 'bogus',
+  };
+  assert.throws(
+    () =>
+      realTapeRow('S&P 500', {
+        value: 100,
+        prior: 99,
+        normalRange: 2,
+        conflict: { ambiguous: false, readings: [reading({ priorClose: readingPrior })] },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'reading priorClose origin is validated');
+      const message = String(error.message);
+      assert.match(message, /S&P 500/);
+      assert.match(message, /origin/);
+      assert.ok(message.length <= 200);
+      return true;
+    },
+  );
+});
+
+test('a missing provider daily session uses same-provider metadata without entering the normal-range history (J3)', () => {
+  // 60 actual daily close-to-close changes (no reconstructed session) give a width of 2.
+  const actualChanges = [...SIXTY_CHANGES];
+  assert.equal(normalRange(actualChanges), 2, 'the bar comes from the 60 actual changes');
+  const series = 'Yahoo Finance S&P 500 daily closes';
+  const row = tapeRow({
+    instrument: 'S&P 500',
+    status: 'open',
+    value: 5200,
+    source: 'Yahoo Finance',
+    publicationTime: '2026-12-23T15:00:00+08:00',
+    asOf: '2026-12-23T23:00:00+08:00',
+    series,
+    priorClose: {
+      value: 5170,
+      source: 'Yahoo Finance',
+      publicationTime: '2026-12-22T15:00:00+08:00',
+      asOf: '2026-12-22T23:00:00+08:00',
+      series,
+      origin: 'provider_previous_close',
+    },
+    normalRange: normalRange(actualChanges),
+    normalRangeSource: 'Yahoo Finance',
+    normalRangePublicationTime: '2026-12-23T14:00:00+08:00',
+    normalRangeAsOf: '2026-12-23T23:00:00+08:00',
+  });
+  assert.equal(row.priorClose.origin, 'provider_previous_close');
+  assert.equal(row.normalRange, 2, 'the metadata prior is not added to the 60-day history');
+  assert.equal(row.change, 30);
+  assert.equal(row.moved, true);
+  // With only 59 actual changes the bar cannot be computed; nothing is substituted.
+  assert.throws(() => normalRange(actualChanges.slice(0, 59)), RangeError);
+});
+
+test('a contract roll between the prior and current bar is refused before change, ratio or moved (K3)', () => {
+  const series = 'Yahoo Finance BZ=F continuous Brent (roll dates documented)';
+  const params = (overrides = {}) => {
+    const base = {
+      instrument: 'Brent',
+      status: 'open',
+      value: 87.94,
+      source: 'Yahoo Finance',
+      publicationTime: '2026-12-24T20:05:00+08:00',
+      asOf: '2026-12-24T20:05:00+08:00',
+      series,
+      contract: 'March 2027',
+      priorClose: {
+        value: 90.65,
+        source: 'Yahoo Finance',
+        publicationTime: '2026-12-23T20:05:00+08:00',
+        asOf: '2026-12-23T20:05:00+08:00',
+        series,
+        contract: 'February 2027',
+      },
+      normalRange: 2.11,
+      normalRangeSource: 'Yahoo Finance',
+      normalRangePublicationTime: '2026-12-24T20:05:00+08:00',
+      normalRangeAsOf: '2026-12-24T20:05:00+08:00',
+    };
+    const merged = { ...base, ...overrides };
+    if (overrides.priorClose !== undefined) {
+      merged.priorClose = { ...base.priorClose, ...overrides.priorClose };
+    }
+    return merged;
+  };
+  const rollCases = [
+    ['mismatched contracts', params()],
+    [
+      'missing prior contract',
+      params({ priorClose: { contract: undefined } }),
+    ],
+    ['missing current contract', params({ contract: undefined })],
+  ];
+  for (const [label, input] of rollCases) {
+    assert.throws(
+      () => tapeRow(input),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.match(message, /contract roll/i, `${label}: states the contract roll`);
+        assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+        return true;
+      },
+      label,
+    );
+  }
+  for (const [label, contract] of [
+    ['empty contract', ''],
+    ['blank contract', '   '],
+    ['non-string contract', 7],
+    ['null contract', null],
+  ]) {
+    assert.throws(
+      () => tapeRow(params({ contract })),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.match(message, /contract/, `${label}: names the contract field`);
+        assert.ok(message.length <= 200, `${label}: message bounded (${message.length})`);
+        return true;
+      },
+    );
+  }
+  const long = `CANARY-SECRET-123${'A'.repeat(300)}`;
+  assert.throws(
+    () => tapeRow(params({ contract: long })),
+    (error) => {
+      const message = String(error.message);
+      assert.match(message, /Brent/);
+      assert.match(message, /contract roll/i);
+      assert.ok(!message.includes('CANARY-SECRET-123'), 'canary absent');
+      assert.ok(message.length <= 300, 'long contract value is bounded');
+      return true;
+    },
+  );
+
+  // A like-for-like same-contract prior builds with correct derived values.
+  const likeForLike = tapeRow(
+    params({
+      value: 87.94,
+      priorClose: { value: 88.45, contract: 'March 2027' },
+    }),
+  );
+  assert.equal(likeForLike.contract, 'March 2027', 'row contract is preserved');
+  assert.equal(likeForLike.priorClose.contract, 'March 2027', 'prior contract is preserved');
+  assert.equal(likeForLike.change, -0.51);
+  assert.equal(likeForLike.normalRangeRatio, 0.242);
+  assert.equal(likeForLike.moved, false, 'March 87.94 vs own prior 88.45 is not a false move');
+
+  // Rows without contract or roll-adjusted metadata are refused for a
+  // commodity/contract instrument, naming the instrument.
+  assert.throws(
+    () => realTapeRow('Brent', { value: 90.8, prior: 90.65, normalRange: 2.11 }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'missing commodity metadata throws a TypeError');
+      const message = String(error.message);
+      assert.match(message, /Brent/);
+      assert.match(message, /contract roll/i);
+      assert.ok(message.length <= 300);
+      return true;
+    },
+  );
+});
+
+function brentTapeInput(overrides = {}) {
+  const series = overrides.series ?? 'Yahoo Finance BZ=F continuous Brent';
+  const priorClose = {
+    value: 90.65,
+    source: 'Yahoo Finance',
+    publicationTime: '2026-12-23T20:05:00+08:00',
+    asOf: '2026-12-23T20:05:00+08:00',
+    series,
+    ...(overrides.priorClose ?? {}),
+  };
+  const { series: _series, priorClose: _priorClose, ...rest } = overrides;
+  return {
+    instrument: 'Brent',
+    status: 'open',
+    value: 87.94,
+    source: 'Yahoo Finance',
+    publicationTime: '2026-12-24T20:05:00+08:00',
+    asOf: '2026-12-24T20:05:00+08:00',
+    series,
+    priorClose,
+    normalRange: 2.11,
+    normalRangeSource: 'Yahoo Finance',
+    normalRangePublicationTime: '2026-12-24T20:05:00+08:00',
+    normalRangeAsOf: '2026-12-24T20:05:00+08:00',
+    ...rest,
+  };
+}
+
+test('the legacy BZ=F continuous roll without structured series identity is refused by tapeRow (K3 Important 1)', () => {
+  assert.throws(
+    () => tapeRow(brentTapeInput()),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a no-metadata commodity row throws a TypeError');
+      const message = String(error.message);
+      assert.match(message, /Brent/, 'names the instrument');
+      assert.match(message, /contract roll/i, 'states the contract roll');
+      assert.ok(message.length <= 300, 'message is bounded');
+      return true;
+    },
+  );
+  // A row that is neither a specific contract nor flagged roll-adjusted is
+  // refused even when a bare seriesRollAdjusted:false/rollDates combination is supplied.
+  for (const [label, overrides] of [
+    ['explicit false flag without a contract', { seriesRollAdjusted: false }],
+    ['rollDates without the flag', { rollDates: ['2026-11-20'] }],
+  ]) {
+    assert.throws(
+      () => tapeRow(brentTapeInput(overrides)),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        assert.match(String(error.message), /Brent/);
+        assert.match(String(error.message), /contract roll|rollDates/i);
+        assert.ok(String(error.message).length <= 300);
+        return true;
+      },
+      label,
+    );
+  }
+  // Unavailable commodity rows are exempt from the identity requirement.
+  const unavailable = tapeRow({ instrument: 'Brent', status: 'unavailable' });
+  assert.equal(unavailable.status, 'unavailable');
+  assert.equal(unavailable.value, null);
+  assert.equal(unavailable.moved, false);
+});
+
+test('a documented roll-adjusted continuous commodity series with ordered real roll dates is accepted (K3)', () => {
+  const row = tapeRow(
+    brentTapeInput({
+      series: 'Yahoo Finance BZ=F roll-adjusted Brent',
+      seriesRollAdjusted: true,
+      rollDates: ['2026-11-20', '2026-12-22'],
+      priorClose: { value: 88.45 },
+      value: 87.94,
+    }),
+  );
+  assert.equal(row.seriesRollAdjusted, true, 'the roll-adjusted flag is preserved');
+  assert.deepEqual([...row.rollDates], ['2026-11-20', '2026-12-22'], 'the roll dates are preserved');
+  assert.ok(Object.isFrozen(row.rollDates), 'the roll dates are frozen');
+  assert.ok(!('contract' in row), 'the roll-adjusted row carries no specific contract');
+  assert.ok(Object.isFrozen(row), 'the row is frozen');
+  assert.equal(row.change, -0.51);
+  assert.equal(row.normalRangeRatio, 0.242);
+  assert.equal(row.moved, false);
+});
+
+test('missing or invalid rollDates and ambiguous series identity are refused naming the instrument (K3)', () => {
+  const cases = [
+    ['missing rollDates', { seriesRollAdjusted: true, rollDates: undefined }],
+    ['empty rollDates', { seriesRollAdjusted: true, rollDates: [] }],
+    ['non-array rollDates', { seriesRollAdjusted: true, rollDates: '2026-11-20' }],
+    ['invalid calendar date', { seriesRollAdjusted: true, rollDates: ['2026-02-30'] }],
+    ['non YYYY-MM-DD date', { seriesRollAdjusted: true, rollDates: ['2026-1-1'] }],
+    ['duplicate roll date', { seriesRollAdjusted: true, rollDates: ['2026-11-20', '2026-11-20'] }],
+    ['descending roll dates', { seriesRollAdjusted: true, rollDates: ['2026-12-22', '2026-11-20'] }],
+    ['non-boolean flag', { seriesRollAdjusted: 'yes', rollDates: ['2026-11-20'] }],
+    [
+      'contract and roll-adjusted together',
+      {
+        contract: 'March 2027',
+        priorClose: { contract: 'March 2027' },
+        seriesRollAdjusted: true,
+        rollDates: ['2026-11-20'],
+      },
+    ],
+  ];
+  for (const [label, overrides] of cases) {
+    assert.throws(
+      () => tapeRow(brentTapeInput(overrides)),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.ok(message.length <= 300, `${label}: message is bounded`);
+        return true;
+      },
+      label,
+    );
+  }
+});
+
+test('provider previous-close metadata must come from the quote provider and a reading prior must match the row contract (J3 Minor 1, K3 Minor 2)', () => {
+  const spSeries = 'Yahoo Finance S&P 500 daily closes';
+  const spBase = (priorSource) => ({
+    instrument: 'S&P 500',
+    status: 'open',
+    value: 100,
+    source: 'Yahoo Finance',
+    publicationTime: '2026-12-23T15:00:00+08:00',
+    asOf: '2026-12-23T15:00:00+08:00',
+    series: spSeries,
+    priorClose: {
+      value: 99,
+      source: priorSource,
+      publicationTime: '2026-12-22T15:00:00+08:00',
+      asOf: '2026-12-22T15:00:00+08:00',
+      series: spSeries,
+      origin: 'provider_previous_close',
+    },
+    normalRange: 2,
+    normalRangeSource: 'Yahoo Finance',
+    normalRangePublicationTime: '2026-12-23T14:00:00+08:00',
+    normalRangeAsOf: '2026-12-23T15:00:00+08:00',
+  });
+  const sameProvider = tapeRow(spBase('Yahoo Finance'));
+  assert.equal(sameProvider.priorClose.origin, 'provider_previous_close');
+  assert.throws(
+    () => tapeRow(spBase('CNBC')),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a different-vendor metadata prior is refused');
+      const message = String(error.message);
+      assert.match(message, /S&P 500/, 'names the instrument');
+      assert.match(message, /same provider|provider_previous_close/i, 'names the same-provider rule');
+      assert.ok(message.length <= 300);
+      return true;
+    },
+  );
+  // A conflict reading's own metadata prior must come from that reading's provider.
+  const reading = {
+    value: 100,
+    source: 'CNBC',
+    publicationTime: '2026-12-23T17:47:00+08:00',
+    asOf: '2026-12-23T17:47:00+08:00',
+    priorClose: {
+      value: 99,
+      source: 'Yahoo Finance',
+      publicationTime: '2026-12-22T16:00:00+08:00',
+      asOf: '2026-12-22T16:00:00+08:00',
+      origin: 'provider_previous_close',
+    },
+  };
+  assert.throws(
+    () =>
+      tapeRow({
+        ...spBase('Yahoo Finance'),
+        priorClose: { ...spBase('Yahoo Finance').priorClose, origin: 'daily_bar' },
+        conflict: { ambiguous: false, readings: [reading] },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a reading prior from another vendor is refused');
+      assert.match(String(error.message), /S&P 500/);
+      assert.match(String(error.message), /same provider|provider_previous_close/i);
+      assert.ok(String(error.message).length <= 300);
+      return true;
+    },
+  );
+
+  // A specific-contract commodity row requires a matching contract on a
+  // reading's own prior close; a cross-contract reading prior is a roll.
+  const contractRow = (readingPriorContract) =>
+    tapeRow(
+      brentTapeInput({
+        contract: 'March 2027',
+        priorClose: { value: 88.45, contract: 'March 2027' },
+        conflict: {
+          ambiguous: false,
+          readings: [
+            {
+              value: 87.94,
+              source: 'ICE',
+              publicationTime: '2026-12-24T20:05:00+08:00',
+              asOf: '2026-12-24T20:05:00+08:00',
+              priorClose: {
+                value: 88.45,
+                source: 'ICE',
+                publicationTime: '2026-12-23T20:05:00+08:00',
+                asOf: '2026-12-23T20:05:00+08:00',
+                ...(readingPriorContract === undefined
+                  ? {}
+                  : { contract: readingPriorContract }),
+              },
+            },
+          ],
+        },
+      }),
+    );
+  const sameContract = contractRow('March 2027');
+  assert.equal(sameContract.ambiguous, false, 'a same-contract reading prior is like-for-like');
+  for (const [label, readingPriorContract] of [
+    ['cross-contract reading prior', 'February 2027'],
+    ['missing contract on reading prior', undefined],
+  ]) {
+    assert.throws(
+      () => contractRow(readingPriorContract),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.match(message, /contract roll/i, `${label}: states the contract roll`);
+        assert.ok(message.length <= 300, `${label}: message is bounded`);
+        return true;
+      },
+      label,
+    );
+  }
+});
+
+test('insufficient actual daily history leaves the row unavailable with the gap stated (J3 Minor 4)', () => {
+  let normalRangeError = null;
+  try {
+    normalRange(SIXTY_CHANGES.slice(0, 59));
+  } catch (error) {
+    normalRangeError = error;
+  }
+  assert.ok(normalRangeError instanceof RangeError, 'fewer than 60 actual changes throws a RangeError');
+  assert.match(String(normalRangeError.message), /60 daily changes/, 'the gap names the missing history');
+  const unavailable = tapeRow({ instrument: 'Brent', status: 'unavailable' });
+  assert.equal(unavailable.status, 'unavailable');
+  assert.equal(unavailable.value, null);
+  assert.equal(unavailable.priorClose, null);
+  assert.equal(unavailable.normalRange, null);
+  assert.equal(unavailable.series, null);
+  assert.equal(unavailable.moved, false);
+  assert.equal(unavailable.mark, 'unavailable');
+  assert.ok(Object.isFrozen(unavailable));
 });

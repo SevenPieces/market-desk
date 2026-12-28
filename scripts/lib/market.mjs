@@ -6,8 +6,13 @@
  * clock, performs no I/O and holds no mutable state. Every fixed value is the
  * one the design fixes in 9.8; the human contracts state the same values.
  */
-import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
+import { CONTRACT_INSTRUMENTS, DOMAINS, PRIOR_CLOSE_ORIGINS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { isRealSource } from './source.mjs';
+import {
+  requireReadingPriorContract,
+  requireSameProviderMetadata,
+  requireSeriesIdentity,
+} from './tape-identity.mjs';
 import {
   movedForChange,
   nativeChange,
@@ -222,6 +227,29 @@ function requireSource(value, where, field) {
   return value;
 }
 
+function requirePriorOrigin(value, where, field) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !PRIOR_CLOSE_ORIGINS.includes(value)) {
+    throw new TypeError(
+      `${where}: ${field} must be one of ${PRIOR_CLOSE_ORIGINS.join(', ')}`,
+    );
+  }
+  return value;
+}
+
+function requireOptionalContract(value, where, field) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new TypeError(`${where}: ${field} must be non-empty text`);
+  }
+  return value;
+}
+
+/**
+ * Validate a conflict reading's optional own prior close (J1): finite value,
+ * real source, valid timestamps, optional origin and optional non-empty
+ * contract.
+ */
 function requireReadingPriorClose(value, where, field) {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) {
@@ -239,10 +267,19 @@ function requireReadingPriorClose(value, where, field) {
   if (!isTimestamp(asOf)) {
     throw new TypeError(`${where}: ${field}.asOf must be a valid timestamp`);
   }
-  return Object.freeze({ value: value.value, source, publicationTime, asOf });
+  const origin = requirePriorOrigin(value.origin, where, `${field}.origin`);
+  const contract = requireOptionalContract(value.contract, where, `${field}.contract`);
+  return Object.freeze({
+    value: value.value,
+    source,
+    publicationTime,
+    asOf,
+    ...(origin === undefined ? {} : { origin }),
+    ...(contract === undefined ? {} : { contract }),
+  });
 }
 
-function requireReading(value, where, field) {
+function requireReading(value, where, field, { expectedContract } = {}) {
   if (value === null || typeof value !== 'object') {
     throw new TypeError(`${where}: ${field} is required`);
   }
@@ -263,6 +300,21 @@ function requireReading(value, where, field) {
     where,
     `${field}.priorClose`,
   );
+  if (priorClose !== null) {
+    requireSameProviderMetadata({
+      origin: priorClose.origin,
+      priorSource: priorClose.source,
+      quoteSource: source,
+      where,
+      field: `${field}.priorClose.source`,
+    });
+    requireReadingPriorContract({
+      rowContract: expectedContract,
+      priorContract: priorClose.contract,
+      where,
+      field: `${field}.priorClose.contract`,
+    });
+  }
   return Object.freeze({
     value: value.value,
     source,
@@ -272,7 +324,7 @@ function requireReading(value, where, field) {
   });
 }
 
-function validateConflict(conflict, where) {
+function validateConflict(conflict, where, { rowContract } = {}) {
   if (conflict === null || conflict === undefined) return null;
   if (typeof conflict !== 'object' || Array.isArray(conflict)) {
     throw new TypeError(`${where}: conflict must be an object`);
@@ -284,7 +336,9 @@ function validateConflict(conflict, where) {
     throw new TypeError(`${where}: conflict.readings must be a non-empty array`);
   }
   const readings = conflict.readings.map((reading, index) =>
-    requireReading(reading, where, `conflict.readings[${index}]`),
+    requireReading(reading, where, `conflict.readings[${index}]`, {
+      expectedContract: rowContract,
+    }),
   );
   return Object.freeze({
     ambiguous: conflict.ambiguous,
@@ -300,6 +354,11 @@ function tapeContext(
     normalRangeAsOf,
     normalRangePublicationTime,
     series,
+    contract,
+    seriesRollAdjusted,
+    rollDates,
+    instrument,
+    quoteSource,
   },
   where,
 ) {
@@ -309,7 +368,28 @@ function tapeContext(
   if (priorSeries !== quoteSeries) {
     throw new TypeError(`${where}: priorClose.series must be the same named series as the quote`);
   }
-  const prior = Object.freeze({ ...base, series: priorSeries });
+  const priorOrigin = requirePriorOrigin(priorClose.origin, where, 'priorClose.origin');
+  requireSameProviderMetadata({
+    origin: priorOrigin,
+    priorSource: base.source,
+    quoteSource,
+    where,
+  });
+  const identity = requireSeriesIdentity({
+    contract,
+    priorContract: priorClose.contract,
+    hasPriorClose: true,
+    seriesRollAdjusted,
+    rollDates,
+    contractInstrument: CONTRACT_INSTRUMENTS.includes(instrument),
+    where,
+  });
+  const prior = Object.freeze({
+    ...base,
+    series: priorSeries,
+    ...(priorOrigin === undefined ? {} : { origin: priorOrigin }),
+    ...(identity.priorContract === undefined ? {} : { contract: identity.priorContract }),
+  });
   // A zero normal range is allowed (a flat series): the ratio is null and the
   // moved flag compares the change against zero (9.8, ADV-5).
   if (
@@ -339,6 +419,10 @@ function tapeContext(
     normalRangePublicationTime: barPublication,
     normalRangeAsOf: barAsOf,
     series: quoteSeries,
+    ...(identity.contract === undefined ? {} : { contract: identity.contract }),
+    ...(identity.seriesRollAdjusted === true
+      ? { seriesRollAdjusted: true, rollDates: identity.rollDates }
+      : {}),
   };
 }
 
@@ -387,6 +471,9 @@ export function tapeRow({
   normalRangePublicationTime,
   normalRangeAsOf,
   series,
+  contract,
+  seriesRollAdjusted,
+  rollDates,
   conflict = null,
 } = {}) {
   if (!TAPE_INDEX.has(instrument)) {
@@ -411,10 +498,17 @@ export function tapeRow({
         normalRangePublicationTime,
         normalRangeAsOf,
         series,
+        contract,
+        seriesRollAdjusted,
+        rollDates,
+        instrument,
+        quoteSource,
       },
       where,
     );
-    const validatedConflict = validateConflict(conflict, where);
+    const validatedConflict = validateConflict(conflict, where, {
+      rowContract: context.contract,
+    });
     const change = nativeChange(instrument, value, context.priorClose.value);
     conflictMateriality({
       conflict: validatedConflict,
@@ -460,10 +554,17 @@ export function tapeRow({
         normalRangePublicationTime,
         normalRangeAsOf,
         series,
+        contract,
+        seriesRollAdjusted,
+        rollDates,
+        instrument,
+        quoteSource,
       },
       where,
     );
-    const validatedConflict = validateConflict(conflict, where);
+    const validatedConflict = validateConflict(conflict, where, {
+      rowContract: context.contract,
+    });
     const change = nativeChange(instrument, lastClose, context.priorClose.value);
     conflictMateriality({
       conflict: validatedConflict,

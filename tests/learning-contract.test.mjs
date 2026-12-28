@@ -197,6 +197,28 @@ test('the verdict relation and the gap quoting rule are stated', () => {
   hasSentence(document, [/quot(e|es|ing)/i, /reader'?s\s+words/i], "a gap quotes the reader's words");
 });
 
+test('a correction from a contract roll or reconstructed bar reviews the linked explanation and grants no credit for the false move', () => {
+  const document = read('../reference/learning-loop.md');
+  hasSentence(
+    document,
+    [
+      /correct(?:ed|ion)/i,
+      /review/i,
+      /(pending\s+admission|verdict|credit)/i,
+    ],
+    'a correction of a prior artifact reviews the linked explanation verdict, pending admission and credit',
+  );
+  hasSentence(
+    document,
+    [
+      /no\s+credit/i,
+      /corrected/i,
+      /(false\s+move|move)/i,
+    ],
+    'no credit is granted for an explanation of a corrected false move',
+  );
+});
+
 test('an unattempted item is unread with the explanation withheld and is a weekly gap', () => {
   const document = read('../reference/learning-loop.md');
 

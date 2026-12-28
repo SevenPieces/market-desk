@@ -40,6 +40,19 @@ export const TAPE_INSTRUMENTS = deepFreeze([
   'copper',
 ]);
 
+/**
+ * The commodity/contract-based tape instruments whose named public series is
+ * a specific contract or a documented roll-adjusted continuous series with
+ * documented roll dates (K3).
+ */
+export const CONTRACT_INSTRUMENTS = deepFreeze(['Brent', 'gold', 'copper']);
+
+/**
+ * Allowed prior-close origins (J3): a daily bar (the default when omitted) or
+ * the same provider's own previous-close metadata for the same named series.
+ */
+export const PRIOR_CLOSE_ORIGINS = deepFreeze(['daily_bar', 'provider_previous_close']);
+
 /** The seven coverage domains, in 9.8 order. Exactly two are market domains. */
 export const DOMAINS = deepFreeze([
   { id: 'global_macro_and_policy', label: 'Global macro and policy', market: false },

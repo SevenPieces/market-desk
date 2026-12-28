@@ -9,7 +9,12 @@
  */
 import { DECLARED_TIME_ZONE, REQUIRED_SECTIONS, toDeclaredZone } from './contract.mjs';
 import { boundedValue, isTimestamp, safeText } from './time.mjs';
-import { TAPE_INSTRUMENTS } from './parameters.mjs';
+import { CONTRACT_INSTRUMENTS, PRIOR_CLOSE_ORIGINS, TAPE_INSTRUMENTS } from './parameters.mjs';
+import {
+  requireReadingPriorContract,
+  requireSameProviderMetadata,
+  requireSeriesIdentity,
+} from './tape-identity.mjs';
 import { containsPlaceholderToken, isRealSource, policyRateHeadIssue } from './source.mjs';
 import {
   formatChange,
@@ -299,7 +304,37 @@ function requireSource(value, where, field) {
   return value;
 }
 
-function validateTapeConflict(conflict, where) {
+const PRIOR_CLOSE_METADATA_SUFFIX = ' (previous-close metadata)';
+
+function requirePriorOrigin(value, where, field) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !PRIOR_CLOSE_ORIGINS.includes(value)) {
+    throw new TypeError(
+      `${where}: ${field} must be one of ${PRIOR_CLOSE_ORIGINS.join(', ')}`,
+    );
+  }
+  return value;
+}
+
+function requireOptionalContract(value, where, field) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new TypeError(`${where}: ${field} must be non-empty text`);
+  }
+  return value;
+}
+
+function displayIdentityDisclosure(identity) {
+  if (identity.seriesRollAdjusted === true) {
+    return ` (roll-adjusted; roll dates: ${boundedLabel(identity.rollDates.join(', '), 200)})`;
+  }
+  if (identity.contract !== undefined) {
+    return ` (contract: ${boundedLabel(identity.contract, 120)})`;
+  }
+  return '';
+}
+
+function validateTapeConflict(conflict, where, { expectedContract } = {}) {
   if (conflict === null || conflict === undefined) return null;
   if (typeof conflict !== 'object' || Array.isArray(conflict)) {
     throw new TypeError(`${where}: conflict must be an object`);
@@ -318,6 +353,7 @@ function validateTapeConflict(conflict, where) {
     if (typeof reading.value !== 'number' || !Number.isFinite(reading.value)) {
       throw new TypeError(`${where}: ${field}.value must be a finite number`);
     }
+    const readingSource = requireSource(reading.source, where, `${field}.source`);
     let priorClose = null;
     if (reading.priorClose !== undefined && reading.priorClose !== null) {
       if (typeof reading.priorClose !== 'object' || Array.isArray(reading.priorClose)) {
@@ -352,16 +388,41 @@ function validateTapeConflict(conflict, where) {
       if (!isTimestamp(priorAsOf)) {
         throw new TypeError(`${where}: ${field}.priorClose.asOf must be a valid timestamp`);
       }
+      const priorOrigin = requirePriorOrigin(
+        reading.priorClose.origin,
+        where,
+        `${field}.priorClose.origin`,
+      );
+      const priorContract = requireOptionalContract(
+        reading.priorClose.contract,
+        where,
+        `${field}.priorClose.contract`,
+      );
+      requireSameProviderMetadata({
+        origin: priorOrigin,
+        priorSource,
+        quoteSource: readingSource,
+        where,
+        field: `${field}.priorClose.source`,
+      });
+      requireReadingPriorContract({
+        rowContract: expectedContract,
+        priorContract,
+        where,
+        field: `${field}.priorClose.contract`,
+      });
       priorClose = {
         value: reading.priorClose.value,
         source: priorSource,
         publicationTime: priorPublicationTime,
         asOf: priorAsOf,
+        ...(priorOrigin === undefined ? {} : { origin: priorOrigin }),
+        ...(priorContract === undefined ? {} : { contract: priorContract }),
       };
     }
     return {
       value: reading.value,
-      source: requireSource(reading.source, where, `${field}.source`),
+      source: readingSource,
       publicationTime: requireContextText(
         reading.publicationTime,
         where,
@@ -383,7 +444,6 @@ function buildDailyTapeRow(row, index) {
   // long value is cut to 40 chars so no long payload reaches the artifact.
   const displayTime = (value) => boundedLabel(showTime(value), 40);
   const status = dailyStatus(row?.status);
-  const conflict = status === 'unavailable' ? null : validateTapeConflict(row?.conflict, where);
   if (status === 'unavailable') {
     return {
       instrument: name,
@@ -392,7 +452,7 @@ function buildDailyTapeRow(row, index) {
       source: null,
       publicationTime: null,
       asOf: null,
-      conflict,
+      conflict: null,
       provenance: null,
       cells: [name, status, '—', '—', '—', '—', '—', '—', '—', '—'],
     };
@@ -400,7 +460,7 @@ function buildDailyTapeRow(row, index) {
   if (typeof row?.value !== 'number' || !Number.isFinite(row.value)) {
     throw new TypeError(`${where}: value must be a finite number`);
   }
-  requireSource(row?.source, where, 'source');
+  const quoteSource = requireSource(row?.source, where, 'source');
   const prior = row.priorClose;
   if (prior === null || typeof prior !== 'object') {
     throw new TypeError(`${where}: priorClose is required`);
@@ -434,15 +494,33 @@ function buildDailyTapeRow(row, index) {
   if (priorSeries !== series) {
     throw new TypeError(`${where}: priorClose.series must be the same named series as the quote`);
   }
+  const priorOrigin = requirePriorOrigin(prior.origin, where, 'priorClose.origin');
+  requireSameProviderMetadata({ origin: priorOrigin, priorSource, quoteSource, where });
+  const identity = requireSeriesIdentity({
+    contract: row.contract,
+    priorContract: prior.contract,
+    hasPriorClose: true,
+    seriesRollAdjusted: row.seriesRollAdjusted,
+    rollDates: row.rollDates,
+    contractInstrument: CONTRACT_INSTRUMENTS.includes(name),
+    where,
+  });
+  const conflict = validateTapeConflict(row?.conflict, where, {
+    expectedContract: identity.contract,
+  });
+  const displayedSeries = `${display(series)}${displayIdentityDisclosure(identity)}`;
   const change = nativeChange(name, row.value, prior.value);
   // A zero normal range (flat series) has no ratio; the moved flag compares
   // the change against zero (ADV-5).
   const ratio = ratioForChange(change, row.normalRange);
   const moved = movedForChange(change, row.normalRange);
   const changeText = formatChange(name, change);
-  const priorText = `${formatNativeValue(name, prior.value)} — ${display(priorSource)}, published ${boundedLabel(priorPublication, 40)}, as of ${boundedLabel(priorAsOf, 40)}`;
+  const priorOriginText =
+    priorOrigin === 'provider_previous_close' ? PRIOR_CLOSE_METADATA_SUFFIX : '';
+  const priorSourceLabel = `${display(priorSource)}${priorOriginText}`;
+  const priorText = `${formatNativeValue(name, prior.value)} — ${priorSourceLabel}, published ${boundedLabel(priorPublication, 40)}, as of ${boundedLabel(priorAsOf, 40)}`;
   const ratioText = `${ratio === null ? '—' : showValue(ratio)} — ${moved ? 'moved' : 'not moved'}`;
-  const barText = `${showValue(row.normalRange)} — ${display(series)} — ${display(normalRangeSource)}, published ${boundedLabel(normalRangePublication, 40)}, as of ${boundedLabel(normalRangeAsOf, 40)}`;
+  const barText = `${showValue(row.normalRange)} — ${displayedSeries} — ${display(normalRangeSource)}, published ${boundedLabel(normalRangePublication, 40)}, as of ${boundedLabel(normalRangeAsOf, 40)}`;
   return {
     instrument: name,
     status,
@@ -452,11 +530,11 @@ function buildDailyTapeRow(row, index) {
     conflict,
     provenance: {
       priorValue: formatNativeValue(name, prior.value),
-      priorSource: display(priorSource),
+      priorSource: priorSourceLabel,
       priorPublication: boundedLabel(priorPublication, 40),
       priorAsOf: boundedLabel(priorAsOf, 40),
       barValue: showValue(row.normalRange),
-      series: display(series),
+      series: displayedSeries,
       barSource: display(normalRangeSource),
       barPublication: boundedLabel(normalRangePublication, 40),
       barAsOf: boundedLabel(normalRangeAsOf, 40),
@@ -492,19 +570,23 @@ function boundedLabel(value, limit = 40) {
  */
 function dailyReadingPieceMarkdown(reading) {
   const prior = reading.priorClose;
+  const originSuffix =
+    prior?.origin === 'provider_previous_close' ? PRIOR_CLOSE_METADATA_SUFFIX : '';
   const ownPrior =
     prior === null || prior === undefined
       ? ''
-      : `; prior close ${showValue(prior.value)} ${labelText(boundedLabel(prior.source))}, as of ${labelText(boundedLabel(prior.asOf))}`;
+      : `; prior close ${showValue(prior.value)} ${labelText(boundedLabel(prior.source))}${originSuffix}, as of ${labelText(boundedLabel(prior.asOf))}`;
   return `${showValue(reading.value)} (${labelText(boundedLabel(reading.source))}, as of ${labelText(boundedLabel(reading.asOf))}${ownPrior})`;
 }
 
 function dailyReadingPieceHtml(reading) {
   const prior = reading.priorClose;
+  const originSuffix =
+    prior?.origin === 'provider_previous_close' ? PRIOR_CLOSE_METADATA_SUFFIX : '';
   const ownPrior =
     prior === null || prior === undefined
       ? ''
-      : `; prior close ${escapeHtml(showValue(prior.value))} ${escapeHtml(boundedLabel(prior.source))}, as of ${escapeHtml(boundedLabel(prior.asOf))}`;
+      : `; prior close ${escapeHtml(showValue(prior.value))} ${escapeHtml(boundedLabel(prior.source))}${originSuffix}, as of ${escapeHtml(boundedLabel(prior.asOf))}`;
   return `${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source))}, as of ${escapeHtml(boundedLabel(reading.asOf))}${ownPrior})`;
 }
 
@@ -1485,6 +1567,18 @@ function weeklyText(value, limit = 120) {
   return boundedLabel(showValue(value), limit);
 }
 
+function weeklyDisplayedSeries(row) {
+  const base = weeklyText(row.series);
+  if (row.unavailable === true) return base;
+  if (row.seriesRollAdjusted === true && Array.isArray(row.rollDates)) {
+    return `${base} (roll-adjusted; roll dates: ${boundedLabel(row.rollDates.join(', '), 200)})`;
+  }
+  if (typeof row.contract === 'string' && row.contract.trim().length > 0) {
+    return `${base} (contract: ${boundedLabel(row.contract, 120)})`;
+  }
+  return base;
+}
+
 function headerTimeText(value) {
   let text;
   try {
@@ -1539,7 +1633,7 @@ function weeklyCoveredDayCell(row) {
 
 function weeklyComparisonBarText(row) {
   if (row.unavailable === true) return '—';
-  return `${weeklyText(row.normalRange, 40)} — ${weeklyText(row.series)} — ${weeklyText(row.normalRangeSource)}, published ${weeklyTimeText(row.normalRangePublicationTime)}, as of ${weeklyTimeText(row.normalRangeAsOf)}`;
+  return `${weeklyText(row.normalRange, 40)} — ${weeklyDisplayedSeries(row)} — ${weeklyText(row.normalRangeSource)}, published ${weeklyTimeText(row.normalRangePublicationTime)}, as of ${weeklyTimeText(row.normalRangeAsOf)}`;
 }
 
 function weeklyPreviousCellText(row) {
@@ -1574,15 +1668,19 @@ function weeklyConflictEntries(section) {
 
 function weeklyPriorCloseMarkdownText(prior) {
   const entry = prior ?? {};
-  return `prior close ${showValue(entry.value)} (${labelText(boundedLabel(entry.source ?? '—', 120))}, published ${labelText(boundedLabel(entry.publicationTime ?? '—', 40))}, as of ${labelText(boundedLabel(entry.asOf ?? '—', 40))})`;
+  const originSuffix =
+    entry.origin === 'provider_previous_close' ? PRIOR_CLOSE_METADATA_SUFFIX : '';
+  return `prior close ${showValue(entry.value)} (${labelText(boundedLabel(entry.source ?? '—', 120))}${originSuffix}, published ${labelText(boundedLabel(entry.publicationTime ?? '—', 40))}, as of ${labelText(boundedLabel(entry.asOf ?? '—', 40))})`;
 }
 
 function weeklyReadingPieceMarkdown(reading) {
   const prior = reading.priorClose;
+  const originSuffix =
+    prior?.origin === 'provider_previous_close' ? PRIOR_CLOSE_METADATA_SUFFIX : '';
   const ownPrior =
     prior === null || prior === undefined
       ? ''
-      : `; prior close ${showValue(prior.value)} ${labelText(boundedLabel(prior.source, 120))}, as of ${labelText(boundedLabel(prior.asOf, 40))}`;
+      : `; prior close ${showValue(prior.value)} ${labelText(boundedLabel(prior.source, 120))}${originSuffix}, as of ${labelText(boundedLabel(prior.asOf, 40))}`;
   return `${showValue(reading.value)} (${labelText(boundedLabel(reading.source, 120))}, as of ${labelText(boundedLabel(reading.asOf, 40))}${ownPrior})`;
 }
 
@@ -1610,15 +1708,19 @@ function weeklyConflictMarkdownLines(section) {
 
 function weeklyPriorCloseHtmlText(prior) {
   const entry = prior ?? {};
-  return `prior close ${escapeHtml(showValue(entry.value))} (${escapeHtml(boundedLabel(entry.source ?? '—', 120))}, published ${escapeHtml(boundedLabel(entry.publicationTime ?? '—', 40))}, as of ${escapeHtml(boundedLabel(entry.asOf ?? '—', 40))})`;
+  const originSuffix =
+    entry.origin === 'provider_previous_close' ? PRIOR_CLOSE_METADATA_SUFFIX : '';
+  return `prior close ${escapeHtml(showValue(entry.value))} (${escapeHtml(boundedLabel(entry.source ?? '—', 120))}${originSuffix}, published ${escapeHtml(boundedLabel(entry.publicationTime ?? '—', 40))}, as of ${escapeHtml(boundedLabel(entry.asOf ?? '—', 40))})`;
 }
 
 function weeklyReadingPieceHtml(reading) {
   const prior = reading.priorClose;
+  const originSuffix =
+    prior?.origin === 'provider_previous_close' ? PRIOR_CLOSE_METADATA_SUFFIX : '';
   const ownPrior =
     prior === null || prior === undefined
       ? ''
-      : `; prior close ${escapeHtml(showValue(prior.value))} ${escapeHtml(boundedLabel(prior.source, 120))}, as of ${escapeHtml(boundedLabel(prior.asOf, 40))}`;
+      : `; prior close ${escapeHtml(showValue(prior.value))} ${escapeHtml(boundedLabel(prior.source, 120))}${originSuffix}, as of ${escapeHtml(boundedLabel(prior.asOf, 40))}`;
   return `${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source, 120))}, as of ${escapeHtml(boundedLabel(reading.asOf, 40))}${ownPrior})`;
 }
 
@@ -1662,7 +1764,7 @@ function weeklyComparisonLines(section) {
         labelCell(weeklyCoveredDayCell(row)),
         labelCell(row.unavailable === true ? '—' : row.ambiguous ? 'yes' : 'no'),
         labelCell(weeklyText(row.direction)),
-        labelCell(weeklyText(row.series)),
+        labelCell(weeklyDisplayedSeries(row)),
         labelCell(weeklyComparisonBarText(row)),
         labelCell(weeklyText(row.unavailable === true ? null : row.driver)),
         labelCell(weeklyText(row.source)),
@@ -1819,7 +1921,7 @@ function weeklyComparisonHtml(section) {
       weeklyCoveredDayCell(row),
       row.unavailable === true ? '—' : row.ambiguous ? 'yes' : 'no',
       weeklyText(row.direction),
-      weeklyText(row.series),
+      weeklyDisplayedSeries(row),
       weeklyComparisonBarText(row),
       weeklyText(row.unavailable === true ? null : row.driver),
       weeklyText(row.source),

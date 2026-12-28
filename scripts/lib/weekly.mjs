@@ -11,10 +11,15 @@
  * the week-over-week comparison of the tape and its drivers; and the reader's
  * unaided written account with its score, mechanism coverage and unread items.
  */
-import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
+import { CONTRACT_INSTRUMENTS, DOMAINS, PRIOR_CLOSE_ORIGINS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { qualifies } from './market.mjs';
 import { createRecord } from './records.mjs';
 import { isRealSource } from './source.mjs';
+import {
+  requireReadingPriorContract,
+  requireSameProviderMetadata,
+  requireSeriesIdentity,
+} from './tape-identity.mjs';
 import { movedForChange, nativeChange } from './tape-format.mjs';
 import { boundedValue, isTimestamp, toMillis } from './time.mjs';
 
@@ -176,6 +181,24 @@ function requireFigureAttribution(label, value) {
   }
 }
 
+function requirePriorOrigin(value, where, field) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !PRIOR_CLOSE_ORIGINS.includes(value)) {
+    throw new TypeError(
+      `${where}: ${field} must be one of ${PRIOR_CLOSE_ORIGINS.join(', ')}`,
+    );
+  }
+  return value;
+}
+
+function requireOptionalContract(value, where, field) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new TypeError(`${where}: ${field} must be non-empty text`);
+  }
+  return value;
+}
+
 function comparisonSection({ tape, week, previousWeek }) {
   const input = isObject(tape) ? tape : {};
   const current = (Array.isArray(input.current) ? input.current : []).filter((row) => isObject(row));
@@ -237,6 +260,32 @@ function comparisonSection({ tape, week, previousWeek }) {
     if (!isTimestamp(row.asOf)) {
       throw new TypeError(`${where}: asOf must be a valid timestamp`);
     }
+    const priorCloseObject =
+      row.priorClose !== null && typeof row.priorClose === 'object' && !Array.isArray(row.priorClose)
+        ? row.priorClose
+        : null;
+    const identity = requireSeriesIdentity({
+      contract: row.contract,
+      priorContract: priorCloseObject === null ? undefined : priorCloseObject.contract,
+      hasPriorClose: priorCloseObject !== null,
+      seriesRollAdjusted: row.seriesRollAdjusted,
+      rollDates: row.rollDates,
+      contractInstrument: CONTRACT_INSTRUMENTS.includes(row.instrument),
+      where,
+    });
+    if (priorCloseObject !== null) {
+      const rowPriorOrigin = requirePriorOrigin(
+        priorCloseObject.origin,
+        where,
+        'priorClose.origin',
+      );
+      requireSameProviderMetadata({
+        origin: rowPriorOrigin,
+        priorSource: priorCloseObject.source,
+        quoteSource: row.source,
+        where,
+      });
+    }
     const previousRow = previousByInstrument.get(row.instrument);
     const previousValue = previousRow === undefined ? null : (previousRow.value ?? null);
     if (Number.isFinite(previousValue)) {
@@ -255,6 +304,31 @@ function comparisonSection({ tape, week, previousWeek }) {
         previousRow.series !== row.series
       ) {
         throw new TypeError(`${where}: previous series must equal the current series`);
+      }
+      if (identity.contract !== undefined) {
+        const previousContract = requireOptionalContract(
+          previousRow.contract,
+          where,
+          'previous.contract',
+        );
+        if (previousContract === undefined) {
+          throw new TypeError(
+            `${where}: contract roll guard requires previous.contract equal to the current contract ${boundedValue(identity.contract)}`,
+          );
+        }
+        if (previousContract !== identity.contract) {
+          throw new TypeError(
+            `${where}: contract roll between previous week contract ${boundedValue(previousContract)} and current contract ${boundedValue(identity.contract)} is not like-for-like`,
+          );
+        }
+      } else if (
+        CONTRACT_INSTRUMENTS.includes(row.instrument) &&
+        previousRow.contract !== undefined
+      ) {
+        requireOptionalContract(previousRow.contract, where, 'previous.contract');
+        throw new TypeError(
+          `${where}: contract roll guard refuses a previous contract alongside a documented roll-adjusted series`,
+        );
       }
     }
     const currentValue = row.value ?? null;
@@ -415,11 +489,36 @@ function comparisonSection({ tape, week, previousWeek }) {
           if (!isTimestamp(reading.priorClose.asOf)) {
             throw new TypeError(`${where}: ${field}.priorClose.asOf must be a valid timestamp`);
           }
+          const priorOrigin = requirePriorOrigin(
+            reading.priorClose.origin,
+            where,
+            `${field}.priorClose.origin`,
+          );
+          const priorContract = requireOptionalContract(
+            reading.priorClose.contract,
+            where,
+            `${field}.priorClose.contract`,
+          );
+          requireSameProviderMetadata({
+            origin: priorOrigin,
+            priorSource: reading.priorClose.source,
+            quoteSource: reading.source,
+            where,
+            field: `${field}.priorClose.source`,
+          });
+          requireReadingPriorContract({
+            rowContract: identity.contract,
+            priorContract,
+            where,
+            field: `${field}.priorClose.contract`,
+          });
           priorClose = {
             value: reading.priorClose.value,
             source: reading.priorClose.source,
             publicationTime: reading.priorClose.publicationTime,
             asOf: reading.priorClose.asOf,
+            ...(priorOrigin === undefined ? {} : { origin: priorOrigin }),
+            ...(priorContract === undefined ? {} : { contract: priorContract }),
           };
         }
         return {
@@ -454,6 +553,18 @@ function comparisonSection({ tape, week, previousWeek }) {
       if (!isTimestamp(priorClose.asOf)) {
         throw new TypeError(`${where}: priorClose.asOf must be a valid timestamp`);
       }
+      const priorOrigin = requirePriorOrigin(priorClose.origin, where, 'priorClose.origin');
+      requireSameProviderMetadata({
+        origin: priorOrigin,
+        priorSource: priorClose.source,
+        quoteSource: row.source,
+        where,
+      });
+      const priorContract = requireOptionalContract(
+        priorClose.contract,
+        where,
+        'priorClose.contract',
+      );
       const dailyPriorClose = priorClose.value;
       priorCloseValue = Object.freeze({
         value: priorClose.value,
@@ -461,6 +572,8 @@ function comparisonSection({ tape, week, previousWeek }) {
         source: priorClose.source,
         publicationTime: priorClose.publicationTime,
         asOf: priorClose.asOf,
+        ...(priorOrigin === undefined ? {} : { origin: priorOrigin }),
+        ...(priorContract === undefined ? {} : { contract: priorContract }),
       });
       if (!Number.isFinite(currentValue) || normalRange === null) {
         throw new TypeError(
@@ -528,6 +641,10 @@ function comparisonSection({ tape, week, previousWeek }) {
       ambiguous,
       conflict,
       moved,
+      ...(identity.contract === undefined ? {} : { contract: identity.contract }),
+      ...(identity.seriesRollAdjusted === true
+        ? { seriesRollAdjusted: true, rollDates: identity.rollDates }
+        : {}),
       source: row.source ?? null,
       publicationTime: row.publicationTime ?? null,
       asOf: row.asOf ?? null,

@@ -47,6 +47,8 @@ import {
   CATCH_UP_CAPS,
   DECLARED_TIME_ZONE,
   CLAIM_LIMITS,
+  CONTRACT_INSTRUMENTS,
+  PRIOR_CLOSE_ORIGINS,
 } from '../scripts/lib/parameters.mjs';
 
 const EXPECTED_TAPE = Object.freeze([
@@ -266,4 +268,11 @@ test('claim limits: stated probability at most 95 per cent, at most two accepted
     { ...CLAIM_LIMITS },
     { maxStatedProbability: 0.95, maxAcceptedPerWeek: 2 },
   );
+});
+
+test('contract instruments and prior-close origins are fixed operational constants', () => {
+  assert.deepEqual([...CONTRACT_INSTRUMENTS], ['Brent', 'gold', 'copper']);
+  assert.deepEqual([...PRIOR_CLOSE_ORIGINS], ['daily_bar', 'provider_previous_close']);
+  assert.ok(Object.isFrozen(CONTRACT_INSTRUMENTS));
+  assert.ok(Object.isFrozen(PRIOR_CLOSE_ORIGINS));
 });

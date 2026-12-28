@@ -53,7 +53,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { tapeRow } from '../scripts/lib/market.mjs';
-import { TAPE_INSTRUMENTS } from '../scripts/lib/parameters.mjs';
+import { CONTRACT_INSTRUMENTS, TAPE_INSTRUMENTS } from '../scripts/lib/parameters.mjs';
 import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
 import { assertDailyTapeColumnFit } from './helpers/tape-layout.mjs';
 import * as CALIBRATION from '../scripts/lib/calibration.mjs';
@@ -712,6 +712,7 @@ test('a settled practice claim renders a whole-percent confidence and Settled: y
 const DAILY_GATE_CLI = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
 
 function dailyRow(instrument) {
+  const contract = CONTRACT_INSTRUMENTS.includes(instrument) ? 'Example Contract' : undefined;
   return tapeRow({
     instrument,
     status: 'open',
@@ -726,7 +727,9 @@ function dailyRow(instrument) {
       publicationTime: '2026-12-08T14:00:00+08:00',
       asOf: '2026-12-08T15:00:00+08:00',
       series: 'Example Market Data tape series',
+      ...(contract === undefined ? {} : { contract }),
     },
+    ...(contract === undefined ? {} : { contract }),
     normalRange: 2,
     normalRangeSource: 'Example Market Data',
     normalRangeAsOf: '2026-12-09T15:00:00+08:00',
@@ -2659,6 +2662,399 @@ test('the renderer validates a conflict reading priorClose and refuses malformed
       assert.ok(error instanceof TypeError);
       assert.match(String(error.message), /China 10-year yield/);
       assert.match(String(error.message), /priorClose/);
+      return true;
+    },
+  );
+});
+
+test('the daily renderer discloses a provider previous-close metadata prior and the gate accepts it (J3)', () => {
+  const series = 'Yahoo Finance S&P 500 daily closes';
+  const overrides = {
+    'S&P 500': {
+      status: 'open',
+      value: 100,
+      source: 'Yahoo Finance',
+      publicationTime: '2026-12-09T15:00:00+08:00',
+      asOf: '2026-12-09T15:00:00+08:00',
+      series,
+      priorClose: {
+        value: 99,
+        source: 'Yahoo Finance',
+        publicationTime: '2026-12-08T15:00:00+08:00',
+        asOf: '2026-12-08T23:00:00+08:00',
+        series,
+        origin: 'provider_previous_close',
+      },
+      normalRange: 2,
+      normalRangeSource: 'Yahoo Finance',
+      normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
+      normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+    },
+  };
+  const rendered = renderArtifact(makeArtifact({ marketSummary: tapeSummaryRows(overrides) }));
+  const sp = renderTableCellMap(rendered.markdown)('S&P 500');
+  const priorCell = sp['Prior close (source, as of)'];
+  assert.match(
+    priorCell,
+    /^99\.00 — Yahoo Finance \(previous-close metadata\), published /,
+    `the Markdown prior cell discloses the metadata source (saw ${priorCell})`,
+  );
+  assert.match(priorCell, /2026-12-08T15:00:00\+08:00/);
+  assert.match(priorCell, /2026-12-08T23:00:00\+08:00/);
+  const nasdaq = renderTableCellMap(rendered.markdown)('Nasdaq 100');
+  assert.doesNotMatch(
+    nasdaq['Prior close (source, as of)'],
+    /previous-close metadata/,
+    'normal prior cells stay unchanged',
+  );
+
+  const { rows } = dailyTapeHtmlParts(rendered.html);
+  const htmlSp = tapeRowByInstrument(rows, 'S&P 500');
+  assert.ok(htmlSp, 'the S&P 500 HTML row renders');
+  const prior = structuredCellParts(htmlSp[4]);
+  assert.equal(prior.value, '99.00');
+  assert.ok(
+    prior.provenance.includes('Yahoo Finance (previous-close metadata)'),
+    'the HTML prior provenance discloses the metadata source',
+  );
+  assert.ok(prior.provenance.includes('pub 2026-12-08T15:00:00+08:00'));
+  assert.ok(prior.provenance.includes('as of 2026-12-08T23:00:00+08:00'));
+  assert.equal(
+    dailyGateAccepts(rendered.markdown),
+    true,
+    'the gate accepts the disclosed metadata source without a placeholder false positive',
+  );
+});
+
+test('the daily renderer refuses an invalid prior-close origin and a contract roll naming the instrument (J3, K3)', () => {
+  const baseRows = tapeSummaryRows();
+  const replaceRow = (instrument, mutate) =>
+    makeArtifact({
+      marketSummary: baseRows.map((row) =>
+        row.instrument === instrument
+          ? mutate({ ...row, priorClose: { ...row.priorClose } })
+          : row,
+      ),
+    });
+  for (const [label, origin] of [
+    ['unknown origin', 'bogus'],
+    ['null origin', null],
+  ]) {
+    const artifact = replaceRow('S&P 500', (row) => ({
+      ...row,
+      priorClose: { ...row.priorClose, origin },
+    }));
+    assert.throws(
+      () => renderArtifact(artifact),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /S&P 500/, `${label}: names the instrument`);
+        assert.match(message, /origin/, `${label}: names the origin field`);
+        assert.ok(message.length <= 200, `${label}: message bounded`);
+        return true;
+      },
+    );
+  }
+
+  const withContracts = (rowContract, priorContract) =>
+    replaceRow('Brent', (row) => ({
+      ...row,
+      contract: rowContract,
+      priorClose: { ...row.priorClose, value: 90.65, contract: priorContract },
+    }));
+  for (const [label, rowContract, priorContract] of [
+    ['mismatched contracts', 'March 2027', 'February 2027'],
+    ['missing prior contract', 'March 2027', undefined],
+    ['missing current contract', undefined, 'February 2027'],
+  ]) {
+    const artifact = withContracts(rowContract, priorContract);
+    assert.throws(
+      () => renderArtifact(artifact),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.match(message, /contract roll/i, `${label}: states the contract roll`);
+        assert.ok(message.length <= 300, `${label}: message bounded`);
+        return true;
+      },
+      label,
+    );
+  }
+
+  const series = 'ICE Brent March 2027 daily settlement';
+  const likeForLikeRow = tapeRow({
+    instrument: 'Brent',
+    status: 'open',
+    value: 87.94,
+    source: 'ICE',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+    series,
+    contract: 'March 2027',
+    priorClose: {
+      value: 88.45,
+      source: 'ICE',
+      publicationTime: '2026-12-08T15:00:00+08:00',
+      asOf: '2026-12-08T15:00:00+08:00',
+      series,
+      contract: 'March 2027',
+    },
+    normalRange: 2.11,
+    normalRangeSource: 'ICE',
+    normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
+    normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+  });
+  const rendered = renderArtifact(
+    makeArtifact({
+      marketSummary: baseRows.map((row) =>
+        row.instrument === 'Brent' ? likeForLikeRow : row,
+      ),
+    }),
+  );
+  const brent = renderTableCellMap(rendered.markdown)('Brent');
+  assert.match(brent['Change (derived)'], /^-0\.51$/);
+  assert.match(brent['Normal-range ratio / moved (derived)'], /^0\.242 — not moved$/);
+  assert.match(
+    brent['Normal-range bar (series, source, as of)'],
+    /ICE Brent March 2027 daily settlement/,
+  );
+  assert.match(brent['Prior close (source, as of)'], /88\.45 — ICE, published/);
+});
+
+function brentRenderRow(overrides = {}) {
+  const series = overrides.series ?? 'ICE Brent March 2027 daily settlement';
+  const rollAdjusted = overrides.seriesRollAdjusted === true;
+  const identityContract = rollAdjusted ? undefined : 'March 2027';
+  const priorClose = {
+    value: 88.45,
+    source: 'ICE',
+    publicationTime: '2026-12-08T15:00:00+08:00',
+    asOf: '2026-12-08T15:00:00+08:00',
+    series,
+    ...(overrides.priorClose ?? {}),
+  };
+  const { series: _series, priorClose: _priorClose, ...rest } = overrides;
+  return tapeRow({
+    instrument: 'Brent',
+    status: 'open',
+    value: 87.94,
+    source: 'ICE',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+    series,
+    ...(identityContract === undefined ? {} : { contract: identityContract }),
+    priorClose: {
+      ...priorClose,
+      ...(identityContract === undefined ? {} : { contract: identityContract }),
+    },
+    normalRange: 2.11,
+    normalRangeSource: 'ICE',
+    normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
+    normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+    ...rest,
+  });
+}
+
+function artifactWithBrent(row) {
+  const baseRows = tapeSummaryRows();
+  return makeArtifact({
+    marketSummary: baseRows.map((candidate) =>
+      candidate.instrument === 'Brent' ? row : candidate,
+    ),
+  });
+}
+
+test('the daily renderer refuses a commodity row without structured identity or valid roll dates and exempts an unavailable row (K3 Important 1)', () => {
+  const valid = brentRenderRow();
+  const legacy = {
+    ...valid,
+    series: 'Yahoo Finance BZ=F continuous Brent',
+    priorClose: {
+      ...valid.priorClose,
+      series: 'Yahoo Finance BZ=F continuous Brent',
+    },
+  };
+  delete legacy.contract;
+  delete legacy.priorClose.contract;
+  assert.throws(
+    () => renderArtifact(artifactWithBrent(legacy)),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'the legacy continuous roll row is refused');
+      const message = String(error.message);
+      assert.match(message, /Brent/, 'names the instrument');
+      assert.match(message, /contract roll/i, 'states the contract roll');
+      assert.ok(message.length <= 300, 'message is bounded');
+      return true;
+    },
+  );
+  for (const [label, rollDates] of [
+    ['missing rollDates', undefined],
+    ['invalid rollDates', ['2026-02-30']],
+  ]) {
+    const raw = {
+      ...valid,
+      series: 'Yahoo Finance BZ=F roll-adjusted Brent',
+      priorClose: { ...valid.priorClose, series: 'Yahoo Finance BZ=F roll-adjusted Brent' },
+      seriesRollAdjusted: true,
+    };
+    delete raw.contract;
+    delete raw.priorClose.contract;
+    if (rollDates === undefined) delete raw.rollDates;
+    else raw.rollDates = rollDates;
+    // Avoid tapeRow normalization on the raw legacy-shaped object.
+    assert.throws(
+      () => renderArtifact(artifactWithBrent(raw)),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /Brent/, `${label}: names the instrument`);
+        assert.match(message, /rollDates|roll-adjusted/i, `${label}: names the roll-date requirement`);
+        assert.ok(message.length <= 300, `${label}: message is bounded`);
+        return true;
+      },
+      label,
+    );
+  }
+  // An unavailable commodity row is exempt and renders dashes that pass the gate.
+  const unavailable = tapeRow({ instrument: 'Brent', status: 'unavailable' });
+  const rendered = renderArtifact(artifactWithBrent(unavailable));
+  assert.match(rendered.markdown, /\| Brent \| unavailable \| — \|/);
+  assert.equal(dailyGateAccepts(rendered.markdown), true, 'the unavailable commodity row passes the gate');
+});
+
+test('the daily renderer discloses canonical contract and roll-adjusted identity and the gate accepts both (K3)', () => {
+  const contractRendered = renderArtifact(artifactWithBrent(brentRenderRow()));
+  const contractBrent = renderTableCellMap(contractRendered.markdown)('Brent');
+  assert.match(
+    contractBrent['Normal-range bar (series, source, as of)'],
+    /ICE Brent March 2027 daily settlement \(contract: March 2027\) — ICE, published/,
+    'the bar cell discloses the specific contract canonically',
+  );
+  assert.equal(
+    dailyGateAccepts(contractRendered.markdown),
+    true,
+    'the specific-contract row passes the gate',
+  );
+  const contractHtml = tapeRowByInstrument(
+    dailyTapeHtmlParts(contractRendered.html).rows,
+    'Brent',
+  );
+  assert.ok(
+    structuredCellParts(contractHtml[6]).provenance.includes(
+      'ICE Brent March 2027 daily settlement (contract: March 2027)',
+    ),
+    'the HTML bar provenance discloses the contract',
+  );
+
+  const rollRow = brentRenderRow({
+    series: 'Yahoo Finance BZ=F roll-adjusted Brent',
+    contract: undefined,
+    priorClose: { value: 88.45, contract: undefined },
+    seriesRollAdjusted: true,
+    rollDates: ['2026-11-20', '2026-12-22'],
+  });
+  // Remove the contract keys brentRenderRow adds by default.
+  delete rollRow.contract;
+  delete rollRow.priorClose.contract;
+  const rollRendered = renderArtifact(artifactWithBrent(rollRow));
+  const rollBrent = renderTableCellMap(rollRendered.markdown)('Brent');
+  assert.match(
+    rollBrent['Normal-range bar (series, source, as of)'],
+    /Yahoo Finance BZ=F roll-adjusted Brent \(roll-adjusted; roll dates: 2026-11-20, 2026-12-22\) — ICE, published/,
+    'the bar cell discloses the roll-adjusted series and its roll dates canonically',
+  );
+  assert.equal(
+    dailyGateAccepts(rollRendered.markdown),
+    true,
+    'the documented roll-adjusted row passes the gate',
+  );
+  const rollHtml = tapeRowByInstrument(
+    dailyTapeHtmlParts(rollRendered.html).rows,
+    'Brent',
+  );
+  assert.ok(
+    structuredCellParts(rollHtml[6]).provenance.includes(
+      'Yahoo Finance BZ=F roll-adjusted Brent (roll-adjusted; roll dates: 2026-11-20, 2026-12-22)',
+    ),
+    'the HTML bar provenance discloses the roll-adjusted identity',
+  );
+});
+
+test('the daily renderer enforces same-provider metadata and a same-contract reading prior (J3 Minor 1, K3 Minor 2)', () => {
+  const series = 'Yahoo Finance S&P 500 daily closes';
+  const baseMetadataRow = tapeRow({
+    instrument: 'S&P 500',
+    status: 'open',
+    value: 100,
+    source: 'Yahoo Finance',
+    publicationTime: '2026-12-09T15:00:00+08:00',
+    asOf: '2026-12-09T15:00:00+08:00',
+    series,
+    priorClose: {
+      value: 99,
+      source: 'Yahoo Finance',
+      publicationTime: '2026-12-08T15:00:00+08:00',
+      asOf: '2026-12-08T23:00:00+08:00',
+      series,
+      origin: 'provider_previous_close',
+    },
+    normalRange: 2,
+    normalRangeSource: 'Yahoo Finance',
+    normalRangePublicationTime: '2026-12-09T14:00:00+08:00',
+    normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+  });
+  const metadataRow = {
+    ...baseMetadataRow,
+    priorClose: { ...baseMetadataRow.priorClose, source: 'CNBC' },
+  };
+  const metadataArtifact = makeArtifact({
+    marketSummary: tapeSummaryRows().map((row) =>
+      row.instrument === 'S&P 500' ? metadataRow : row,
+    ),
+  });
+  assert.throws(
+    () => renderArtifact(metadataArtifact),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a cross-vendor metadata prior is refused');
+      const message = String(error.message);
+      assert.match(message, /S&P 500/, 'names the instrument');
+      assert.match(message, /same provider|provider_previous_close/i, 'names the same-provider rule');
+      assert.ok(message.length <= 300);
+      return true;
+    },
+  );
+
+  const withReading = {
+    ...brentRenderRow(),
+    conflict: {
+      ambiguous: false,
+      readings: [
+        {
+          value: 87.94,
+          source: 'ICE',
+          publicationTime: '2026-12-09T15:00:00+08:00',
+          asOf: '2026-12-09T15:00:00+08:00',
+          priorClose: {
+            value: 88.45,
+            source: 'ICE',
+            publicationTime: '2026-12-08T15:00:00+08:00',
+            asOf: '2026-12-08T15:00:00+08:00',
+            contract: 'February 2027',
+          },
+        },
+      ],
+    },
+  };
+  assert.throws(
+    () => renderArtifact(artifactWithBrent(withReading)),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a cross-contract reading prior is refused');
+      const message = String(error.message);
+      assert.match(message, /Brent/, 'names the instrument');
+      assert.match(message, /contract roll/i, 'states the contract roll');
+      assert.ok(message.length <= 300);
       return true;
     },
   );
