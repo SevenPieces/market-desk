@@ -197,7 +197,7 @@ test('the verdict relation and the gap quoting rule are stated', () => {
   hasSentence(document, [/quot(e|es|ing)/i, /reader'?s\s+words/i], "a gap quotes the reader's words");
 });
 
-test('a correction from a contract roll or reconstructed bar reviews the linked explanation and grants no credit for the false move', () => {
+test('a correction from a contract roll, reconstructed bar or official-settlement revision reviews the linked explanation and grants no credit for the false move', () => {
   const document = read('../reference/learning-loop.md');
   hasSentence(
     document,
@@ -216,6 +216,21 @@ test('a correction from a contract roll or reconstructed bar reviews the linked 
       /(false\s+move|move)/i,
     ],
     'no credit is granted for an explanation of a corrected false move',
+  );
+  hasSentence(
+    document,
+    [
+      /official[- ]settlement/i,
+      /(magnitude|headline)/i,
+      /correct(?:ed|ion)/i,
+      /review/i,
+    ],
+    'an official-settlement revision of a published item magnitude or headline is corrected and its linked explanation reviewed',
+  );
+  assert.match(
+    document,
+    /correction\s+record\s+names?\s+the\s+affected\s+item[^.]{0,160}linked\s+explanation\s+record[^.]{0,120}review/i,
+    'the correction record names the affected item and linked explanation records for review',
   );
 });
 

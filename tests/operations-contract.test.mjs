@@ -392,3 +392,67 @@ test('retention rule: records and evidence are kept indefinitely by default, and
     'deleting a rendered artifact does not delete records',
   );
 });
+
+test('covered-period settled-close selection and open-market live-quote rules are stated (J2, K1)', () => {
+  const document = readRequired('../reference/operations.md');
+
+  hasSentence(
+    document,
+    [
+      /every\s+settled\s+close-to-close\s+change/i,
+      /covered\s+period/i,
+      /earlier\s+covered\s+sessions?/i,
+    ],
+    'daily selection covers every settled close-to-close change in the covered period, including earlier covered sessions',
+  );
+  hasSentence(
+    document,
+    [/earlier\s+covered\s+sessions?[^.]{0,120}(previous|prior)\s+completion\s+marker/i],
+    'earlier covered sessions include those whose settlement fell after the previous completion marker',
+  );
+  hasSentence(
+    document,
+    [/current\s+tape\s+row'?s?\s+change/i, /(one\s+such\s+change|not\s+the\s+only)/i],
+    'the current tape row change is one such change, not the only one',
+  );
+  hasSentence(
+    document,
+    [/enumerat/i, /(actual\s+daily\s+closes?|daily\s+records?)/i],
+    'earlier-session changes are enumerated from the named series actual daily closes or daily records',
+  );
+  hasSentence(
+    document,
+    [/qualifying\s+change\s+may\s+be\s+a\s+separate\s+item/i],
+    'each qualifying earlier-session change may be a separate item',
+  );
+  hasSentence(
+    document,
+    [/cleared[- ]bar\s+count/i, /includes?\s+them/i],
+    'the cleared-bar count includes earlier covered sessions',
+  );
+  hasSentence(
+    document,
+    [/qualification\s+uses\s+a\s+settled\s+close-to-close\s+change/i, /never\s+an?\s+intraday\s+or\s+live\s+price/i],
+    'market-move qualification uses a settled close-to-close change, never an intraday or live price',
+  );
+  hasSentence(
+    document,
+    [/open[- ]market\s+live\s+quote/i, /context\s+only/i],
+    'an open-market live quote in the tape row is context only',
+  );
+  hasSentence(
+    document,
+    [/cannot\s+by\s+itself/i, /close-to-close/i],
+    'an open live quote cannot by itself satisfy the close-to-close qualification',
+  );
+  hasSentence(
+    document,
+    [/settles?\s+after\s+the\s+run/i, /next\s+run'?s?\s+covered\s+period/i],
+    'a market whose session settles after the run is evaluated in the next run covered period',
+  );
+  hasSentence(
+    document,
+    [/intraday\s+item/i, /(intraday|developing)/i, /as-of/i, /never\s+phrased\s+as\s+a\s+settled\s+close-to-close\s+change/i],
+    'an intraday item is labelled intraday/developing with its as-of and never phrased as a settled close-to-close change',
+  );
+});

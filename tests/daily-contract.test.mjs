@@ -55,6 +55,7 @@ import fs from 'node:fs';
 
 import { SPINE, TAPE_INSTRUMENTS } from '../scripts/lib/parameters.mjs';
 import { renderArtifact } from '../scripts/lib/render.mjs';
+import { tapeRow, qualifyingSettledChanges } from '../scripts/lib/market.mjs';
 import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
 
 const DAILY_SECTIONS = [
@@ -552,3 +553,75 @@ test('each selected item carries one primary spine concept in Markdown and HTML'
   }
 });
 
+test('an open-market move before settlement is context only until the settled close enters the next covered period (K1, J2)', () => {
+  const series = 'Example Market Data Brent February 2027 daily closes';
+  const context = {
+    series,
+    contract: 'February 2027',
+    priorClose: {
+      value: 93.9,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-22T15:00:00+08:00',
+      asOf: '2026-12-22T15:00:00+08:00',
+      series,
+      contract: 'February 2027',
+    },
+    normalRange: 2.11,
+    normalRangeSource: 'Example Market Data',
+    normalRangePublicationTime: '2026-12-23T15:00:00+08:00',
+    normalRangeAsOf: '2026-12-23T15:00:00+08:00',
+  };
+
+  // 2026-12-23 18:17: Brent is open and the live quote is down 5.60 from the
+  // prior close. The row shows that context move, but an open live quote is
+  // not a settled close-to-close change and cannot qualify an item.
+  const live = tapeRow({
+    instrument: 'Brent',
+    status: 'open',
+    value: 88.3,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-23T18:17:00+08:00',
+    asOf: '2026-12-23T18:17:00+08:00',
+    ...context,
+  });
+  assert.equal(live.status, 'open');
+  assert.equal(live.moved, true, 'the open row still shows its context move');
+  assert.equal(live.change, -5.6);
+  const liveSessions = [
+    { date: '2026-12-23', at: live.asOf, settled: live.status === 'closed', change: live.change },
+  ];
+  assert.equal(
+    qualifyingSettledChanges({ sessions: liveSessions, normalRange: live.normalRange }).count,
+    0,
+    'the open live quote cannot satisfy the settled close-to-close qualification',
+  );
+
+  // The official settlement at 03:30 the next morning is 90.65, down 3.25 from
+  // the prior close, still beyond the 2.11 normal range. It is evaluated in
+  // the next run's covered period as a settled close-to-close change.
+  const settledRow = tapeRow({
+    instrument: 'Brent',
+    status: 'closed',
+    lastClose: 90.65,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-24T03:30:00+08:00',
+    asOf: '2026-12-24T03:30:00+08:00',
+    ...context,
+  });
+  assert.equal(settledRow.mark, 'closed');
+  assert.equal(settledRow.moved, true, 'the official settlement still clears the bar');
+  const settled = qualifyingSettledChanges({
+    sessions: [
+      {
+        date: '2026-12-23',
+        at: settledRow.asOf,
+        settled: settledRow.status === 'closed',
+        change: settledRow.change,
+      },
+    ],
+    normalRange: settledRow.normalRange,
+  });
+  assert.equal(settled.count, 1, 'the settled close-to-close change qualifies in the next covered period');
+  assert.equal(settled.changes[0].change, -3.25);
+  assert.equal(settled.changes[0].at, '2026-12-24T03:30:00+08:00');
+});

@@ -53,6 +53,11 @@
  *       'unavailable'.
  *     - status 'unavailable': no value may be supplied; the row carries
  *       `value = null` and `mark = 'unavailable'`; it is never 'closed'.
+ *   qualifyingSettledChanges({ sessions, normalRange }) -> frozen { changes, count }
+ *     Each session is `{ settled: boolean, change: finite number, date?, at? }`.
+ *     Only settled sessions with strict `abs(change) > normalRange` qualify
+ *     (range 0 -> nonzero moves), returned in input order with the count;
+ *     malformed input is refused with a bounded TypeError.
  *
  * The module does not exist yet, so this file is RED (missing module).
  */
@@ -77,6 +82,7 @@ import {
   itemsInDomain,
   tapeRow,
   selectableTapeRows,
+  qualifyingSettledChanges,
 } from '../scripts/lib/market.mjs';
 import { isRealSource, isPlaceholderText } from '../scripts/lib/source.mjs';
 
@@ -1651,4 +1657,167 @@ test('insufficient actual daily history leaves the row unavailable with the gap 
   assert.equal(unavailable.moved, false);
   assert.equal(unavailable.mark, 'unavailable');
   assert.ok(Object.isFrozen(unavailable));
+});
+
+test('covered-period settled changes count every qualifying session, including earlier ones and opposite moves (J2)', () => {
+  // Covered period: the 2026-12-22 settlement fell after the prior completion
+  // marker and the 2026-12-23 settlement is the current tape row's session.
+  const sessions = [
+    {
+      date: '2026-12-22',
+      at: '2026-12-23T02:30:00+08:00',
+      settled: true,
+      change: 6, // +3 x normal range 2
+    },
+    {
+      date: '2026-12-23',
+      at: '2026-12-24T03:30:00+08:00',
+      settled: true,
+      change: -8, // -4 x normal range 2; net change -2 is not moved
+    },
+  ];
+  const result = qualifyingSettledChanges({ sessions, normalRange: 2 });
+  assert.equal(result.count, 2, 'both settled sessions qualify even though the net change is not moved');
+  assert.equal(result.changes.length, 2, 'both qualifying changes are returned');
+  assert.deepEqual(result.changes.map((entry) => entry.change), [6, -8], 'input order is preserved');
+  assert.deepEqual(result.changes.map((entry) => entry.date), ['2026-12-22', '2026-12-23']);
+  assert.deepEqual(
+    result.changes.map((entry) => entry.at),
+    ['2026-12-23T02:30:00+08:00', '2026-12-24T03:30:00+08:00'],
+    'each qualifying change keeps its settlement as-of time',
+  );
+  assert.ok(Object.isFrozen(result), 'the result is frozen');
+  assert.ok(Object.isFrozen(result.changes), 'the changes array is frozen');
+  assert.ok(Object.isFrozen(result.changes[0]), 'each qualifying change is frozen');
+
+  // Qualification is strict: abs(change) > normal range; range 0 qualifies
+  // every nonzero change and excludes a zero change.
+  assert.equal(
+    qualifyingSettledChanges({ sessions: [{ settled: true, change: 2 }], normalRange: 2 }).count,
+    0,
+    'a change equal to the normal range does not qualify',
+  );
+  assert.equal(
+    qualifyingSettledChanges({ sessions: [{ settled: true, change: -2 }], normalRange: 2 }).count,
+    0,
+    'a negative change equal to the normal range does not qualify',
+  );
+  assert.equal(
+    qualifyingSettledChanges({ sessions: [{ settled: true, change: 0 }], normalRange: 0 }).count,
+    0,
+    'a zero change does not qualify against a zero normal range',
+  );
+  assert.equal(
+    qualifyingSettledChanges({ sessions: [{ settled: true, change: 0.0001 }], normalRange: 0 }).count,
+    1,
+    'a nonzero change qualifies against a zero normal range',
+  );
+  assert.equal(
+    qualifyingSettledChanges({ sessions: [], normalRange: 2 }).count,
+    0,
+    'an empty covered period has no qualifying change',
+  );
+});
+
+test('an open market live move is context only until its settled close enters a covered period (K1, J2)', () => {
+  const liveSessions = [
+    {
+      date: '2026-12-23',
+      at: '2026-12-23T18:17:00+08:00',
+      settled: false,
+      change: -5.6,
+    },
+  ];
+  const open = qualifyingSettledChanges({ sessions: liveSessions, normalRange: 2.11 });
+  assert.equal(open.count, 0, 'an unsettled live move cannot qualify');
+  assert.deepEqual(open.changes, []);
+
+  // Brent's official settlement (90.65 against prior close 93.90 = -3.25) is
+  // evaluated in the next run's covered period as a settled close-to-close change.
+  const settled = qualifyingSettledChanges({
+    sessions: [
+      ...liveSessions,
+      {
+        date: '2026-12-23',
+        at: '2026-12-24T03:30:00+08:00',
+        settled: true,
+        change: -3.25,
+      },
+    ],
+    normalRange: 2.11,
+  });
+  assert.equal(settled.count, 1, 'only the settled close-to-close change qualifies');
+  assert.equal(settled.changes[0].change, -3.25);
+  assert.equal(settled.changes[0].at, '2026-12-24T03:30:00+08:00');
+});
+
+test('malformed covered-period session input is refused with a bounded TypeError (J2, K1)', () => {
+  const long = `CANARY-SECRET-123${'A'.repeat(300)}`;
+  const cases = [
+    ['missing options', undefined],
+    ['null options', null],
+    ['sessions not array', { sessions: 'not an array', normalRange: 2 }],
+    ['missing normalRange', { sessions: [] }],
+    ['negative normalRange', { sessions: [], normalRange: -1 }],
+    ['non-finite normalRange', { sessions: [], normalRange: Number.NaN }],
+    ['session not object', { sessions: [null], normalRange: 2 }],
+    ['session missing settled', { sessions: [{ change: 5 }], normalRange: 2 }],
+    ['session non-boolean settled', { sessions: [{ settled: 'true', change: 5 }], normalRange: 2 }],
+    [
+      'session non-finite change',
+      { sessions: [{ settled: true, change: Number.POSITIVE_INFINITY }], normalRange: 2 },
+    ],
+    ['session non-numeric change', { sessions: [{ settled: true, change: long }], normalRange: 2 }],
+    ['session invalid date', { sessions: [{ settled: true, change: 5, date: long }], normalRange: 2 }],
+    ['session invalid at', { sessions: [{ settled: true, change: 5, at: 123 }], normalRange: 2 }],
+  ];
+  for (const [label, input] of cases) {
+    assert.throws(
+      () => qualifyingSettledChanges(input),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.ok(message.length <= 200, `${label}: message bounded (${message.length})`);
+        assert.ok(!message.includes('CANARY-SECRET-123'), `${label}: canary absent`);
+        return true;
+      },
+      label,
+    );
+  }
+
+  const hostileSession = { settled: true };
+  Object.defineProperty(hostileSession, 'change', {
+    enumerable: true,
+    get() {
+      throw new Error(long);
+    },
+  });
+  assert.throws(
+    () => qualifyingSettledChanges({ sessions: [hostileSession], normalRange: 2 }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a hostile change getter throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 200, `message bounded (${message.length})`);
+      assert.ok(!message.includes('CANARY-SECRET-123'), 'canary absent');
+      return true;
+    },
+  );
+
+  const hostileOptions = {};
+  Object.defineProperty(hostileOptions, 'sessions', {
+    enumerable: true,
+    get() {
+      throw new Error(long);
+    },
+  });
+  assert.throws(
+    () => qualifyingSettledChanges(hostileOptions),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a hostile options getter throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 200, `message bounded (${message.length})`);
+      assert.ok(!message.includes('CANARY-SECRET-123'), 'canary absent');
+      return true;
+    },
+  );
 });

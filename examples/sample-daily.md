@@ -109,10 +109,11 @@ Each item asks for a written explanation. The system explanation is withheld unt
 
 - Domain: Global markets
 - Mark: New
+- Status: Developing
 - Source: Example Wire — https://example.com/reports/oil-inventories
 - Published: 2026-12-09 11:00 (Asia/Shanghai)
 - As of: 2026-12-09 11:30 (Asia/Shanghai)
-- What changed: A weekly inventory report showed a larger draw than the prior week, and Brent moved above its recent range.
+- What changed: A weekly inventory report showed a larger draw than the prior week, and the live Brent quote moved above its recent range in intraday trading; the settled close-to-close change is evaluated in the next covered period.
 - Channel: Commodity supply shocks.
 - Reacting actors: Energy producers, refiners and transport companies.
 - Affected: Fuel consumers and energy-exporting economies.

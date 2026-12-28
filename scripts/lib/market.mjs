@@ -115,6 +115,75 @@ export function qualifies(change, normalRangeValue) {
   return Math.abs(c) > r;
 }
 
+/** Exception-safe field read for the settled-change helper. */
+function readField(object, key, where) {
+  try {
+    return object[key];
+  } catch {
+    throw new TypeError(`${where}: ${key} is unreadable`);
+  }
+}
+
+/**
+ * The qualifying settled close-to-close changes over a run's covered period
+ * (FR-2, FR-33; J2, K1). `sessions` lists covered-period sessions as
+ * `{ settled: boolean, change: finite number, date?, at? }`. Only a settled
+ * session qualifies; an unsettled or live session is context and is skipped.
+ * Each settled change is tested strictly against the normal range (range 0 ->
+ * any nonzero move), and qualifying changes are returned in input order with
+ * the count. The input is not mutated; the result and its entries are frozen.
+ */
+export function qualifyingSettledChanges(input) {
+  if (input === null || typeof input !== 'object') {
+    throw new TypeError('qualifyingSettledChanges requires an options object');
+  }
+  const sessions = readField(input, 'sessions', 'qualifyingSettledChanges');
+  if (!Array.isArray(sessions)) {
+    throw new TypeError('qualifyingSettledChanges requires an array of sessions');
+  }
+  const range = readField(input, 'normalRange', 'qualifyingSettledChanges');
+  if (typeof range !== 'number' || !Number.isFinite(range) || range < 0) {
+    throw new TypeError('qualifyingSettledChanges requires a non-negative finite normalRange');
+  }
+  const changes = [];
+  for (let index = 0; index < sessions.length; index += 1) {
+    const where = `qualifyingSettledChanges session ${index}`;
+    const session = readField(sessions, index, 'qualifyingSettledChanges');
+    if (session === null || typeof session !== 'object' || Array.isArray(session)) {
+      throw new TypeError(`${where} must be an object`);
+    }
+    const settled = readField(session, 'settled', where);
+    if (typeof settled !== 'boolean') {
+      throw new TypeError(`${where}: settled must be a boolean`);
+    }
+    const change = readField(session, 'change', where);
+    if (typeof change !== 'number' || !Number.isFinite(change)) {
+      throw new TypeError(`${where}: change must be a finite number`);
+    }
+    const date = readField(session, 'date', where);
+    const at = readField(session, 'at', where);
+    for (const [field, value] of [
+      ['date', date],
+      ['at', at],
+    ]) {
+      if (value !== undefined && (typeof value !== 'string' || !isTimestamp(value))) {
+        throw new TypeError(`${where}: ${field} must be a valid timestamp`);
+      }
+    }
+    if (!settled) continue;
+    if (qualifies(change, range)) {
+      changes.push(
+        Object.freeze({
+          change,
+          ...(date === undefined ? {} : { date }),
+          ...(at === undefined ? {} : { at }),
+        }),
+      );
+    }
+  }
+  return Object.freeze({ changes: Object.freeze(changes), count: changes.length });
+}
+
 function timeOf(value, label) {
   return toMillis(value, label);
 }

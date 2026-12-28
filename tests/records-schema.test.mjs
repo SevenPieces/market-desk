@@ -121,6 +121,28 @@ test('records-schema.md states the no-edit and correction rule', () => {
   );
 });
 
+test('records-schema.md states official-settlement corrections review linked explanations and name affected records (K1)', () => {
+  const schema = readSchema();
+  const correction = schema
+    .split(/(?<=[.!?])\s+|\n+/)
+    .find(
+      (sentence) =>
+        /official[- ]settlement/i.test(sentence) &&
+        /(magnitude|headline)/i.test(sentence) &&
+        /correct/i.test(sentence) &&
+        /review/i.test(sentence),
+    );
+  assert.ok(
+    correction,
+    'records-schema.md states an official-settlement revision of a published item magnitude/headline is corrected in the next artifact and reviewed',
+  );
+  assert.match(
+    schema,
+    /correction\s+record\s+names?\s+the\s+affected\s+item[^.]{0,160}linked\s+explanation\s+record[^.]{0,120}review/i,
+    'the correction record names the affected item and linked explanation records for review',
+  );
+});
+
 test('records-schema.md states indefinite retention with no automatic deletion', () => {
   const schema = readSchema();
   assert.match(schema, /indefinite(ly)?/i, 'records are kept indefinitely');

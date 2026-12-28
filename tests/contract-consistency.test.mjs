@@ -519,3 +519,124 @@ test('the 9.8 design wording states commodity contract identity and same-contrac
     assert.ok(design.includes(fragment), `the 9.8 ${label} row carries the approved commodity wording`);
   }
 });
+
+test('the docs state covered-period settled-close selection and the open-price/intraday rule (J2, K1)', () => {
+  const parameters = read('../reference/parameters.md');
+  const output = read('../reference/output-contract.md');
+  const operations = read('../reference/operations.md');
+  const skill = read('../SKILL.md');
+
+  for (const [name, text] of [
+    ['parameters.md', parameters],
+    ['output-contract.md', output],
+    ['operations.md', operations],
+    ['SKILL.md', skill],
+  ]) {
+    assert.match(
+      text,
+      /every\s+settled\s+close-to-close\s+change/i,
+      `${name}: states daily selection covers every settled close-to-close change`,
+    );
+    assert.match(
+      text,
+      /earlier\s+covered\s+sessions?[^.]{0,140}(previous|prior)\s+completion\s+marker/i,
+      `${name}: states earlier covered sessions whose settlement fell after the previous completion marker`,
+    );
+    assert.match(
+      text,
+      /current\s+tape\s+row'?s?\s+change[^.]{0,80}(one\s+such\s+change|not\s+the\s+only)/i,
+      `${name}: states the current tape row change is one such change, not the only one`,
+    );
+    assert.match(
+      text,
+      /enumerat\w*[^.]{0,160}actual\s+daily\s+closes?[^.]{0,120}(daily\s+records?)/i,
+      `${name}: states earlier-session changes are enumerated from the named series actual daily closes or daily records`,
+    );
+    assert.match(
+      text,
+      /qualifying\s+change\s+may\s+be\s+a\s+separate\s+item/i,
+      `${name}: states each qualifying change may be a separate item`,
+    );
+    assert.match(
+      text,
+      /cleared[- ]bar\s+count[^.]{0,80}includes?\s+them/i,
+      `${name}: states the cleared-bar count includes earlier covered sessions`,
+    );
+    assert.match(
+      text,
+      /settled\s+close-to-close\s+change[^.]{0,120}never\s+an?\s+intraday\s+or\s+live\s+price/i,
+      `${name}: states market-move qualification uses a settled close-to-close change, never intraday/live price`,
+    );
+    assert.match(
+      text,
+      /open[- ]market\s+live\s+quote[^.]{0,160}context\s+only/i,
+      `${name}: states an open-market live quote is context only`,
+    );
+    assert.match(
+      text,
+      /cannot\s+by\s+itself[^.]{0,160}close-to-close/i,
+      `${name}: states an open live quote cannot by itself satisfy close-to-close qualification`,
+    );
+    assert.match(
+      text,
+      /settles?\s+after\s+the\s+run[^.]{0,160}next\s+run'?s?\s+covered\s+period/i,
+      `${name}: states a market settling after the run is evaluated in the next run covered period`,
+    );
+    assert.match(
+      text,
+      /intraday\s+item[^.]{0,160}(intraday|developing)[^.]{0,120}as-of[^.]{0,160}never\s+phrased\s+as\s+a\s+settled\s+close-to-close\s+change/i,
+      `${name}: states an intraday item is labelled intraday/developing with its as-of and never phrased as settled close-to-close`,
+    );
+  }
+
+  // The ambiguous current-day / select-from-rows phrasing is repaired.
+  assert.doesNotMatch(
+    output,
+    /daily\s+artifact\s+reports\s+the\s+current\s+day/i,
+    'output-contract.md no longer says the daily artifact reports only the current day',
+  );
+  assert.doesNotMatch(
+    skill,
+    /select\s+from\s+the\s+rows\s+returned\s+by\s+`?selectableTapeRows`?/i,
+    'SKILL.md no longer limits selection to the current tape rows only',
+  );
+  assert.match(
+    skill,
+    /selectableTapeRows/,
+    'SKILL.md still names selectableTapeRows for the ambiguous-row filter',
+  );
+});
+
+test('the docs state official-settlement corrections review linked explanations and name affected records (K1)', () => {
+  const texts = [
+    ['parameters.md', read('../reference/parameters.md')],
+    ['output-contract.md', read('../reference/output-contract.md')],
+    ['operations.md', read('../reference/operations.md')],
+    ['SKILL.md', read('../SKILL.md')],
+    ['learning-loop.md', read('../reference/learning-loop.md')],
+    ['records-schema.md', read('../reference/records-schema.md')],
+  ];
+  for (const [name, text] of texts) {
+    const officialSettlement = sentences(text).find(
+      (sentence) =>
+        /correct(?:ed|ion)/i.test(sentence) &&
+        /official[- ]settlement/i.test(sentence) &&
+        /(magnitude|headline)/i.test(sentence) &&
+        /review/i.test(sentence),
+    );
+    assert.ok(
+      officialSettlement,
+      `${name}: states an official-settlement revision of a published item's magnitude/headline is corrected and reviewed`,
+    );
+    assert.match(
+      text,
+      /correction\s+entry\s+and\s+correction\s+record|correction\s+record[^.]{0,180}names?\s+the\s+affected\s+item/i,
+      `${name}: states the correction entry/record names the affected item record`,
+    );
+    assert.match(
+      text,
+      /names?\s+the\s+affected\s+item[^.]{0,180}linked\s+explanation\s+record[^.]{0,120}review/i,
+      `${name}: states the correction record names any linked explanation record for review`,
+    );
+  }
+});
