@@ -55,6 +55,7 @@ import { fileURLToPath } from 'node:url';
 import { tapeRow } from '../scripts/lib/market.mjs';
 import { TAPE_INSTRUMENTS } from '../scripts/lib/parameters.mjs';
 import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
+import { assertDailyTapeColumnFit } from './helpers/tape-layout.mjs';
 import * as CALIBRATION from '../scripts/lib/calibration.mjs';
 import { createFigure, createItem } from '../scripts/lib/contract.mjs';
 import { renderArtifact, renderArchive } from '../scripts/lib/render.mjs';
@@ -1234,15 +1235,261 @@ test('the daily Market summary states the derived change, prior close, series, b
     assert.match(copper[column], /^[—–-]+$/, `an unavailable row shows a dash for ${column}`);
   }
 
-  for (const label of [
-    'Change (derived)',
-    'Prior close',
-    'Normal-range bar',
-    'Normal-range ratio / moved (derived)',
-  ]) {
-    assert.ok(rendered.html.includes(label), `the HTML header carries ${label}`);
+  for (const label of ['Change', 'Prior close', 'Ratio / moved', 'Normal-range bar', 'Published', 'As of']) {
+    assert.ok(rendered.html.includes(`<th>${label}</th>`), `the HTML header carries the compact ${label} column`);
   }
+  assert.ok(!rendered.html.includes('Change (derived)'), 'the HTML header drops the long derived suffix');
   assert.ok(rendered.html.includes('Example Market Data S&amp;P 500 daily closes') || rendered.html.includes('Example Market Data S&P 500 daily closes'));
+});
+
+function decodeHtmlText(text) {
+  return String(text)
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function cellText(innerHtml) {
+  return decodeHtmlText(String(innerHtml).replace(/<[^>]+>/g, '')).trim();
+}
+
+function dailyTapeHtmlParts(html) {
+  const tableMatch = html.match(/<table class="tape">([\s\S]*?)<\/table>/);
+  assert.ok(tableMatch, 'the daily HTML carries the tape table with class tape');
+  const table = tableMatch[1];
+  const thead = table.match(/<thead>([\s\S]*?)<\/thead>/);
+  assert.ok(thead, 'the tape table carries a header row');
+  const headers = [...thead[1].matchAll(/<th>([\s\S]*?)<\/th>/g)].map((match) => cellText(match[1]));
+  const tbody = table.match(/<tbody>([\s\S]*?)<\/tbody>/);
+  assert.ok(tbody, 'the tape table carries a body');
+  const rows = [...tbody[1].matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((rowMatch) =>
+    [...rowMatch[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((cellMatch) => cellMatch[1]),
+  );
+  return { table, headers, rows };
+}
+
+function tapeRowByInstrument(rows, instrument) {
+  return rows.find((cells) => cellText(cells[0]) === instrument);
+}
+
+function structuredCellParts(cellHtml) {
+  const value = cellHtml.match(/<span class="cell-value">([\s\S]*?)<\/span>/);
+  const provenance = cellHtml.match(/<span class="cell-prov">([\s\S]*?)<\/span>/);
+  assert.ok(value, `the cell carries a span.cell-value value line (saw ${cellHtml})`);
+  assert.ok(provenance, `the cell carries a span.cell-prov provenance line (saw ${cellHtml})`);
+  return { value: cellText(value[1]), provenance: cellText(provenance[1]) };
+}
+
+test('the daily HTML tape table uses an overflow wrapper, fixed layout and compact headers with a legend (H3, H4)', () => {
+  const rendered = renderArtifact(makeArtifact());
+  const html = rendered.html;
+  const style = html.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? '';
+
+  assert.match(
+    html,
+    /<div class="tape-wrap">\s*<table class="tape">/,
+    'the tape table sits in a tape-wrap scroll container',
+  );
+  assert.match(style, /\.tape-wrap\s*\{[^}]*overflow-x:\s*auto/, 'the wrapper scrolls horizontally');
+  assert.match(style, /table\.tape\s*\{[^}]*table-layout:\s*fixed/, 'the tape table uses fixed layout');
+  assert.match(style, /table\.tape\s*\{[^}]*min-width:\s*\d+px/, 'the tape table has an explicit minimum width');
+  assert.match(style, /font-variant-numeric:\s*tabular-nums/, 'numeric cells use tabular figures');
+  assert.match(style, /white-space:\s*nowrap/, 'numeric and timestamp cells do not wrap');
+  const widthOf = (columnClass) => {
+    const match = style.match(new RegExp(`\\.${columnClass}\\s*\\{[^}]*width:\\s*(\\d+)px`));
+    assert.ok(match, `${columnClass} has an explicit column width`);
+    return Number(match[1]);
+  };
+  assert.ok(widthOf('c-instrument') >= 120, 'the Instrument column has enough width');
+  assert.ok(widthOf('c-status') >= 70, 'the Status column has enough width');
+
+  const { table, headers } = dailyTapeHtmlParts(html);
+  assert.equal([...table.matchAll(/<col\b[^>]*>/g)].length, 10, 'the tape table declares ten column widths');
+  assert.deepEqual(headers, [
+    'Instrument',
+    'Status',
+    'Value',
+    'Change',
+    'Prior close',
+    'Ratio / moved',
+    'Normal-range bar',
+    'Source',
+    'Published',
+    'As of',
+  ]);
+  for (const stale of [
+    'Change (derived)',
+    'Prior close (source, as of)',
+    'Normal-range ratio / moved (derived)',
+    'Normal-range bar (series, source, as of)',
+    'Published (Asia/Shanghai)',
+    'As of (Asia/Shanghai)',
+  ]) {
+    assert.ok(!table.includes(stale), `the daily HTML drops the long header "${stale}"`);
+  }
+
+  const legendMatch = html.match(/<p class="tape-legend">([\s\S]*?)<\/p>/);
+  assert.ok(legendMatch, 'the daily HTML carries a legend above the tape table');
+  const legend = cellText(legendMatch[1]);
+  assert.ok(
+    html.indexOf('class="tape-legend"') < html.indexOf('class="tape-wrap"'),
+    'the legend sits above the table',
+  );
+  assert.match(legend, /derived/i, 'the legend marks the derived columns');
+  assert.match(legend, /\bChange\b/);
+  assert.match(legend, /Ratio \/ moved/);
+  assert.match(legend, /value first/i, 'the legend states the provenance order');
+  assert.match(legend, /\bsource\b/i);
+  assert.match(legend, /\bpub\b/);
+  assert.match(legend, /as of/i);
+  assert.match(legend, /\bseries\b/i, 'the legend explains the bar cell names its series');
+  assert.match(legend, /pub equals as-of[^.]*both/i, 'the legend explains an equal time is both');
+  assert.match(legend, /Asia\/Shanghai/, 'the legend keeps the time zone meaning of Published and As of');
+
+  assert.match(
+    rendered.markdown,
+    /^\| Instrument \| Status \| Value \| Change \(derived\) \| Prior close \(source, as of\) \| Normal-range ratio \/ moved \(derived\) \| Normal-range bar \(series, source, as of\) \| Source \| Published \(Asia\/Shanghai\) \| As of \(Asia\/Shanghai\) \|$/m,
+    'the Markdown table keeps its full machine-readable header',
+  );
+});
+
+test('the daily HTML tape column width budgets fit the widest non-wrapping cell content (H3, verifier Minor 3)', () => {
+  const rendered = renderArtifact(makeArtifact());
+  const fit = assertDailyTapeColumnFit(rendered.html, 'rendered daily HTML');
+  assert.ok(fit.minWidth >= 1400, `the widened tape keeps a min-width covering its columns (saw ${fit.minWidth}px)`);
+  const { table } = dailyTapeHtmlParts(rendered.html);
+  assert.match(table, /class="status status-warn">unavailable</, 'the widest status cell renders inside the budgeted column');
+  assert.match(table, /class="time">\d{4}-\d{2}-\d{2}[T ]/, 'the timestamp cells render inside the budgeted column');
+});
+
+test('the daily HTML prior-close and bar cells use value and provenance spans while retaining every required field (H4)', () => {
+  const rendered = renderArtifact(makeArtifact());
+  const { rows } = dailyTapeHtmlParts(rendered.html);
+  const sp = tapeRowByInstrument(rows, 'S&P 500');
+  assert.ok(sp, 'the S&P 500 row renders in the HTML tape');
+  assert.equal(sp.length, 10, 'the HTML tape row has ten cells');
+  assert.match(rendered.html, /class="status status-ok">open</, 'the status cell keeps its status class');
+
+  const prior = structuredCellParts(sp[4]);
+  assert.equal(prior.value, '99.00', 'the prior close value is the primary line');
+  assert.ok(prior.provenance.includes('Example Market Data'), 'the prior provenance carries the source');
+  assert.ok(prior.provenance.includes('pub 2026-12-08T14:00:00+08:00'), 'the prior provenance carries pub time');
+  assert.ok(prior.provenance.includes('as of 2026-12-08T15:00:00+08:00'), 'the prior provenance carries as-of time');
+
+  const bar = structuredCellParts(sp[6]);
+  assert.equal(bar.value, '2', 'the bar value is the primary line');
+  for (const required of [
+    'Example Market Data tape series',
+    'Example Market Data',
+    'pub 2026-12-09T14:00:00+08:00',
+    'as of 2026-12-09T15:00:00+08:00',
+  ]) {
+    assert.ok(bar.provenance.includes(required), `the bar provenance carries ${required}`);
+  }
+
+  assert.equal(cellText(sp[7]), 'Example Market Data', 'the row keeps its Source column');
+  assert.equal(cellText(sp[8]), '2026-12-09T15:00:00+08:00', 'the row keeps its Published column');
+  assert.equal(cellText(sp[9]), '2026-12-09T15:00:00+08:00', 'the row keeps its As of column');
+
+  const copper = tapeRowByInstrument(rows, 'copper');
+  assert.ok(copper, 'the unavailable copper row renders');
+  for (let index = 2; index < 10; index += 1) {
+    assert.equal(cellText(copper[index]), '—', `the unavailable row cell ${index} is a dash`);
+  }
+  assert.ok(!copper.join('').includes('cell-prov'), 'the unavailable row carries no provenance spans');
+
+  const hostileSeries = 'Series <b> & ' + 'S'.repeat(300);
+  const base = makeArtifact();
+  const hostileRow = {
+    instrument: 'S&P 500',
+    status: 'open',
+    value: 200,
+    source: 'Quote <Data> & Co',
+    publicationTime: '2026-12-09 15:00 ' + 'p'.repeat(300),
+    asOf: '2026-12-09 15:00 ' + 'q'.repeat(300),
+    series: hostileSeries,
+    priorClose: {
+      value: 100,
+      source: 'Prior <Data> & Co',
+      publicationTime: '2026-12-08 14:00 ' + 'x'.repeat(300),
+      asOf: '2026-12-08 15:00 ' + 'y'.repeat(300),
+      series: hostileSeries,
+    },
+    normalRange: 20,
+    normalRangeSource: 'Bar <Data> & Co',
+    normalRangePublicationTime: '2026-12-09 14:00 ' + 'u'.repeat(300),
+    normalRangeAsOf: '2026-12-09 15:00 ' + 'v'.repeat(300),
+  };
+  const hostile = renderArtifact({
+    ...base,
+    marketSummary: base.marketSummary.map((row) =>
+      row.instrument === 'S&P 500' ? hostileRow : row,
+    ),
+  });
+  const { table } = dailyTapeHtmlParts(hostile.html);
+  assert.ok(!table.includes('<Data>'), 'the provenance source is HTML-escaped');
+  assert.ok(!table.includes('<b>'), 'the provenance series is HTML-escaped');
+  assert.ok(table.includes('Prior &lt;Data&gt; &amp; Co'), 'the escaped prior source stays visible');
+  assert.ok(table.includes('Series &lt;b&gt; &amp;'), 'the escaped series stays visible');
+  for (const payload of ['x', 'y', 'u', 'v', 'p', 'q', 'S']) {
+    assert.ok(!table.includes(payload.repeat(64)), `the ${payload} label/time payload is bounded`);
+  }
+});
+
+test('the daily HTML provenance shows an equal publication/as-of time once and the legend explains it is both (H4)', () => {
+  const rendered = renderArtifact(
+    makeArtifact({
+      marketSummary: tapeSummaryRows({
+        'S&P 500': {
+          status: 'open',
+          value: 200,
+          priorClose: {
+            value: 140,
+            source: 'Example Market Data',
+            publicationTime: '2026-12-08T15:00:00+08:00',
+            asOf: '2026-12-08T15:00:00+08:00',
+            series: 'Example Market Data S&P 500 daily closes',
+          },
+          normalRange: 20,
+          normalRangeSource: 'Example Market Data',
+          normalRangePublicationTime: '2026-12-09T15:00:00+08:00',
+          normalRangeAsOf: '2026-12-09T15:00:00+08:00',
+          series: 'Example Market Data S&P 500 daily closes',
+        },
+      }),
+    }),
+  );
+  const { rows } = dailyTapeHtmlParts(rendered.html);
+  const sp = tapeRowByInstrument(rows, 'S&P 500');
+  assert.ok(sp, 'the S&P 500 row renders');
+  const prior = structuredCellParts(sp[4]);
+  const bar = structuredCellParts(sp[6]);
+  const occurrences = (text, token) => text.split(token).length - 1;
+
+  assert.equal(
+    occurrences(prior.provenance, '2026-12-08T15:00:00+08:00'),
+    1,
+    'the equal prior publication/as-of time appears once',
+  );
+  assert.ok(prior.provenance.includes('Example Market Data'), 'the prior provenance keeps the source');
+  assert.doesNotMatch(prior.provenance, /as of/i, 'the equal prior time is not repeated as an as-of field');
+
+  assert.equal(
+    occurrences(bar.provenance, '2026-12-09T15:00:00+08:00'),
+    1,
+    'the equal bar publication/as-of time appears once',
+  );
+  assert.ok(
+    bar.provenance.includes('Example Market Data S&P 500 daily closes'),
+    'the bar provenance keeps the named series',
+  );
+  assert.ok(bar.provenance.includes('Example Market Data'), 'the bar provenance keeps the source');
+  assert.doesNotMatch(bar.provenance, /as of/i, 'the equal bar time is not repeated as an as-of field');
+
+  const legend = cellText(rendered.html.match(/<p class="tape-legend">([\s\S]*?)<\/p>/)[1]);
+  assert.match(legend, /pub equals as-of[^.]*both/i, 'the legend explains the single time is both');
 });
 
 test('a selected item renders its derived context with a range position or last-changed date (D7)', () => {

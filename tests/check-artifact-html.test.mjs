@@ -38,6 +38,7 @@ import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
 import { buildTrendView } from '../scripts/lib/trend.mjs';
 import { DOMAINS } from '../scripts/lib/parameters.mjs';
 import { tapeSummaryRows, TAPE_PRIOR_CLOSE } from './helpers/tape-fixture.mjs';
+import { assertDailyTapeColumnFit } from './helpers/tape-layout.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact-html.mjs', import.meta.url));
 const MARKDOWN_CLI_PATH = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
@@ -698,14 +699,51 @@ test('the daily example tape header and item context match the renderer and both
   assertPass(runGate([path.join(EXAMPLES, 'sample-daily.html')]), 'daily example HTML gate');
 });
 
-test('every example daily row renders published and as-of context, matching between Markdown and HTML (ADV-4)', () => {
+test('every example daily row renders its provenance in structured HTML cells matching the Markdown full cells (ADV-4, H3, H4)', () => {
   const decode = (text) =>
     text
-      .replace(/&amp;/g, '&')
       .replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>')
       .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'");
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, '&');
+  const textOf = (html) => decode(String(html).replace(/<[^>]+>/g, '')).trim();
+  const splitPriorCell = (cell) => {
+    const dash = cell.indexOf(' — ');
+    const publishedAt = cell.lastIndexOf(', published ');
+    const asOfAt = cell.lastIndexOf(', as of ');
+    if (dash < 0 || publishedAt < 0 || asOfAt < 0 || asOfAt < publishedAt) return null;
+    return {
+      value: cell.slice(0, dash),
+      source: cell.slice(dash + 3, publishedAt),
+      publication: cell.slice(publishedAt + ', published '.length, asOfAt),
+      asOf: cell.slice(asOfAt + ', as of '.length),
+    };
+  };
+  const splitBarCell = (cell) => {
+    const firstDash = cell.indexOf(' — ');
+    const secondDash = cell.indexOf(' — ', firstDash + 3);
+    const publishedAt = cell.lastIndexOf(', published ');
+    const asOfAt = cell.lastIndexOf(', as of ');
+    if (firstDash < 0 || secondDash < 0 || publishedAt < 0 || asOfAt < 0 || asOfAt < publishedAt) {
+      return null;
+    }
+    return {
+      value: cell.slice(0, firstDash),
+      series: cell.slice(firstDash + 3, secondDash),
+      source: cell.slice(secondDash + 3, publishedAt),
+      publication: cell.slice(publishedAt + ', published '.length, asOfAt),
+      asOf: cell.slice(asOfAt + ', as of '.length),
+    };
+  };
+  const structuredCell = (cellHtml) => {
+    const value = cellHtml.match(/<span class="cell-value">([\s\S]*?)<\/span>/);
+    const provenance = cellHtml.match(/<span class="cell-prov">([\s\S]*?)<\/span>/);
+    return {
+      value: value ? textOf(value[1]) : null,
+      provenance: provenance ? textOf(provenance[1]) : null,
+    };
+  };
 
   for (const base of ['sample-daily', 'sample-bilingual']) {
     const markdown = fs.readFileSync(path.join(EXAMPLES, `${base}.md`), 'utf8');
@@ -722,7 +760,13 @@ test('every example daily row renders published and as-of context, matching betw
     const statusAt = headers.indexOf('Status');
     const priorAt = headers.findIndex((heading) => heading.startsWith('Prior close'));
     const barAt = headers.findIndex((heading) => heading.startsWith('Normal-range bar'));
-    assert.ok(statusAt >= 0 && priorAt >= 0 && barAt >= 0, `${base}: context columns present`);
+    const sourceAt = headers.indexOf('Source');
+    const publishedAt = headers.indexOf('Published (Asia/Shanghai)');
+    const asOfAt = headers.indexOf('As of (Asia/Shanghai)');
+    assert.ok(
+      statusAt >= 0 && priorAt >= 0 && barAt >= 0 && sourceAt >= 0 && publishedAt >= 0 && asOfAt >= 0,
+      `${base}: context columns present`,
+    );
 
     const markdownRows = [];
     for (let index = headerAt + 2; index < lines.length && lines[index].startsWith('|'); index += 1) {
@@ -740,19 +784,57 @@ test('every example daily row renders published and as-of context, matching betw
     }
     assert.ok(markdownRows.length > 0, `${base}: the tape rows render`);
 
-    const tables = html.match(/<table>[\s\S]*?<\/table>/g) ?? [];
+    assert.match(
+      html,
+      /<div class="tape-wrap">\s*<table class="tape">/,
+      `${base}: the HTML tape sits in the scroll wrapper as table.tape`,
+    );
+    assert.match(html, /\.tape-wrap\s*\{[^}]*overflow-x:\s*auto/, `${base}: the wrapper scrolls horizontally`);
+    assert.match(html, /table\.tape\s*\{[^}]*table-layout:\s*fixed/, `${base}: the tape uses fixed layout`);
+    assert.match(html, /table\.tape\s*\{[^}]*min-width:\s*\d+px/, `${base}: the tape has a minimum width`);
+    const legendMatch = html.match(/<p class="tape-legend">([\s\S]*?)<\/p>/);
+    assert.ok(legendMatch, `${base}: the daily HTML carries the tape legend above the table`);
+    const legend = textOf(legendMatch[1]);
+    assert.match(legend, /derived/i, `${base}: the legend defines the derived columns`);
+    assert.match(legend, /pub equals as-of[^.]*both/i, `${base}: the legend explains the single equal time is both`);
+    assert.match(legend, /Asia\/Shanghai/, `${base}: the legend keeps the time zone meaning`);
+    assert.ok(
+      html.indexOf('class="tape-legend"') < html.indexOf('class="tape-wrap"'),
+      `${base}: the legend sits above the table`,
+    );
+
+    const tables = html.match(/<table\b[^>]*>[\s\S]*?<\/table>/g) ?? [];
     const comparison = tables.find((block) => /Normal-range bar/.test(block) && /Prior close/.test(block));
     assert.ok(comparison, `${base}: the HTML tape table renders`);
     const htmlHeaders = [
       ...comparison.match(/<thead><tr>([\s\S]*?)<\/tr><\/thead>/)[1].matchAll(/<th>([\s\S]*?)<\/th>/g),
     ].map((match) => decode(match[1].trim()));
+    assert.deepEqual(
+      htmlHeaders,
+      [
+        'Instrument',
+        'Status',
+        'Value',
+        'Change',
+        'Prior close',
+        'Ratio / moved',
+        'Normal-range bar',
+        'Source',
+        'Published',
+        'As of',
+      ],
+      `${base}: the HTML tape uses the compact headers`,
+    );
     const htmlStatusAt = htmlHeaders.indexOf('Status');
-    const htmlPriorAt = htmlHeaders.findIndex((heading) => heading.startsWith('Prior close'));
-    const htmlBarAt = htmlHeaders.findIndex((heading) => heading.startsWith('Normal-range bar'));
+    const htmlPriorAt = htmlHeaders.indexOf('Prior close');
+    const htmlBarAt = htmlHeaders.indexOf('Normal-range bar');
+    const htmlSourceAt = htmlHeaders.indexOf('Source');
+    const htmlPublishedAt = htmlHeaders.indexOf('Published');
+    const htmlAsOfAt = htmlHeaders.indexOf('As of');
     const htmlRows = [
       ...comparison.match(/<tbody>([\s\S]*?)<\/tbody>/)[1].matchAll(/<tr>([\s\S]*?)<\/tr>/g),
     ].map((rowMatch) =>
-      [...rowMatch[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((cellMatch) => decode(cellMatch[1].trim())),
+      [...rowMatch[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((cellMatch) => cellMatch[1]),
     );
     assert.equal(htmlRows.length, markdownRows.length, `${base}: Markdown and HTML row counts agree`);
     for (let index = 0; index < markdownRows.length; index += 1) {
@@ -761,17 +843,80 @@ test('every example daily row renders published and as-of context, matching betw
         markdownRows[index].length,
         `${base}: row ${index} column counts agree`,
       );
-      if (htmlRows[index][htmlStatusAt] === 'open' || htmlRows[index][htmlStatusAt] === 'closed') {
+      const htmlStatus = textOf(htmlRows[index][htmlStatusAt]);
+      assert.equal(htmlStatus, markdownRows[index][statusAt], `${base}: row ${index} status agrees`);
+      if (htmlStatus === 'open' || htmlStatus === 'closed') {
+        const mdPrior = splitPriorCell(markdownRows[index][priorAt]);
+        assert.ok(mdPrior, `${base}: row ${index} keeps the full machine-readable prior cell`);
+        const htmlPrior = structuredCell(htmlRows[index][htmlPriorAt]);
+        assert.equal(htmlPrior.value, mdPrior.value, `${base}: row ${index} prior value matches Markdown`);
+        assert.ok(
+          htmlPrior.provenance !== null && htmlPrior.provenance.includes(mdPrior.source),
+          `${base}: row ${index} prior provenance keeps the source`,
+        );
+        assert.ok(
+          htmlPrior.provenance.includes(`pub ${mdPrior.publication}`),
+          `${base}: row ${index} prior provenance keeps the publication time`,
+        );
+        if (mdPrior.publication === mdPrior.asOf) {
+          assert.doesNotMatch(
+            htmlPrior.provenance,
+            /as of/i,
+            `${base}: row ${index} equal prior publication/as-of is shown once`,
+          );
+        } else {
+          assert.ok(
+            htmlPrior.provenance.includes(`as of ${mdPrior.asOf}`),
+            `${base}: row ${index} prior provenance keeps the as-of time`,
+          );
+        }
+
+        const mdBar = splitBarCell(markdownRows[index][barAt]);
+        assert.ok(mdBar, `${base}: row ${index} keeps the full machine-readable bar cell`);
+        const htmlBar = structuredCell(htmlRows[index][htmlBarAt]);
+        assert.equal(htmlBar.value, mdBar.value, `${base}: row ${index} bar value matches Markdown`);
+        for (const required of [
+          mdBar.series,
+          mdBar.source,
+          `pub ${mdBar.publication}`,
+        ]) {
+          assert.ok(
+            htmlBar.provenance !== null && htmlBar.provenance.includes(required),
+            `${base}: row ${index} bar provenance keeps "${required}"`,
+          );
+        }
+        if (mdBar.publication === mdBar.asOf) {
+          assert.doesNotMatch(
+            htmlBar.provenance,
+            /as of/i,
+            `${base}: row ${index} equal bar publication/as-of is shown once`,
+          );
+        } else {
+          assert.ok(
+            htmlBar.provenance.includes(`as of ${mdBar.asOf}`),
+            `${base}: row ${index} bar provenance keeps the as-of time`,
+          );
+        }
+
         assert.equal(
-          htmlRows[index][htmlPriorAt],
-          markdownRows[index][priorAt],
-          `${base}: the prior cell agrees between Markdown and HTML`,
+          textOf(htmlRows[index][htmlSourceAt]),
+          markdownRows[index][sourceAt],
+          `${base}: row ${index} Source column agrees`,
         );
         assert.equal(
-          htmlRows[index][htmlBarAt],
-          markdownRows[index][barAt],
-          `${base}: the bar cell agrees between Markdown and HTML`,
+          textOf(htmlRows[index][htmlPublishedAt]),
+          markdownRows[index][publishedAt],
+          `${base}: row ${index} Published column agrees`,
         );
+        assert.equal(
+          textOf(htmlRows[index][htmlAsOfAt]),
+          markdownRows[index][asOfAt],
+          `${base}: row ${index} As of column agrees`,
+        );
+      } else {
+        for (const column of [htmlPriorAt, htmlBarAt, htmlSourceAt, htmlPublishedAt, htmlAsOfAt]) {
+          assert.equal(textOf(htmlRows[index][column]), '—', `${base}: unavailable row shows a dash`);
+        }
       }
     }
 
@@ -782,6 +927,23 @@ test('every example daily row renders published and as-of context, matching betw
       `${base} Markdown gate`,
     );
     assertPass(runGate([path.join(EXAMPLES, `${base}.html`)]), `${base} HTML gate`);
+  }
+});
+
+test('the shipped daily and bilingual example HTML match the renderer tape CSS and fit their column width budgets (H3, verifier Minor 3)', () => {
+  const rendered = renderArtifact(dailyArtifact()).html;
+  const renderedStyle = rendered.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? '';
+  const renderedColgroup = rendered.match(/<colgroup>[\s\S]*?<\/colgroup>/)?.[0] ?? '';
+  assert.ok(renderedStyle.length > 0, 'the rendered daily HTML carries an inline style block');
+  assert.ok(renderedColgroup.length > 0, 'the rendered daily HTML carries a tape colgroup');
+
+  for (const base of ['sample-daily', 'sample-bilingual']) {
+    const html = fs.readFileSync(path.join(EXAMPLES, `${base}.html`), 'utf8');
+    const style = html.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? '';
+    const colgroup = html.match(/<colgroup>[\s\S]*?<\/colgroup>/)?.[0] ?? '';
+    assert.equal(style, renderedStyle, `${base}: the example CSS matches the renderer`);
+    assert.equal(colgroup, renderedColgroup, `${base}: the example tape colgroup matches the renderer`);
+    assertDailyTapeColumnFit(html, `${base}.html`);
   }
 });
 

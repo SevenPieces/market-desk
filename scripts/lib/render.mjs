@@ -393,6 +393,7 @@ function buildDailyTapeRow(row, index) {
       publicationTime: null,
       asOf: null,
       conflict,
+      provenance: null,
       cells: [name, status, '—', '—', '—', '—', '—', '—', '—', '—'],
     };
   }
@@ -449,6 +450,17 @@ function buildDailyTapeRow(row, index) {
     source: row.source ?? null,
     asOf: row.asOf ?? null,
     conflict,
+    provenance: {
+      priorValue: formatNativeValue(name, prior.value),
+      priorSource: display(priorSource),
+      priorPublication: boundedLabel(priorPublication, 40),
+      priorAsOf: boundedLabel(priorAsOf, 40),
+      barValue: showValue(row.normalRange),
+      series: display(series),
+      barSource: display(normalRangeSource),
+      barPublication: boundedLabel(normalRangePublication, 40),
+      barAsOf: boundedLabel(normalRangeAsOf, 40),
+    },
     cells: [
       name,
       status,
@@ -494,6 +506,50 @@ function dailyReadingPieceHtml(reading) {
       ? ''
       : `; prior close ${escapeHtml(showValue(prior.value))} ${escapeHtml(boundedLabel(prior.source))}, as of ${escapeHtml(boundedLabel(prior.asOf))}`;
   return `${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source))}, as of ${escapeHtml(boundedLabel(reading.asOf))}${ownPrior})`;
+}
+
+/**
+ * The daily HTML tape legend (H3, H4): defines the derived columns and the
+ * provenance order, including that a single time shown for equal publication
+ * and as-of is both, and that the bar cell names its series.
+ */
+const DAILY_TAPE_LEGEND =
+  'Derived columns: Change is the move from the prior close (basis points for the three 10-year yields); Ratio / moved is the change divided by the normal-range bar, marked moved when the absolute change exceeded that bar. Provenance sub-lines read value first, then source · pub <publication> · as of <as-of>; the bar cell puts its named series before the source, and when pub equals as-of the single time shown is both. Published and As of times are in Asia/Shanghai.';
+
+/**
+ * The publication and as-of time parts of one provenance sub-line; an equal
+ * displayed time is shown once and the legend states it is both (H4).
+ */
+function provenanceTimeParts(publication, asOf) {
+  return publication === asOf
+    ? [`pub ${publication}`]
+    : [`pub ${publication}`, `as of ${asOf}`];
+}
+
+/** One structured daily HTML provenance cell: primary value line plus muted provenance. */
+function provenanceCellHtml(value, parts) {
+  return `<td class="cell-provenance"><span class="cell-value">${escapeHtml(value)}</span><span class="cell-prov">${escapeHtml(parts.join(' · '))}</span></td>`;
+}
+
+/** One daily HTML tape row (H3, H4): compact cell classes and structured provenance cells. */
+function dailyTapeRowHtml(entry) {
+  const cells = entry.cells;
+  const td = (className, content) => `<td class="${className}">${escapeHtml(content)}</td>`;
+  const statusTd = `<td class="${statusClass(cells[1])}">${escapeHtml(cells[1])}</td>`;
+  if (entry.provenance === null) {
+    return `<tr>${td('instrument', cells[0])}${statusTd}${td('num', cells[2])}${td('num', cells[3])}${td('cell-provenance', cells[4])}${td('num', cells[5])}${td('cell-provenance', cells[6])}${td('source', cells[7])}${td('time', cells[8])}${td('time', cells[9])}</tr>`;
+  }
+  const provenance = entry.provenance;
+  const priorParts = [
+    provenance.priorSource,
+    ...provenanceTimeParts(provenance.priorPublication, provenance.priorAsOf),
+  ];
+  const barParts = [
+    provenance.series,
+    provenance.barSource,
+    ...provenanceTimeParts(provenance.barPublication, provenance.barAsOf),
+  ];
+  return `<tr>${td('instrument', cells[0])}${statusTd}${td('num', cells[2])}${td('num', cells[3])}${provenanceCellHtml(provenance.priorValue, priorParts)}${td('num', cells[5])}${provenanceCellHtml(provenance.barValue, barParts)}${td('source', cells[7])}${td('time', cells[8])}${td('time', cells[9])}</tr>`;
 }
 
 function conflictMarkdownLines(tapeDisplay) {
@@ -2774,17 +2830,7 @@ export function renderArtifact(artifact = {}) {
 
   const markdown = `${markdownLines.join('\n')}\n`;
 
-  const summaryRows = tapeDisplay
-    .map(
-      (entry) =>
-        `<tr><td>${escapeHtml(entry.cells[0])}</td><td class="${statusClass(entry.cells[1])}">${escapeHtml(
-          entry.cells[1],
-        )}</td>${entry.cells
-          .slice(2)
-          .map((cell) => `<td>${escapeHtml(cell)}</td>`)
-          .join('')}</tr>`,
-    )
-    .join('');
+  const summaryRows = tapeDisplay.map((entry) => dailyTapeRowHtml(entry)).join('');
   const conflictsHtml = conflictHtml(tapeDisplay);
 
   const carryHtml = `<p><strong>Carry queue:</strong> ${escapeHtml(carryCount)} item(s) carried from this run (cap five); ${
@@ -2832,6 +2878,26 @@ table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: 0.95r
 th, td { border: 1px solid var(--line); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
 th { background: var(--panel2); color: var(--fg); font-weight: 600; }
 tbody tr:nth-child(even) { background: var(--panel2); }
+.tape-legend { color: var(--dim); font-size: 0.82rem; margin: 0.5rem 0 0; }
+.tape-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 1rem 0; }
+table.tape { table-layout: fixed; width: 100%; min-width: 1460px; margin: 0; font-size: 0.82rem; }
+table.tape th, table.tape td { padding: 0.35rem 0.5rem; }
+table.tape th { white-space: normal; }
+table.tape .c-instrument { width: 140px; }
+table.tape .c-status { width: 110px; }
+table.tape .c-value { width: 100px; }
+table.tape .c-change { width: 100px; }
+table.tape .c-prior { width: 185px; }
+table.tape .c-ratio { width: 165px; }
+table.tape .c-bar { width: 250px; }
+table.tape .c-source { width: 110px; }
+table.tape .c-time { width: 150px; }
+table.tape .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.tape .time { font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
+table.tape .instrument { white-space: normal; overflow-wrap: anywhere; }
+table.tape .source { white-space: normal; overflow-wrap: anywhere; }
+.cell-value { display: block; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cell-prov { display: block; color: var(--dim); font-size: 0.78rem; line-height: 1.35; overflow-wrap: anywhere; }
 ul { padding-left: 1.3rem; }
 li { margin: 0.25rem 0; }
 .status-ok { color: var(--ok); }
@@ -2857,7 +2923,14 @@ li { margin: 0.25rem 0; }
 <p>Cleared the bar: ${escapeHtml(artifact.clearedBarCount)}.</p>
 ${coverageHtml}
 <p>This artifact is not trimmed to meet a reading-time target; a heavy day may run longer.</p>
-<table><thead><tr><th>Instrument</th><th>Status</th><th>Value</th><th>Change (derived)</th><th>Prior close (source, as of)</th><th>Normal-range ratio / moved (derived)</th><th>Normal-range bar (series, source, as of)</th><th>Source</th><th>Published (Asia/Shanghai)</th><th>As of (Asia/Shanghai)</th></tr></thead><tbody>${summaryRows}</tbody></table>
+<p class="tape-legend">${escapeHtml(DAILY_TAPE_LEGEND)}</p>
+<div class="tape-wrap">
+<table class="tape">
+<colgroup><col class="c-instrument"><col class="c-status"><col class="c-value"><col class="c-change"><col class="c-prior"><col class="c-ratio"><col class="c-bar"><col class="c-source"><col class="c-time"><col class="c-time"></colgroup>
+<thead><tr><th>Instrument</th><th>Status</th><th>Value</th><th>Change</th><th>Prior close</th><th>Ratio / moved</th><th>Normal-range bar</th><th>Source</th><th>Published</th><th>As of</th></tr></thead>
+<tbody>${summaryRows}</tbody>
+</table>
+</div>
 ${conflictsHtml}${carryHtml}${expectationHtml}
 </section>
 <section>
