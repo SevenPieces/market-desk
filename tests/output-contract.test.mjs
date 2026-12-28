@@ -306,3 +306,55 @@ test('output-contract.md states the static validators are heuristics with known 
   assert.match(text, /heuristic|safety-net/i, 'the validators are described as heuristics');
   assert.match(text, /not exhaustive|known limitation/i, 'their limits are stated');
 });
+
+test('output-contract.md states the admission-filtered due retries, legacy reconciliation and optional retryNote (H2)', () => {
+  const doc = readOutputContract();
+  const all = sentences(doc);
+
+  const legacy = all.find(
+    (sentence) =>
+      /legacy/i.test(sentence) &&
+      /queued\s+retry/i.test(sentence) &&
+      /unadmitted/i.test(sentence) &&
+      /append-only/i.test(sentence) &&
+      /not\s+edited/i.test(sentence) &&
+      /(not\s+carried\s+as\s+due|never\s+presented\s+as\s+due)/i.test(sentence),
+  );
+  assert.ok(
+    legacy,
+    'states legacy queued retry records for unadmitted concepts stay in the append-only log untouched and are never presented as due',
+  );
+
+  const filtered = all.find(
+    (sentence) =>
+      /due[- ]retr/i.test(sentence) &&
+      /filter/i.test(sentence) &&
+      /concept\s+admission/i.test(sentence) &&
+      /states?\s+the\s+filter/i.test(sentence),
+  );
+  assert.ok(filtered, 'states the due-retry computation filters on concept admission and states the filter');
+
+  const note = all.find(
+    (sentence) =>
+      /observation/i.test(sentence) &&
+      /retryNote/i.test(sentence) &&
+      /Retry\s+filter:/i.test(sentence) &&
+      /Due\s+retries\s+and\s+rehearsal\s+prompts/i.test(sentence),
+  );
+  assert.ok(
+    note,
+    'states the run records the filter in its observation and the optional retryNote renders as a Retry filter line in the retries section',
+  );
+
+  const text = normalize(doc);
+  assert.match(
+    text,
+    /retryNote[^.]{0,240}(240|escaped|bounded)/i,
+    'states the optional retryNote is non-empty, escaped and bounded at 240 characters',
+  );
+  assert.match(
+    text,
+    /artifacts?\s+without\s+retryNote[^.]{0,120}unchanged|retryNote[^.]{0,180}unchanged/i,
+    'states artifacts without retryNote are unchanged',
+  );
+});

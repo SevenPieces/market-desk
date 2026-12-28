@@ -9,7 +9,7 @@ import { buildYearlyArtifact } from '../scripts/lib/yearly.mjs';
 import { proposeProxySet, proxyTable, transmissionMap } from '../scripts/lib/proxy.mjs';
 import { buildTrendView } from '../scripts/lib/trend.mjs';
 import { settleClaim, disputeClaim } from '../scripts/lib/practice.mjs';
-import { quarterlyRecheck, diagnosticPlacement } from '../scripts/lib/learning.mjs';
+import { quarterlyRecheck, diagnosticPlacement, dueRetries } from '../scripts/lib/learning.mjs';
 import { tapeSummaryRows } from './helpers/tape-fixture.mjs';
 
 const CANARY = 'CANARY-SECRET-123';
@@ -264,6 +264,49 @@ test('learning quarterlyRecheck and diagnosticPlacement are exception-safe with 
     diagnosticPlacement({
       outcomes: [{ order: 1, correct: hostile }],
       priorConcepts: [],
+    }),
+  );
+});
+
+test('learning dueRetries is exception-safe with hostile records and concepts (H2)', () => {
+  const hostile = hostileCoercion();
+  const schedule = [{ attempt: 1, due: '2026-12-10' }];
+  const concepts = [{ order: 1, state: 'admitted' }];
+
+  assertSafe('dueRetries hostile concepts order', () =>
+    dueRetries({
+      retries: [],
+      concepts: [{ order: hostile, state: 'admitted' }],
+      now: NOW,
+    }),
+  );
+  assertSafe('dueRetries hostile retry conceptOrder', () =>
+    dueRetries({
+      retries: [{ kind: 'retry', content: { state: 'queued', conceptOrder: hostile, schedule } }],
+      concepts,
+      now: NOW,
+    }),
+  );
+  assertSafe('dueRetries hostile retry getter', () => {
+    const content = { state: 'queued', schedule };
+    Object.defineProperty(content, 'conceptOrder', {
+      enumerable: true,
+      get() {
+        throw new Error(LONG);
+      },
+    });
+    return dueRetries({ retries: [{ kind: 'retry', content }], concepts, now: NOW });
+  });
+  assertSafe('dueRetries hostile due value', () =>
+    dueRetries({
+      retries: [
+        {
+          kind: 'retry',
+          content: { state: 'queued', conceptOrder: 1, schedule: [{ due: hostile }] },
+        },
+      ],
+      concepts,
+      now: NOW,
     }),
   );
 });

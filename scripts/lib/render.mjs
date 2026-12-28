@@ -562,6 +562,17 @@ function boundedLabel(value, limit = 40) {
   return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit)}...`;
 }
 
+const RETRY_NOTE_LIMIT = 240;
+
+/** Bound a run-supplied note to one bounded line so it cannot flood the artifact. */
+function boundedNote(value, limit = RETRY_NOTE_LIMIT) {
+  const text = safeString(value ?? '').replace(/\r\n|\r|\n/g, ' ');
+  if (text.length <= limit) return text;
+  const collapsed = text.replace(/(.)\1{31,}/g, (match, ch) => `${ch.repeat(16)}...`);
+  if (collapsed.length <= limit) return collapsed;
+  return `${collapsed.slice(0, limit - 3)}...`;
+}
+
 /**
  * One daily conflict/corroboration reading piece. When the reading carries its
  * own prior close, its value, source and as-of are shown inside the same
@@ -2845,6 +2856,25 @@ export function renderArtifact(artifact = {}) {
   const tapeDisplay = tapeRows.map((row, index) => buildDailyTapeRow(row, index));
   const measures = instrumentNames;
 
+  // The optional run-supplied retry filter note: a non-empty string, escaped
+  // and bounded at 240 characters when rendered as a line in the daily retries
+  // section (H2). Absent or null keeps the rendered artifact unchanged.
+  let retryNoteRaw;
+  try {
+    retryNoteRaw = artifact.retryNote;
+  } catch {
+    throw new TypeError('daily retry note could not be read');
+  }
+  let retryNote = null;
+  if (retryNoteRaw !== undefined && retryNoteRaw !== null) {
+    if (typeof retryNoteRaw !== 'string' || retryNoteRaw.trim().length === 0) {
+      throw new TypeError(
+        `daily retry note must be a non-empty string, saw ${boundedValue(retryNoteRaw)}`,
+      );
+    }
+    retryNote = boundedNote(retryNoteRaw);
+  }
+
   const markdownLines = [
     `# Market Desk — Daily — ${headerTimeMarkdown(date)}`,
     '',
@@ -2925,6 +2955,9 @@ export function renderArtifact(artifact = {}) {
   });
   markdownLines.push('', '## Due retries and rehearsal prompts', '');
   markdownLines.push(...listOrNone([...(artifact.retries ?? []), ...(artifact.rehearsals ?? [])]));
+  if (retryNote !== null) {
+    markdownLines.push('', `Retry filter: ${labelText(retryNote)}`);
+  }
   markdownLines.push('', '## Claims settled since the previous run', '');
   markdownLines.push(...listOrNone(artifact.claimsSettled, claimText, '- none settled'));
   markdownLines.push('', '## Claim invitation', '', inlineText(artifact.claimInvitation ?? '—'));
@@ -2952,6 +2985,7 @@ export function renderArtifact(artifact = {}) {
   const expectationHtml = artifact.expectationNote
     ? `<p>${escapeHtml(artifact.expectationNote)}</p>`
     : '';
+  const retryNoteHtml = retryNote === null ? '' : `\n<p>Retry filter: ${escapeHtml(retryNote)}</p>`;
 
   const html = `<!doctype html>
 <html lang="en">
@@ -3051,7 +3085,7 @@ ${artifact.items.map((item, index) => itemHtml(item, index)).join('\n')}
     return due.length === 0
       ? '<li>none due</li>'
       : due.map((entry) => `<li>${escapeHtml(entry)}</li>`).join('');
-  })()}</ul>
+  })()}</ul>${retryNoteHtml}
 </section>
 <section>
 <h2>Claims settled since the previous run</h2>

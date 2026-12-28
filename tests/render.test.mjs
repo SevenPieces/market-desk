@@ -19,7 +19,8 @@
  *         retries: string[], rehearsals: string[],
  *         claimsSettled: string[], claimInvitation: string,
  *         corrections: string[] | null,
- *         expectationNote?: string
+ *         expectationNote?: string,
+ *         retryNote?: string
  *       }
  *     - `markdown` is a dated self-contained Markdown artifact with the header
  *       date and `Asia/Shanghai`, and the daily required sections in order:
@@ -985,6 +986,139 @@ test('an empty claims-settled list says none settled while retries still say non
 
   const oneEntry = renderArtifact(makeArtifact({ claimsSettled: ['claim text'] }));
   assert.match(oneEntry.markdown, /^- claim text$/m, 'a single claim entry renders unchanged');
+});
+
+test('the optional daily retryNote renders as a Retry filter line after the retries list (H2)', () => {
+  const note =
+    '2 queued retry record(s) for unadmitted concepts are not due (FR-17: a retry exists only for an admitted concept; FR-20 prior-knowledge retries are exempt)';
+  const base = renderArtifact(makeArtifact());
+  assert.doesNotMatch(base.markdown, /Retry filter:/i, 'no retryNote line by default');
+  assert.doesNotMatch(base.html, /Retry filter:/i, 'no retryNote line by default');
+
+  const rendered = renderArtifact(makeArtifact({ retryNote: note }));
+  const mdLines = rendered.markdown.split('\n');
+  const mdStart = mdLines.findIndex((line) => line === '## Due retries and rehearsal prompts');
+  const mdEnd = mdLines.findIndex((line) => line === '## Claims settled since the previous run');
+  const mdSection = mdLines.slice(mdStart, mdEnd);
+  const listIndex = mdSection.findIndex((line) => line.startsWith('- '));
+  const noteIndex = mdSection.findIndex((line) => line.startsWith('Retry filter: '));
+  assert.ok(listIndex >= 0, 'the retries/rehearsals list renders');
+  assert.ok(noteIndex > listIndex, 'the filter line follows the retries/rehearsals list');
+  assert.equal(mdSection[noteIndex], `Retry filter: ${note}`);
+
+  const htmlStart = rendered.html.indexOf('<h2>Due retries and rehearsal prompts</h2>');
+  const htmlEnd = rendered.html.indexOf('<h2>Claims settled since the previous run</h2>');
+  const htmlSection = rendered.html.slice(htmlStart, htmlEnd);
+  assert.match(
+    htmlSection,
+    /<ul>[\s\S]*<\/ul>\s*<p>Retry filter: /,
+    'HTML renders the filter line after the retries/rehearsals list',
+  );
+  assert.ok(htmlSection.includes(`Retry filter: ${note}`), 'the filter note is rendered in HTML');
+  assert.equal(
+    dailyGateAccepts(rendered.markdown),
+    true,
+    'the daily artifact with a retryNote passes the Markdown gate',
+  );
+});
+
+test('the daily retryNote is escaped in Markdown and HTML (H2)', () => {
+  const note = 'Hostile <script>alert(1)</script> [link](javascript:alert(1))\nsecond line';
+  const rendered = renderArtifact(makeArtifact({ retryNote: note }));
+  for (const [name, text] of [
+    ['Markdown', rendered.markdown],
+    ['HTML', rendered.html],
+  ]) {
+    assert.doesNotMatch(text, /<script\b|<img\b/i, `${name}: no raw HTML from the retry note`);
+    assert.match(text, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/, `${name}: angle brackets are escaped`);
+  }
+  assert.doesNotMatch(
+    rendered.markdown,
+    /\[link\]\(javascript/,
+    'the Markdown link delimiter is broken in the note',
+  );
+  assert.match(rendered.markdown, /\\\[link\\\]\\\(javascript/, 'the note brackets are escaped in Markdown');
+  assert.ok(!rendered.markdown.includes('\nsecond line'), 'the note stays on one line');
+  assert.match(
+    rendered.markdown,
+    /^Retry filter: Hostile &lt;script&gt;alert\(1\)&lt;\/script&gt;/m,
+    'the Markdown filter line escapes the angle brackets',
+  );
+  assert.match(
+    rendered.html,
+    /<p>Retry filter: Hostile &lt;script&gt;alert\(1\)&lt;\/script&gt;/,
+    'the HTML filter line escapes the angle brackets',
+  );
+});
+
+test('the daily retryNote is bounded to 240 characters while valid notes stay unchanged (H2)', () => {
+  const short = '2 queued retry record(s) for unadmitted concepts are not due';
+  const shortRendered = renderArtifact(makeArtifact({ retryNote: short }));
+  assert.ok(shortRendered.markdown.includes(`Retry filter: ${short}`), 'a valid short note is unchanged');
+
+  const atLimit = 'N'.repeat(240);
+  const limitRendered = renderArtifact(makeArtifact({ retryNote: atLimit }));
+  assert.ok(
+    limitRendered.markdown.includes(`Retry filter: ${atLimit}`),
+    'a note at the 240-character cap is preserved',
+  );
+
+  const flood = 'ABCD'.repeat(1250);
+  const rendered = renderArtifact(makeArtifact({ retryNote: flood }));
+  const mdLine = rendered.markdown.split('\n').find((line) => line.startsWith('Retry filter: '));
+  assert.ok(mdLine, 'the filter line renders for a long note');
+  const noteOut = mdLine.slice('Retry filter: '.length);
+  assert.ok(noteOut.length <= 240, `the rendered note is bounded (saw ${noteOut.length} chars)`);
+  assert.ok(noteOut.endsWith('...'), 'the bounded note ends with an ellipsis');
+  assert.ok(noteOut.startsWith('ABCD'), 'a short prefix stays visible');
+  assert.ok(!rendered.html.includes(flood), 'the HTML does not echo the unbounded note');
+  assert.ok(!rendered.markdown.includes('ABCD'.repeat(60)), 'no over-cap run is emitted');
+
+  const runFlood = renderArtifact(makeArtifact({ retryNote: 'Z'.repeat(5000) }));
+  for (const [name, text] of [
+    ['Markdown', runFlood.markdown],
+    ['HTML', runFlood.html],
+  ]) {
+    assert.ok(!text.includes('Z'.repeat(64)), `${name}: an over-cap repeated run is collapsed`);
+    assert.ok(text.includes('Z'.repeat(16)), `${name}: a short run prefix stays visible`);
+  }
+});
+
+test('the daily retryNote refuses invalid values with bounded TypeErrors and absent stays optional (H2)', () => {
+  const base = makeArtifact();
+  for (const bad of ['', '   ', 42, {}, [], true]) {
+    assert.throws(
+      () => renderArtifact({ ...base, retryNote: bad }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `retryNote ${JSON.stringify(bad)}: throws a TypeError`);
+        assert.ok(String(error.message).length <= 300, 'the error message is bounded');
+        return true;
+      },
+    );
+  }
+  const plain = renderArtifact(base);
+  for (const absent of [undefined, null]) {
+    const rendered = renderArtifact({ ...base, retryNote: absent });
+    assert.equal(rendered.markdown, plain.markdown, 'Markdown is unchanged without a retryNote');
+    assert.equal(rendered.html, plain.html, 'HTML is unchanged without a retryNote');
+  }
+  const hostile = { ...base };
+  Object.defineProperty(hostile, 'retryNote', {
+    enumerable: true,
+    get() {
+      throw new Error(`CANARY-${'A'.repeat(5000)}`);
+    },
+  });
+  assert.throws(
+    () => renderArtifact(hostile),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a hostile retryNote getter throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, 'the hostile error message is bounded');
+      assert.ok(!message.includes('CANARY'), 'the hostile payload is not echoed');
+      return true;
+    },
+  );
 });
 
 

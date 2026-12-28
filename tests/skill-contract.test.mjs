@@ -275,3 +275,46 @@ test('SKILL.md records the personal-financial-data and advice refusals', () => {
     'output is decision support only, never advice',
   );
 });
+
+test('SKILL.md states the admission-filtered due retries, legacy retry reconciliation and daily retryNote (H2)', () => {
+  const skill = readSkillBody();
+  const procedure = dailyProcedure(skill);
+
+  hasSentence(
+    procedure,
+    [/dueRetries/, /concept\s+admission/i, /filter/i],
+    'the daily learning-loop step computes due retries with the admission filter',
+  );
+  hasSentence(
+    procedure,
+    [
+      /legacy/i,
+      /queued\s+retry/i,
+      /unadmitted/i,
+      /append-only/i,
+      /(not\s+edited|do\s+not\s+edit)/i,
+      /carried\s+as\s+due/i,
+    ],
+    'legacy queued retry records are not edited, closed, rewritten or carried as due',
+  );
+  hasSentence(
+    procedure,
+    [/observation/i, /retryNote/i, /filter\s+statement/i],
+    'the run records the filter in its observation and sets the daily retryNote',
+  );
+
+  const contract = sectionsOf(skill).find((section) =>
+    /daily\s+artifact\s+content\s+contract/i.test(section.heading),
+  );
+  assert.ok(contract, 'SKILL.md carries the Daily artifact content contract');
+  hasSentence(
+    contract.body,
+    [
+      /Due\s+retries\s+and\s+rehearsal\s+prompts/i,
+      /retryNote/i,
+      /Retry\s+filter:/i,
+      /(240|bounded)/i,
+    ],
+    'the daily artifact contract states the optional retryNote line and its bound',
+  );
+});

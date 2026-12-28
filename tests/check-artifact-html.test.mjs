@@ -189,6 +189,21 @@ test('rendered HTML from all five cadences passes the presentation gate', (t) =>
   assert.equal((result.stdout.match(/^OK /gm) ?? []).length, 5);
 });
 
+test('a rendered daily with a retryNote renders the Retry filter line and passes the HTML gate (H2)', (t) => {
+  const rendered = renderArtifact({
+    ...dailyArtifact(),
+    retryNote:
+      '2 queued retry record(s) for unadmitted concepts are not due (FR-17: a retry exists only for an admitted concept; FR-20 prior-knowledge retries are exempt)',
+  });
+  assert.match(
+    rendered.html,
+    /<p>Retry filter: 2 queued retry record\(s\) for unadmitted concepts are not due/,
+    'the rendered HTML carries the Retry filter line',
+  );
+  const file = writeHtml(t, 'daily-retry-note.html', rendered.html);
+  assertPass(runGate([file]), 'daily HTML with a retryNote');
+});
+
 test('the gate rejects external assets, scripts, CSS imports, remote urls and unknown status classes', (t) => {
   const base = renderedHtmlByCadence().daily;
   assert.match(base, /class="status status-ok"/, 'the daily fixture carries a defined status class');

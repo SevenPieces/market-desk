@@ -640,3 +640,65 @@ test('the docs state official-settlement corrections review linked explanations 
     );
   }
 });
+
+test('the docs state the admission-filtered due retries, legacy retry reconciliation and optional daily retryNote (H2)', () => {
+  const docs = [
+    ['SKILL.md', read('../SKILL.md')],
+    ['reference/learning-loop.md', read('../reference/learning-loop.md')],
+    ['reference/output-contract.md', read('../reference/output-contract.md')],
+    ['reference/records-schema.md', read('../reference/records-schema.md')],
+  ];
+  for (const [name, text] of docs) {
+    const flat = normalize(text);
+    assert.match(
+      flat,
+      /legacy\s+queued\s+retry\s+records?[^.]{0,200}unadmitted\s+concepts?[^.]{0,160}append-only\s+log/i,
+      `${name}: states legacy queued retry records for unadmitted concepts remain in the append-only log`,
+    );
+    assert.match(
+      flat,
+      /not\s+edited,\s*closed,\s*rewritten\s+or\s+carried\s+as\s+due/i,
+      `${name}: states legacy queued retry records are not edited, closed, rewritten or carried as due`,
+    );
+    assert.match(
+      flat,
+      /never\s+presented\s+as\s+due/i,
+      `${name}: states filtered legacy retries are never presented as due`,
+    );
+    assert.match(
+      flat,
+      /dueRetries/,
+      `${name}: names the due-retry computation`,
+    );
+    assert.match(
+      flat,
+      /concept\s+admission/i,
+      `${name}: states the filter on concept admission`,
+    );
+    assert.match(
+      flat,
+      /retryNote/,
+      `${name}: names the daily artifact optional retryNote`,
+    );
+    assert.match(
+      flat,
+      /Retry\s+filter:/i,
+      `${name}: states the retryNote renders as a Retry filter line`,
+    );
+    assert.match(
+      flat,
+      /retry_?closed/i,
+      `${name}: names the retry_closed filter reason`,
+    );
+    assert.match(
+      flat,
+      /concept_?demonstrated/i,
+      `${name}: names the concept_demonstrated filter reason`,
+    );
+    assert.match(
+      flat,
+      /origin[^.]{0,80}prior_?knowledge|prior_?knowledge[^.]{0,80}origin/i,
+      `${name}: names the prior-knowledge retry origin field`,
+    );
+  }
+});

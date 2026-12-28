@@ -180,3 +180,25 @@ test('records-schema.md carries the expectation-record fields for reconstruction
     assert.match(schema, pattern, `expectation record field: ${field}`);
   }
 });
+
+test('records-schema.md states legacy queued retries for unadmitted concepts stay in the append-only log and are filtered, not edited or due (H2)', () => {
+  const schema = readSchema();
+  const text = schema.replace(/\s+/g, ' ');
+
+  assert.match(
+    text,
+    /legacy\s+queued\s+retry\s+records?[^.]{0,240}unadmitted\s+concepts?[^.]{0,120}append-only\s+log/i,
+    'states legacy queued retry records for unadmitted concepts remain in the append-only log',
+  );
+  assert.match(
+    text,
+    /not\s+edited,\s*closed,\s*rewritten\s+or\s+carried\s+as\s+due/i,
+    'states legacy queued retry records are not edited, closed, rewritten or carried as due',
+  );
+  assert.match(text, /never\s+presented\s+as\s+due/i, 'states filtered legacy retries are never presented as due');
+  assert.match(text, /dueRetries/, 'names the dueRetries computation');
+  assert.match(text, /concept\s+admission/i, 'states the filter is on concept admission');
+  assert.match(text, /concept_not_admitted/, 'names the filtered reason concept_not_admitted');
+  assert.match(text, /retryNote/, 'names the daily artifact optional retryNote');
+  assert.match(text, /Retry\s+filter:/i, 'states the retryNote renders as a Retry filter line');
+});

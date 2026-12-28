@@ -402,3 +402,81 @@ test('specialized terms are decoded at first use, and the decoded concept enters
     'the decode is a plain-language gloss',
   );
 });
+
+test('legacy queued retries for unadmitted concepts are reconciled by filtering, never edited or presented as due (H2)', () => {
+  const document = read('../reference/learning-loop.md');
+
+  hasSentence(
+    document,
+    [
+      /legacy/i,
+      /queued\s+retry/i,
+      /unadmitted/i,
+      /append-only/i,
+      /not\s+edited[^.]{0,80}(closed|rewritten)/i,
+      /(not\s+carried\s+as\s+due|never\s+presented\s+as\s+due)/i,
+    ],
+    'legacy queued retry records for unadmitted concepts remain in the append-only log, are not edited, closed, rewritten or carried as due, and are never presented as due',
+  );
+  has(document, /dueRetries/, 'the due-retry computation helper is named');
+  hasSentence(
+    document,
+    [/filter/i, /concept\s+admission/i],
+    'the due-retry computation filters on concept admission',
+  );
+  hasSentence(
+    document,
+    [/filtered/i, /concept_?not_?admitted/i],
+    'a queued retry for an unadmitted concept goes to filtered with reason concept_not_admitted',
+  );
+  hasSentence(
+    document,
+    [/prior[- ]knowledge/i, /pending\s+next\s+concept/i, /(eligible|unadmitted)/i],
+    'a prior-knowledge retry for the pending next concept stays eligible while unadmitted',
+  );
+  hasSentence(
+    document,
+    [/attemptsCompleted/i, /due/i, /upcoming/i],
+    'the next uncompleted attempt is due or upcoming from the schedule',
+  );
+  hasSentence(
+    document,
+    [/filterStatement/i, /admission\s+filter/i, /count/i, /FR-17/i, /FR-20/i],
+    'the filter statement states the admission filter and the count, naming FR-17 and FR-20',
+  );
+  hasSentence(
+    document,
+    [/observation/i, /retryNote/i, /filter\s+statement/i],
+    'the run records the filter in its observation and sets the daily artifact optional retryNote',
+  );
+  hasSentence(
+    document,
+    [/retryNote/i, /Retry\s+filter:/i, /Due\s+retries\s+and\s+rehearsal\s+prompts/i],
+    'the renderer draws retryNote as a Retry filter line in the daily retries section',
+  );
+});
+
+test('learning-loop.md states cross-record retry closure, filter reasons and the prior-knowledge origin (H2)', () => {
+  const document = read('../reference/learning-loop.md');
+
+  hasSentence(
+    document,
+    [/append-only/i, /new retry record/i, /attemptsCompleted/i],
+    'attempts and closures are new retry records carrying attemptsCompleted, never edits',
+  );
+  hasSentence(
+    document,
+    [/retry_?closed/i, /concept_?demonstrated/i, /concept_?not_?admitted/i],
+    'the closure filter reasons retry_closed and concept_demonstrated and the unadmitted reason are stated',
+  );
+  hasSentence(
+    document,
+    [/closed retry record/i, /same concept/i, /demonstrated/i],
+    'a closed retry record closes retries for the same concept and a demonstrated concept closes a retry',
+  );
+  hasSentence(
+    document,
+    [/priorKnowledgeTest/i, /origin/i, /prior_?knowledge/i, /frozen/i],
+    'priorKnowledgeTest tags its returned retry with the frozen prior_knowledge origin',
+  );
+});

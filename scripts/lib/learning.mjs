@@ -47,6 +47,16 @@ export const URGENT_EVENT_KINDS = Object.freeze([
 ]);
 
 const INTRODUCED_STATES = Object.freeze(['admitted', 'demonstrated', 'deferred']);
+const RETRY_STATES = Object.freeze(['queued', 'attempted', 'closed']);
+
+/** Exception-safe property read for caller records with throwing getters. */
+function safeRead(target, key) {
+  try {
+    return target === null || target === undefined ? undefined : target[key];
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The spine is closed (FR-41): a concept order is an integer from 1 to the
@@ -392,6 +402,288 @@ export function retryPlan({ conceptOrder, now, concepts }) {
     return Object.freeze({ conceptOrder, queued: false, reason: 'concept_not_admitted' });
   }
   return Object.freeze({ queued: true, ...retrySchedule(conceptOrder, now) });
+}
+
+function isAdmittedState(state) {
+  return state === 'admitted' || state === 'demonstrated';
+}
+
+function conceptStatesForDueRetries(concepts) {
+  const states = new Map();
+  for (const concept of concepts) {
+    if (concept === null || typeof concept !== 'object') {
+      throw new TypeError(
+        `dueRetries requires concepts to be an array of concept states; saw ${boundedValue(concept)}`,
+      );
+    }
+    const order = safeOrderNumber(safeRead(concept, 'order'));
+    assertSpineOrder(order);
+    const state = safeRead(concept, 'state');
+    if (!INTRODUCED_STATES.includes(state)) {
+      throw new TypeError(
+        `dueRetries requires a known concept state for order ${order}; saw ${boundedValue(state)}`,
+      );
+    }
+    states.set(order, state);
+  }
+  return states;
+}
+
+function pendingOrderFromStates(states) {
+  for (const entry of SPINE) {
+    if (!INTRODUCED_STATES.includes(states.get(entry.order))) return entry.order;
+  }
+  return null;
+}
+
+function resolveRetryConceptOrder(entry, content, index) {
+  const rawOrder = safeRead(content, 'conceptOrder') ?? safeRead(entry, 'conceptOrder');
+  if (rawOrder !== undefined && rawOrder !== null) {
+    assertSpineOrder(rawOrder);
+    return rawOrder;
+  }
+  const rawName = safeRead(content, 'concept') ?? safeRead(entry, 'concept');
+  if (typeof rawName === 'string') {
+    const normalized = rawName.trim().toLowerCase();
+    const found = SPINE.find((spine) => spine.mechanism.toLowerCase() === normalized);
+    if (found !== undefined) return found.order;
+  }
+  throw new TypeError(
+    `dueRetries cannot resolve the spine concept of retry entry ${index + 1}: ${boundedValue(rawName)}`,
+  );
+}
+
+function retryStateOf(entry, content) {
+  const state = safeRead(content, 'state') ?? safeRead(entry, 'state') ?? 'queued';
+  if (!RETRY_STATES.includes(state)) {
+    throw new TypeError(
+      `dueRetries requires a retry state of queued, attempted or closed; saw ${boundedValue(state)}`,
+    );
+  }
+  return state;
+}
+
+function retryAttemptsCompleted(entry, content, conceptOrder) {
+  const raw =
+    safeRead(content, 'attemptsCompleted') ?? safeRead(entry, 'attemptsCompleted') ?? 0;
+  if (!Number.isInteger(raw) || raw < 0) {
+    throw new TypeError(
+      `dueRetries requires attemptsCompleted to be a non-negative integer for concept order ${conceptOrder}; saw ${boundedValue(raw)}`,
+    );
+  }
+  return raw;
+}
+
+function optionalRetryConceptOrder(entry, content, index) {
+  const rawOrder = safeRead(content, 'conceptOrder') ?? safeRead(entry, 'conceptOrder');
+  const rawName = safeRead(content, 'concept') ?? safeRead(entry, 'concept');
+  const hasOrder = rawOrder !== undefined && rawOrder !== null;
+  const hasName = typeof rawName === 'string' && rawName.trim() !== '';
+  if (!hasOrder && !hasName) return null;
+  return resolveRetryConceptOrder(entry, content, index);
+}
+
+function retryScheduleEntries(entry, content, conceptOrder) {
+  const raw =
+    safeRead(content, 'schedule') ??
+    safeRead(content, 'steps') ??
+    safeRead(entry, 'schedule') ??
+    safeRead(entry, 'steps');
+  if (!Array.isArray(raw)) {
+    throw new TypeError(
+      `dueRetries requires a retry schedule array for concept order ${conceptOrder}`,
+    );
+  }
+  return raw.map((item, position) => {
+    if (item === null || typeof item !== 'object') {
+      throw new TypeError(
+        `dueRetries requires each retry schedule entry to be an object for concept order ${conceptOrder}`,
+      );
+    }
+    const rawDue = safeRead(item, 'due') ?? safeRead(item, 'dueAt');
+    if (typeof rawDue !== 'string' || !isTimestamp(rawDue)) {
+      throw new TypeError(
+        `dueRetries requires each retry schedule entry to carry a valid due timestamp for concept order ${conceptOrder}; saw ${boundedValue(rawDue)}`,
+      );
+    }
+    const dueMs = toMillis(rawDue);
+    const rawAttempt = safeRead(item, 'attempt') ?? safeRead(item, 'index');
+    const attempt = Number.isInteger(rawAttempt) && rawAttempt >= 1 ? rawAttempt : position + 1;
+    const rawSpacing = safeRead(item, 'spacing');
+    const spacing = typeof rawSpacing === 'string' ? rawSpacing : null;
+    return { dueMs, attempt, spacing, dueAt: toDeclaredOffset(dueMs) };
+  });
+}
+
+function retryFilterStatement(filtered) {
+  if (filtered.length === 0) {
+    return 'Due retries are filtered on concept admission and retry closure (FR-17: a retry exists only for an admitted concept; FR-20 prior-knowledge retries are exempt; 9.10: a retry is terminal when its concept is demonstrated or recurs naturally, and a closed retry record closes queued or attempted retries for the concept)';
+  }
+  const counts = {
+    queuedUnadmitted: 0,
+    attemptedUnadmitted: 0,
+    retryClosed: 0,
+    conceptDemonstrated: 0,
+  };
+  for (const entry of filtered) {
+    if (entry.reason === 'retry_closed') counts.retryClosed += 1;
+    else if (entry.reason === 'concept_demonstrated') counts.conceptDemonstrated += 1;
+    else if (entry.state === 'attempted') counts.attemptedUnadmitted += 1;
+    else counts.queuedUnadmitted += 1;
+  }
+  const clauses = [];
+  if (counts.queuedUnadmitted > 0) {
+    clauses.push(
+      `${counts.queuedUnadmitted} queued retry record(s) for unadmitted concepts are not due (FR-17: a retry exists only for an admitted concept; FR-20 prior-knowledge retries are exempt)`,
+    );
+  }
+  if (counts.attemptedUnadmitted > 0) {
+    clauses.push(
+      `${counts.attemptedUnadmitted} attempted retry record(s) for unadmitted concepts are not due (FR-17: a retry exists only for an admitted concept; FR-20 prior-knowledge retries are exempt)`,
+    );
+  }
+  if (counts.retryClosed > 0) {
+    clauses.push(
+      `${counts.retryClosed} stale retry record(s) for concepts with a closed retry record are not due (reason retry_closed: closure reconciles across retry records for the concept)`,
+    );
+  }
+  if (counts.conceptDemonstrated > 0) {
+    clauses.push(
+      `${counts.conceptDemonstrated} stale retry record(s) for demonstrated concepts are not due (reason concept_demonstrated: 9.10 a retry is terminal when its concept is demonstrated or recurs naturally)`,
+    );
+  }
+  return clauses.join('; ');
+}
+
+/**
+ * The admission-filtered due-retry computation (FR-17, FR-20, H2). Legacy
+ * queued retry records created under an earlier revision for unadmitted
+ * concepts remain in the append-only log untouched; they are filtered into
+ * `filtered` with reason `concept_not_admitted` and are never due. A
+ * prior-knowledge retry (origin `prior_knowledge` or priorKnowledge true) for
+ * the pending next concept stays eligible while that concept is unadmitted.
+ * Closure reconciles across the supplied retry records by concept: a queued or
+ * attempted retry is stale and filtered with reason `retry_closed` when a
+ * closed retry record for the same concept exists, or with reason
+ * `concept_demonstrated` when the concept state is demonstrated (9.10: a retry
+ * is terminal when the concept is demonstrated or recurs naturally).
+ * `retry_closed` takes precedence over `concept_demonstrated`, which takes
+ * precedence over `concept_not_admitted`. The next uncompleted schedule attempt
+ * is due at or before `now`, upcoming after it, and after the last attempt the
+ * concept waits for natural recurrence. `filterStatement` states every
+ * applicable filter and, when filtered records exist, the count for each
+ * reason with the record's queued or attempted state stated accurately.
+ */
+export function dueRetries({ retries, concepts, now } = {}) {
+  if (!Array.isArray(retries)) {
+    throw new TypeError(
+      `dueRetries requires retries to be an array of retry records; saw ${boundedValue(retries)}`,
+    );
+  }
+  if (!Array.isArray(concepts)) {
+    throw new TypeError(
+      `dueRetries requires concepts to be an array of concept states; saw ${boundedValue(concepts)}`,
+    );
+  }
+  if (typeof now !== 'string' || !isTimestamp(now)) {
+    throw new TypeError(
+      `dueRetries requires now to be a valid timestamp; saw ${boundedValue(now)}`,
+    );
+  }
+  const nowMs = toMillis(now, 'now');
+  const states = conceptStatesForDueRetries(concepts);
+  const pendingOrder = pendingOrderFromStates(states);
+  const closedConceptOrders = new Set();
+
+  retries.forEach((entry, index) => {
+    if (entry === null || typeof entry !== 'object') {
+      throw new TypeError(
+        `dueRetries requires retry records; entry ${index + 1} is ${boundedValue(entry)}`,
+      );
+    }
+    const kind = safeRead(entry, 'kind');
+    if (kind !== undefined && kind !== null && kind !== 'retry') {
+      throw new TypeError(
+        `dueRetries requires retry records; entry ${index + 1} has kind ${boundedValue(kind)}`,
+      );
+    }
+    const rawContent = safeRead(entry, 'content');
+    const content = rawContent !== null && typeof rawContent === 'object' ? rawContent : entry;
+    const state = retryStateOf(entry, content);
+    if (state !== 'closed') return;
+    const conceptOrder = optionalRetryConceptOrder(entry, content, index);
+    if (conceptOrder !== null) closedConceptOrders.add(conceptOrder);
+  });
+
+  const due = [];
+  const upcoming = [];
+  const filtered = [];
+
+  retries.forEach((entry, index) => {
+    if (entry === null || typeof entry !== 'object') {
+      throw new TypeError(
+        `dueRetries requires retry records; entry ${index + 1} is ${boundedValue(entry)}`,
+      );
+    }
+    const kind = safeRead(entry, 'kind');
+    if (kind !== undefined && kind !== null && kind !== 'retry') {
+      throw new TypeError(
+        `dueRetries requires retry records; entry ${index + 1} has kind ${boundedValue(kind)}`,
+      );
+    }
+    const rawContent = safeRead(entry, 'content');
+    const content = rawContent !== null && typeof rawContent === 'object' ? rawContent : entry;
+    const state = retryStateOf(entry, content);
+    if (state === 'closed') return;
+
+    const conceptOrder = resolveRetryConceptOrder(entry, content, index);
+    const schedule = retryScheduleEntries(entry, content, conceptOrder);
+    const attemptsCompleted = retryAttemptsCompleted(entry, content, conceptOrder);
+    const rawId = safeRead(entry, 'id');
+    const id = typeof rawId === 'string' ? rawId : null;
+    const concept = SPINE[conceptOrder - 1].mechanism;
+    const filter = (reason) => {
+      filtered.push(Object.freeze({ id, conceptOrder, concept, state, reason }));
+    };
+    if (closedConceptOrders.has(conceptOrder)) {
+      filter('retry_closed');
+      return;
+    }
+    if (states.get(conceptOrder) === 'demonstrated') {
+      filter('concept_demonstrated');
+      return;
+    }
+    const admitted = isAdmittedState(states.get(conceptOrder));
+    const priorKnowledge =
+      safeRead(content, 'origin') === 'prior_knowledge' ||
+      safeRead(content, 'priorKnowledge') === true;
+    if (!admitted && !(priorKnowledge && conceptOrder === pendingOrder)) {
+      filter('concept_not_admitted');
+      return;
+    }
+
+    if (attemptsCompleted >= schedule.length) return;
+    const next = schedule[attemptsCompleted];
+    const target = next.dueMs <= nowMs ? due : upcoming;
+    target.push(
+      Object.freeze({
+        id,
+        conceptOrder,
+        concept,
+        state,
+        attempt: next.attempt,
+        spacing: next.spacing,
+        dueAt: next.dueAt,
+      }),
+    );
+  });
+
+  return Object.freeze({
+    due: Object.freeze(due),
+    upcoming: Object.freeze(upcoming),
+    filtered: Object.freeze(filtered),
+    filterStatement: retryFilterStatement(filtered),
+  });
 }
 
 /**
@@ -747,9 +1039,13 @@ export function priorKnowledgeTest({ claimedOrder, nextOrder, attempts = 0, pass
     gradedAgainst,
     // FR-20: a failed prior-knowledge test still schedules its three-step
     // retry (the pending next concept), independent of the FR-17 admission
-    // guard that applies to the incomplete-explanation retry queue.
+    // guard that applies to the incomplete-explanation retry queue. The
+    // returned retry carries the prior_knowledge origin so a retry record
+    // written from this builder stays eligible through dueRetries.
     retry:
-      passed === true ? null : Object.freeze(retrySchedule(claimedOrder, now)),
+      passed === true
+        ? null
+        : Object.freeze({ origin: 'prior_knowledge', ...retrySchedule(claimedOrder, now) }),
   };
 }
 

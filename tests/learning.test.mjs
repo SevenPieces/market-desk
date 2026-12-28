@@ -74,6 +74,32 @@
  *     `dueAt` is an ISO 8601 instant with the same wall clock as `now` plus the
  *     spacing; there is no fourth scheduled attempt.
  *
+ *   dueRetries({ retries, concepts, now }) -> frozen {
+ *     due: { id, conceptOrder, concept, state, attempt, spacing, dueAt }[],
+ *     upcoming: same[],
+ *     filtered: { id, conceptOrder, concept, state,
+ *                 reason: 'concept_not_admitted'|'retry_closed'|
+ *                         'concept_demonstrated' }[],
+ *     filterStatement
+ *   }
+ *     retries are retry records or entries of shape { kind: 'retry',
+ *     content: { state, conceptOrder, concept, schedule, ... } }; state is
+ *     read from content.state ?? entry.state, closed retries are ignored and
+ *     the concept order resolves from conceptOrder or the concept name in the
+ *     spine. A queued or attempted retry is stale and filtered with reason
+ *     'retry_closed' when a closed retry record for the same concept exists in
+ *     the supplied retries, or with reason 'concept_demonstrated' when the
+ *     concept state is demonstrated (9.10); retries for unadmitted concepts
+ *     are filtered with reason 'concept_not_admitted' (FR-17), except a
+ *     prior-knowledge retry (origin 'prior_knowledge' or priorKnowledge true)
+ *     for the pending next concept (FR-20). Using attemptsCompleted (default
+ *     0), the next uncompleted schedule attempt is due at or before now,
+ *     upcoming after now, and after the last attempt it waits for natural
+ *     recurrence. filterStatement states every applicable filter and, when
+ *     filtered is non-empty, the count for each reason with the queued or
+ *     attempted state stated accurately. Legacy records are not edited, closed
+ *     or rewritten.
+ *
  *   Concepts are plain { order: number, state: 'admitted'|'demonstrated'|
  *   'deferred', reason?: string } entries. A concept not listed is not
  *   introduced. The pending concept is the lowest spine order that is not
@@ -166,7 +192,9 @@
  *     A prior-knowledge claim may concern only the next concept, is graded
  *     against that concept's 9.9 statement and is tested once. A pass
  *     demonstrates with no further explanations; a failure schedules the FR-17
- *     retry and does not demonstrate.
+ *     retry (tagged frozen origin 'prior_knowledge' so a retry record written
+ *     from it stays eligible through dueRetries per FR-20) and does not
+ *     demonstrate.
  *
  *   deferConcept({ order, concepts, reason }) -> {
  *     deferred, reason?, concept?, deprioritised?, reOffer?
@@ -945,6 +973,8 @@ test('a prior-knowledge pass demonstrates and a failed test schedules a retry', 
   assert.equal(failed.accepted, true);
   assert.equal(failed.demonstrated, false);
   assert.equal(failed.retry.conceptOrder, 2);
+  assert.equal(failed.retry.origin, 'prior_knowledge');
+  assert.equal(Object.isFrozen(failed.retry), true, 'the prior-knowledge retry is frozen');
   assert.equal(failed.retry.steps.length, 3);
   assert.equal(failed.retry.steps[2].spacing, 'one_month');
 });
@@ -1413,4 +1443,587 @@ test('pending admission requires an explanation time and carries it (ADV3-7)', (
       return true;
     },
   );
+});
+
+const LEGACY_QUEUED_RETRIES = [
+  {
+    id: 'record-252bcb26',
+    kind: 'retry',
+    content: {
+      state: 'queued',
+      item: 4,
+      concept: 'Fiscal policy',
+      conceptOrder: 7,
+      schedule: [
+        { attempt: 1, due: '2026-12-18', spacing: 'two days' },
+        { attempt: 2, due: '2026-12-23', spacing: 'one week' },
+        { attempt: 3, due: '2027-01-16', spacing: 'one month' },
+      ],
+      afterLastAttempt: 'waits for natural recurrence',
+    },
+  },
+  {
+    id: 'record-b7e064e4',
+    kind: 'retry',
+    content: {
+      state: 'queued',
+      item: 5,
+      concept: 'Commodity supply shocks',
+      conceptOrder: 12,
+      schedule: [
+        { attempt: 1, due: '2026-12-20', spacing: 'two days' },
+        { attempt: 2, due: '2026-12-25', spacing: 'one week' },
+        { attempt: 3, due: '2027-01-18', spacing: 'one month' },
+      ],
+      afterLastAttempt: 'waits for natural recurrence',
+    },
+  },
+];
+
+test('legacy queued retries for unadmitted concepts are filtered, never due and never edited (H2)', () => {
+  const retries = structuredClone(LEGACY_QUEUED_RETRIES);
+  const concepts = [{ order: 1, state: 'demonstrated' }];
+  const snapshot = JSON.stringify({ retries, concepts });
+  const result = LEARNING.dueRetries({
+    retries,
+    concepts,
+    now: '2026-12-22T09:00:00+08:00',
+  });
+
+  assert.deepEqual(result.due, [], 'legacy unadmitted retries are never carried as due');
+  assert.deepEqual(result.upcoming, [], 'legacy unadmitted retries are not upcoming either');
+  assert.deepEqual(result.filtered.map((entry) => entry.conceptOrder), [7, 12]);
+  assert.deepEqual(result.filtered.map((entry) => entry.id), ['record-252bcb26', 'record-b7e064e4']);
+  for (const entry of result.filtered) {
+    assert.equal(entry.reason, 'concept_not_admitted');
+    assert.equal(entry.state, 'queued');
+    assert.equal(Object.isFrozen(entry), true, 'a filtered entry is frozen');
+  }
+  assert.equal(
+    result.filterStatement,
+    '2 queued retry record(s) for unadmitted concepts are not due (FR-17: a retry exists only for an admitted concept; FR-20 prior-knowledge retries are exempt)',
+  );
+  assert.equal(Object.isFrozen(result), true, 'the result is frozen');
+  assert.equal(Object.isFrozen(result.due), true, 'due is frozen');
+  assert.equal(Object.isFrozen(result.upcoming), true, 'upcoming is frozen');
+  assert.equal(Object.isFrozen(result.filtered), true, 'filtered is frozen');
+  assert.equal(
+    JSON.stringify({ retries, concepts }),
+    snapshot,
+    'legacy records are not edited, closed or rewritten',
+  );
+});
+
+test('dueRetries computes due and upcoming attempts from the schedule and stops after the last attempt (H2)', () => {
+  const schedule = [
+    { attempt: 1, due: '2026-12-11', spacing: 'two days' },
+    { attempt: 2, due: '2026-12-16', spacing: 'one week' },
+    { attempt: 3, due: '2027-01-10', spacing: 'one month' },
+  ];
+  const record = (overrides = {}) => ({
+    id: `record-retry-${overrides.attemptsCompleted ?? 0}`,
+    kind: 'retry',
+    content: {
+      state: 'queued',
+      concept: 'Policy rates and money',
+      conceptOrder: 1,
+      schedule,
+      ...overrides,
+    },
+  });
+  const concepts = [{ order: 1, state: 'admitted' }];
+
+  const boundary = LEARNING.dueRetries({
+    retries: [record()],
+    concepts,
+    now: '2026-12-11T00:00:00+08:00',
+  });
+  assert.equal(boundary.due.length, 1, 'due at now is due');
+  assert.equal(boundary.due[0].conceptOrder, 1);
+  assert.equal(boundary.due[0].concept, 'Policy rates and money');
+  assert.equal(boundary.due[0].attempt, 1);
+  assert.equal(boundary.due[0].spacing, 'two days');
+  assert.equal(boundary.due[0].dueAt, '2026-12-11T00:00:00+08:00');
+  assert.equal(boundary.due[0].id, 'record-retry-0');
+  assert.deepEqual(boundary.upcoming, []);
+  assert.deepEqual(boundary.filtered, []);
+  assert.match(boundary.filterStatement, /admission|admitted/i);
+  assert.match(boundary.filterStatement, /FR-17/);
+  assert.match(boundary.filterStatement, /FR-20/);
+
+  const future = LEARNING.dueRetries({
+    retries: [record()],
+    concepts,
+    now: '2026-12-10T23:59:59+08:00',
+  });
+  assert.deepEqual(future.due, []);
+  assert.equal(future.upcoming.length, 1);
+  assert.equal(future.upcoming[0].conceptOrder, 1);
+  assert.equal(future.upcoming[0].dueAt, '2026-12-11T00:00:00+08:00');
+
+  const second = LEARNING.dueRetries({
+    retries: [record({ attemptsCompleted: 1 })],
+    concepts,
+    now: '2026-12-16T00:00:00+08:00',
+  });
+  assert.equal(second.due.length, 1);
+  assert.equal(second.due[0].attempt, 2);
+  assert.equal(second.due[0].spacing, 'one week');
+  assert.equal(second.due[0].dueAt, '2026-12-16T00:00:00+08:00');
+
+  const exhausted = LEARNING.dueRetries({
+    retries: [record({ attemptsCompleted: 3 })],
+    concepts,
+    now: '2027-02-01T00:00:00+08:00',
+  });
+  assert.deepEqual(exhausted.due, [], 'after the last attempt the concept waits for natural recurrence');
+  assert.deepEqual(exhausted.upcoming, []);
+  assert.deepEqual(exhausted.filtered, []);
+
+  const demonstrated = LEARNING.dueRetries({
+    retries: [record()],
+    concepts: [{ order: 1, state: 'demonstrated' }],
+    now: '2026-12-11T00:00:00+08:00',
+  });
+  assert.deepEqual(demonstrated.due, [], 'a retry for a demonstrated concept is terminal and not due');
+  assert.deepEqual(demonstrated.upcoming, []);
+  assert.deepEqual(
+    demonstrated.filtered.map((entry) => [entry.conceptOrder, entry.reason]),
+    [[1, 'concept_demonstrated']],
+  );
+
+  const attemptedSecond = LEARNING.dueRetries({
+    retries: [record({ state: 'attempted', attemptsCompleted: 1 })],
+    concepts,
+    now: '2026-12-16T00:00:00+08:00',
+  });
+  assert.equal(attemptedSecond.due.length, 1, 'attemptsCompleted advances an attempted record');
+  assert.equal(attemptedSecond.due[0].attempt, 2);
+  assert.equal(attemptedSecond.due[0].state, 'attempted');
+});
+
+test('a stale legacy queued retry is reconciled closed by a closed retry record and a demonstrated concept (H2)', () => {
+  const retries = [
+    {
+      id: 'record-152d6786-2127-4b8f-9645-ef286fdbb3ac',
+      kind: 'retry',
+      content: {
+        state: 'queued',
+        item: 2,
+        concept: 'Policy rates and money',
+        reason: 'incomplete explanation: no channel transmission, no reacting actor, no direction',
+        schedule: [
+          { attempt: 1, due: '2026-12-13', spacing: 'two days' },
+          { attempt: 2, due: '2026-12-18', spacing: 'one week' },
+          { attempt: 3, due: '2027-01-11', spacing: 'one month' },
+        ],
+        afterLastAttempt: 'waits for natural recurrence',
+      },
+    },
+    {
+      id: 'record-c58b8134-14f7-4783-bfb9-49a67032868c',
+      kind: 'retry',
+      content: {
+        state: 'closed',
+        concept: 'Policy rates and money',
+        conceptOrder: 1,
+        item: 2,
+        reason: 'concept demonstrated on 2026-12-16',
+        closedAt: '2026-12-16T20:15:38+08:00',
+      },
+    },
+  ];
+  const concepts = [
+    {
+      order: 1,
+      state: 'demonstrated',
+      note: 'the queued retry for order 1 is closed',
+    },
+  ];
+  const snapshot = JSON.stringify({ retries, concepts });
+  const result = LEARNING.dueRetries({
+    retries,
+    concepts,
+    now: '2026-12-28T13:00:00+08:00',
+  });
+
+  assert.deepEqual(result.due, [], 'the stale queued retry is not due');
+  assert.deepEqual(result.upcoming, [], 'the stale queued retry is not upcoming');
+  assert.equal(result.filtered.length, 1);
+  assert.equal(result.filtered[0].id, 'record-152d6786-2127-4b8f-9645-ef286fdbb3ac');
+  assert.equal(result.filtered[0].conceptOrder, 1, 'the name-only record resolves to order 1');
+  assert.equal(result.filtered[0].state, 'queued');
+  assert.equal(result.filtered[0].reason, 'retry_closed');
+  assert.equal(Object.isFrozen(result.filtered[0]), true, 'the filtered entry is frozen');
+  assert.match(result.filterStatement, /retry_closed/);
+  assert.match(result.filterStatement, /closed retry record/i);
+  assert.equal(
+    JSON.stringify({ retries, concepts }),
+    snapshot,
+    'input retry records and concept states are not edited, closed or rewritten',
+  );
+});
+
+test('a closed retry record closes a queued retry for the same concept even when the concept is admitted (H2)', () => {
+  const schedule = [
+    { attempt: 1, due: '2026-12-13', spacing: 'two days' },
+    { attempt: 2, due: '2026-12-18', spacing: 'one week' },
+  ];
+  const retries = [
+    {
+      id: 'record-queued-1',
+      kind: 'retry',
+      content: { state: 'queued', concept: 'Policy rates and money', schedule },
+    },
+    {
+      id: 'record-closed-1',
+      kind: 'retry',
+      content: { state: 'closed', conceptOrder: 1 },
+    },
+  ];
+  const result = LEARNING.dueRetries({
+    retries,
+    concepts: [{ order: 1, state: 'admitted' }],
+    now: '2026-12-28T13:00:00+08:00',
+  });
+  assert.deepEqual(result.due, []);
+  assert.deepEqual(result.upcoming, []);
+  assert.deepEqual(
+    result.filtered.map((entry) => [entry.id, entry.reason]),
+    [['record-queued-1', 'retry_closed']],
+  );
+  assert.match(result.filterStatement, /1 stale retry record\(s\) for concepts with a closed retry record/);
+});
+
+test('an attempted retry for an unadmitted concept is filtered without being called queued (H2, Minor 1)', () => {
+  const retries = [
+    {
+      id: 'record-attempted-7',
+      kind: 'retry',
+      content: {
+        state: 'attempted',
+        attemptsCompleted: 1,
+        conceptOrder: 7,
+        concept: 'Fiscal policy',
+        schedule: [
+          { attempt: 1, due: '2026-12-18', spacing: 'two days' },
+          { attempt: 2, due: '2026-12-23', spacing: 'one week' },
+        ],
+      },
+    },
+  ];
+  const result = LEARNING.dueRetries({
+    retries,
+    concepts: [{ order: 1, state: 'demonstrated' }],
+    now: '2026-12-28T13:00:00+08:00',
+  });
+  assert.deepEqual(result.due, []);
+  assert.deepEqual(
+    result.filtered.map((entry) => [entry.conceptOrder, entry.state, entry.reason]),
+    [[7, 'attempted', 'concept_not_admitted']],
+  );
+  assert.match(result.filterStatement, /1 attempted retry record\(s\) for unadmitted concepts/);
+  assert.doesNotMatch(result.filterStatement, /queued retry record/);
+});
+
+test('a prior-knowledge retry for the pending next concept is eligible while unadmitted (FR-20)', () => {
+  const schedule = [{ attempt: 1, due: '2026-12-18', spacing: 'two days' }];
+  const concepts = [{ order: 1, state: 'demonstrated' }];
+  const prior = {
+    id: 'record-pk-origin',
+    kind: 'retry',
+    content: { state: 'queued', conceptOrder: 2, origin: 'prior_knowledge', schedule },
+  };
+  const flagged = {
+    id: 'record-pk-flag',
+    kind: 'retry',
+    content: { state: 'queued', concept: 'Inflation', priorKnowledge: true, schedule },
+  };
+  const result = LEARNING.dueRetries({
+    retries: [prior, flagged],
+    concepts,
+    now: '2026-12-19T09:00:00+08:00',
+  });
+  assert.deepEqual(result.due.map((entry) => entry.conceptOrder), [2, 2]);
+  assert.equal(result.due[0].dueAt, '2026-12-18T00:00:00+08:00');
+  assert.equal(result.due[0].concept, 'Inflation');
+  assert.deepEqual(result.filtered, []);
+
+  const beyondPending = {
+    id: 'record-pk-beyond',
+    kind: 'retry',
+    content: { state: 'queued', conceptOrder: 5, origin: 'prior_knowledge', schedule },
+  };
+  const beyond = LEARNING.dueRetries({
+    retries: [beyondPending],
+    concepts,
+    now: '2026-12-19T09:00:00+08:00',
+  });
+  assert.deepEqual(beyond.due, [], 'the FR-20 exception covers only the pending next concept');
+  assert.deepEqual(
+    beyond.filtered.map((entry) => [entry.conceptOrder, entry.reason]),
+    [[5, 'concept_not_admitted']],
+  );
+});
+
+test('priorKnowledgeTest retry carries origin prior_knowledge and stays eligible through dueRetries (FR-20, H2)', () => {
+  const failed = LEARNING.priorKnowledgeTest({
+    claimedOrder: 2,
+    nextOrder: 2,
+    attempts: 0,
+    passed: false,
+    now: '2026-12-20T10:00:00+08:00',
+  });
+  assert.equal(failed.retry.origin, 'prior_knowledge');
+  assert.equal(Object.isFrozen(failed.retry), true);
+
+  const record = {
+    id: 'record-pk-roundtrip',
+    kind: 'retry',
+    content: { state: 'queued', ...failed.retry },
+  };
+  const concepts = [{ order: 1, state: 'demonstrated' }];
+
+  const due = LEARNING.dueRetries({
+    retries: [record],
+    concepts,
+    now: '2026-12-22T10:00:00+08:00',
+  });
+  assert.deepEqual(due.filtered, [], 'the prior-knowledge retry is never filtered as unadmitted');
+  assert.equal(due.due.length, 1);
+  assert.equal(due.due[0].conceptOrder, 2);
+  assert.equal(due.due[0].concept, 'Inflation');
+  assert.equal(due.due[0].attempt, 1);
+  assert.equal(due.due[0].spacing, 'two_days');
+  assert.equal(due.due[0].dueAt, '2026-12-22T10:00:00+08:00');
+
+  const future = LEARNING.dueRetries({
+    retries: [record],
+    concepts,
+    now: '2026-12-21T00:00:00+08:00',
+  });
+  assert.deepEqual(future.due, []);
+  assert.deepEqual(future.filtered, []);
+  assert.equal(future.upcoming.length, 1);
+  assert.equal(future.upcoming[0].conceptOrder, 2);
+  assert.equal(future.upcoming[0].concept, 'Inflation');
+  assert.equal(future.upcoming[0].dueAt, '2026-12-22T10:00:00+08:00');
+
+  const untagged = {
+    id: 'record-pk-untagged',
+    kind: 'retry',
+    content: { state: 'queued', conceptOrder: 2, steps: failed.retry.steps },
+  };
+  const filtered = LEARNING.dueRetries({
+    retries: [untagged],
+    concepts,
+    now: '2026-12-22T10:00:00+08:00',
+  });
+  assert.deepEqual(filtered.due, []);
+  assert.deepEqual(
+    filtered.filtered.map((entry) => [entry.conceptOrder, entry.reason]),
+    [[2, 'concept_not_admitted']],
+  );
+});
+
+test('closed retries are ignored and the concept order resolves from the concept name (H2)', () => {
+  const schedule = [{ attempt: 1, due: '2026-12-10', spacing: 'two days' }];
+  const closedContent = {
+    id: 'record-closed-content',
+    kind: 'retry',
+    content: { state: 'closed', conceptOrder: 7, schedule },
+  };
+  const closedTopLevel = {
+    id: 'record-closed-top',
+    kind: 'retry',
+    state: 'closed',
+    content: { conceptOrder: 7, schedule },
+  };
+  const admittedByName = {
+    id: 'record-name',
+    kind: 'retry',
+    content: { state: 'queued', concept: 'Policy rates and money', schedule },
+  };
+  const result = LEARNING.dueRetries({
+    retries: [closedContent, closedTopLevel, admittedByName],
+    concepts: [{ order: 1, state: 'admitted' }],
+    now: '2026-12-11T00:00:00+08:00',
+  });
+  assert.deepEqual(result.due.map((entry) => entry.conceptOrder), [1]);
+  assert.deepEqual(result.filtered, []);
+  assert.deepEqual(result.upcoming, []);
+});
+
+test('dueRetries refuses malformed inputs with bounded TypeErrors (H2)', () => {
+  const validRetry = {
+    id: 'record-ok',
+    kind: 'retry',
+    content: { state: 'queued', conceptOrder: 1, schedule: [{ attempt: 1, due: '2026-12-10' }] },
+  };
+  const validConcepts = [{ order: 1, state: 'admitted' }];
+  const now = '2026-12-11T00:00:00+08:00';
+  const long = 'x'.repeat(5000);
+  const cases = [
+    ['retries missing', () => LEARNING.dueRetries({ concepts: validConcepts, now })],
+    ['retries not array', () => LEARNING.dueRetries({ retries: 'records', concepts: validConcepts, now })],
+    ['concepts missing', () => LEARNING.dueRetries({ retries: [], now })],
+    ['concepts not array', () => LEARNING.dueRetries({ retries: [], concepts: {}, now })],
+    ['now missing', () => LEARNING.dueRetries({ retries: [], concepts: validConcepts })],
+    ['now invalid', () => LEARNING.dueRetries({ retries: [], concepts: validConcepts, now: 'not-a-time' })],
+    ['now long', () => LEARNING.dueRetries({ retries: [], concepts: validConcepts, now: long })],
+    ['null retry', () => LEARNING.dueRetries({ retries: [null], concepts: validConcepts, now })],
+    [
+      'non-retry kind',
+      () =>
+        LEARNING.dueRetries({
+          retries: [
+            {
+              kind: 'claim',
+              content: { state: 'queued', conceptOrder: 1, schedule: [{ due: '2026-12-10' }] },
+            },
+          ],
+          concepts: validConcepts,
+          now,
+        }),
+    ],
+    [
+      'retry without concept',
+      () =>
+        LEARNING.dueRetries({
+          retries: [
+            { kind: 'retry', content: { state: 'queued', schedule: [{ due: '2026-12-10' }] } },
+          ],
+          concepts: validConcepts,
+          now,
+        }),
+    ],
+    [
+      'unresolvable concept name',
+      () =>
+        LEARNING.dueRetries({
+          retries: [
+            {
+              kind: 'retry',
+              content: { state: 'queued', concept: 'Unknown', schedule: [{ due: '2026-12-10' }] },
+            },
+          ],
+          concepts: validConcepts,
+          now,
+        }),
+    ],
+    [
+      'bad concept order',
+      () =>
+        LEARNING.dueRetries({
+          retries: [
+            {
+              kind: 'retry',
+              content: {
+                state: 'queued',
+                concept: 'Fiscal policy',
+                conceptOrder: 13,
+                schedule: [{ due: '2026-12-10' }],
+              },
+            },
+          ],
+          concepts: validConcepts,
+          now,
+        }),
+    ],
+    [
+      'missing schedule',
+      () =>
+        LEARNING.dueRetries({
+          retries: [{ kind: 'retry', content: { state: 'queued', conceptOrder: 1 } }],
+          concepts: validConcepts,
+          now,
+        }),
+    ],
+    [
+      'malformed due',
+      () =>
+        LEARNING.dueRetries({
+          retries: [
+            {
+              kind: 'retry',
+              content: { state: 'queued', conceptOrder: 1, schedule: [{ due: 'soon' }] },
+            },
+          ],
+          concepts: validConcepts,
+          now,
+        }),
+    ],
+    [
+      'bad attemptsCompleted',
+      () =>
+        LEARNING.dueRetries({
+          retries: [
+            {
+              kind: 'retry',
+              content: {
+                state: 'queued',
+                conceptOrder: 1,
+                attemptsCompleted: -1,
+                schedule: [{ due: '2026-12-10' }],
+              },
+            },
+          ],
+          concepts: validConcepts,
+          now,
+        }),
+    ],
+    [
+      'bad retry state',
+      () =>
+        LEARNING.dueRetries({
+          retries: [
+            {
+              kind: 'retry',
+              content: {
+                state: 'lost',
+                conceptOrder: 1,
+                schedule: [{ due: '2026-12-10' }],
+              },
+            },
+          ],
+          concepts: validConcepts,
+          now,
+        }),
+    ],
+    [
+      'bad concept entry',
+      () =>
+        LEARNING.dueRetries({
+          retries: [validRetry],
+          concepts: [{ order: 0, state: 'admitted' }],
+          now,
+        }),
+    ],
+    [
+      'unknown concept state',
+      () =>
+        LEARNING.dueRetries({
+          retries: [validRetry],
+          concepts: [{ order: 1, state: 'pending' }],
+          now,
+        }),
+    ],
+  ];
+  for (const [label, call] of cases) {
+    assert.throws(
+      call,
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.ok(message.length <= 250, `${label}: bounded message (saw ${message.length} chars)`);
+        assert.ok(!message.includes('x'.repeat(64)), `${label}: long payload is not echoed`);
+        assert.match(
+          message,
+          /dueRetries|invalid spine|retry state|concept state/i,
+          `${label}: the error names the refused input`,
+        );
+        return true;
+      },
+    );
+  }
 });

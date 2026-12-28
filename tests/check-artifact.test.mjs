@@ -207,6 +207,15 @@ test('the validator accepts a conforming daily sample with a due correction', ()
   assertAccepted(runCheck(dailySample({ correctionDue: true })), 'conforming daily with correction');
 });
 
+test('the validator accepts a daily artifact carrying a Retry filter line in the due retries section (H2)', () => {
+  const withNote = dailySample().replace(
+    '- Rehearsal: none due.',
+    '- Rehearsal: none due.\n\nRetry filter: 2 queued retry record(s) for unadmitted concepts are not due (FR-17: a retry exists only for an admitted concept; FR-20 prior-knowledge retries are exempt)',
+  );
+  assert.ok(withNote.includes('Retry filter:'), 'the sample carries the filter line');
+  assertAccepted(runCheck(withNote), 'daily with a Retry filter note');
+});
+
 test('the validator rejects a bare figure', () => {
   const bare = dailySample().replace(
     /^\| S&P 500 \| open \| 5123\.45 \|.*$/m,
