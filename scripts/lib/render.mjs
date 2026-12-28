@@ -2818,6 +2818,48 @@ export function renderArtifact(artifact = {}) {
     throw new TypeError(`daily carry deferred count must be a non-negative integer, saw ${boundedValue(artifact.carry?.deferred)}`);
   }
   const carryDeferred = deferredRaw;
+  // The optional incoming carry queue summary (K2): non-negative integers
+  // with selected <= merged, rendered as one additional Market summary line.
+  let incomingCarry = null;
+  let incomingRaw;
+  try {
+    const carryValue = artifact.carry;
+    incomingRaw =
+      carryValue === undefined || carryValue === null ? undefined : carryValue.incoming;
+  } catch {
+    throw new TypeError('daily incoming carry queue could not be read');
+  }
+  if (incomingRaw !== undefined && incomingRaw !== null) {
+    if (typeof incomingRaw !== 'object' || Array.isArray(incomingRaw)) {
+      throw new TypeError(
+        'daily incoming carry queue must carry merged and selected counts',
+      );
+    }
+    let merged;
+    let selected;
+    try {
+      merged = incomingRaw.merged;
+      selected = incomingRaw.selected;
+    } catch {
+      throw new TypeError('daily incoming carry queue could not be read');
+    }
+    if (!Number.isInteger(merged) || merged < 0) {
+      throw new TypeError(
+        `daily incoming carry merged count must be a non-negative integer, saw ${boundedValue(merged)}`,
+      );
+    }
+    if (!Number.isInteger(selected) || selected < 0) {
+      throw new TypeError(
+        `daily incoming carry selected count must be a non-negative integer, saw ${boundedValue(selected)}`,
+      );
+    }
+    if (selected > merged) {
+      throw new TypeError(
+        `daily incoming carry selected count cannot exceed merged count, saw ${boundedValue(selected)} > ${boundedValue(merged)}`,
+      );
+    }
+    incomingCarry = { merged, selected };
+  }
   // A capped catch-up period states its uncovered gap inside Market summary
   // (F4). Accept coverageGap, uncovered, or a coverageNote object.
   const coverageGap =
@@ -2941,6 +2983,12 @@ export function renderArtifact(artifact = {}) {
   if (carryItems.length > 0) {
     markdownLines.push(...carryItems.map((id) => `- ${inlineText(weeklyText(id))}`));
   }
+  if (incomingCarry !== null) {
+    markdownLines.push(
+      '',
+      `Incoming carry queue: ${inlineText(incomingCarry.merged)} item(s) merged into the ranking; ${inlineText(incomingCarry.selected)} selected in this run.`,
+    );
+  }
   if (artifact.expectationNote) {
     markdownLines.push('', inlineText(artifact.expectationNote));
   }
@@ -2982,6 +3030,10 @@ export function renderArtifact(artifact = {}) {
         coverage.end,
       )} was not covered (Asia/Shanghai).</p>`
     : '';
+  const incomingCarryHtml =
+    incomingCarry === null
+      ? ''
+      : `<p>Incoming carry queue: ${escapeHtml(incomingCarry.merged)} item(s) merged into the ranking; ${escapeHtml(incomingCarry.selected)} selected in this run.</p>`;
   const expectationHtml = artifact.expectationNote
     ? `<p>${escapeHtml(artifact.expectationNote)}</p>`
     : '';
@@ -3067,7 +3119,7 @@ ${coverageHtml}
 <tbody>${summaryRows}</tbody>
 </table>
 </div>
-${conflictsHtml}${carryHtml}${expectationHtml}
+${conflictsHtml}${carryHtml}${incomingCarryHtml}${expectationHtml}
 </section>
 <section>
 <h2>Selected items</h2>

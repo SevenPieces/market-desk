@@ -32,6 +32,13 @@
  *     (global, regional, national, sector), ties by earliest publicationTime;
  *     a tier-2 item must carry a valid scope. Tier 3: earliest
  *     publicationTime. Returns a new frozen array; the input is not mutated.
+ *   planDailySelection({ newItems, carriedItems }) ->
+ *       frozen { selected, carry: { count, items, deferred, incoming }, counts }
+ *     Merges carried and new items into one rankItems ordering, selects up to
+ *     five, carries the next up to five and defers any remainder;
+ *     `carry.incoming = { merged, selected }` counts the incoming queue and how many selected
+ *     items came from it, and `counts` carries clearedBarCount, selected,
+ *     carried, deferred, incomingMerged and incomingSelected (K2, FR-11).
  *   recurrence({ firstAppearanceAt, reportedAt, hasNewFacts = false }) ->
  *       'same_item' | 'new_item'
  *     A re-report at or before 7 days (inclusive) is the same item; beyond
@@ -85,6 +92,7 @@ import {
   qualifyingSettledChanges,
 } from '../scripts/lib/market.mjs';
 import { isRealSource, isPlaceholderText } from '../scripts/lib/source.mjs';
+import * as MARKET from '../scripts/lib/market.mjs';
 
 // 60 changes: 15 each of -2, -1, +1, +2. Sorted, the middle 30 values
 // (indices 15..44) span -1..+1, so the middle-50-per-cent width is 2.
@@ -1820,4 +1828,296 @@ test('malformed covered-period session input is refused with a bounded TypeError
       return true;
     },
   );
+});
+
+function selectionItem(id, overrides = {}) {
+  return {
+    id,
+    tier: 1,
+    sizeRatio: 1,
+    publicationTime: '2026-12-09T08:00:00+08:00',
+    ...overrides,
+  };
+}
+
+function selectionItems(prefix, count, startRatio, startHour = 1) {
+  return Array.from({ length: count }, (_, index) =>
+    selectionItem(`${prefix}-${index + 1}`, {
+      sizeRatio: startRatio - index,
+      publicationTime: `2026-12-09T${String(startHour + index).padStart(2, '0')}:00:00+08:00`,
+    }),
+  );
+}
+
+test('planDailySelection validates both item arrays with bounded TypeErrors (K2)', () => {
+  assert.equal(typeof MARKET.planDailySelection, 'function', 'planDailySelection is exported');
+  const CANARY = 'CANARY-SECRET-123';
+  const long = `${CANARY}${'A'.repeat(5000 - CANARY.length)}`;
+  for (const [label, input] of [
+    ['no options', undefined],
+    ['null options', null],
+    ['string options', 'items'],
+    ['newItems missing', { carriedItems: [] }],
+    ['newItems object', { newItems: {}, carriedItems: [] }],
+    ['newItems string', { newItems: 'items', carriedItems: [] }],
+    ['newItems null', { newItems: null, carriedItems: [] }],
+    ['carriedItems missing', { newItems: [] }],
+    ['carriedItems null', { newItems: [], carriedItems: null }],
+    ['carriedItems object', { newItems: [], carriedItems: {} }],
+  ]) {
+    assert.throws(
+      () => MARKET.planDailySelection(input),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: TypeError`);
+        const message = String(error.message);
+        assert.ok(message.length <= 200, `${label}: bounded (${message.length})`);
+        assert.ok(!message.includes(CANARY), `${label}: canary absent`);
+        return true;
+      },
+      label,
+    );
+  }
+  const hostileOptions = {};
+  Object.defineProperty(hostileOptions, 'newItems', {
+    enumerable: true,
+    get() {
+      throw new Error(long);
+    },
+  });
+  assert.throws(
+    () => MARKET.planDailySelection(hostileOptions),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a hostile options getter is a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 200, `message bounded (${message.length})`);
+      assert.ok(!message.includes(CANARY), 'canary absent');
+      return true;
+    },
+  );
+  const hostileItem = selectionItem('bad', { tier: { toString: () => long } });
+  assert.throws(
+    () => MARKET.planDailySelection({ newItems: [hostileItem], carriedItems: [] }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'an invalid item tier is a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 200, `message bounded (${message.length})`);
+      assert.ok(!message.includes(CANARY), 'canary absent');
+      return true;
+    },
+  );
+  const throwingItem = {};
+  Object.defineProperty(throwingItem, 'tier', {
+    enumerable: true,
+    get() {
+      throw new Error(long);
+    },
+  });
+  assert.throws(
+    () => MARKET.planDailySelection({ newItems: [throwingItem], carriedItems: [] }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a throwing item getter is a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 200, `message bounded (${message.length})`);
+      assert.ok(!message.includes(CANARY), 'canary absent');
+      return true;
+    },
+  );
+});
+
+test('planDailySelection merges carried and new items into one ranking and counts incoming (K2)', () => {
+  const n1 = selectionItem('n1', { sizeRatio: 3, publicationTime: '2026-12-09T09:00:00+08:00' });
+  const n2 = selectionItem('n2', { sizeRatio: 1, publicationTime: '2026-12-09T11:00:00+08:00' });
+  const c1 = selectionItem('c1', { sizeRatio: 2, publicationTime: '2026-12-08T09:00:00+08:00' });
+  const c2 = selectionItem('c2', { sizeRatio: 0.5, publicationTime: '2026-12-08T10:00:00+08:00' });
+  const newItems = [n2, n1];
+  const carriedItems = [c2, c1];
+  const plan = MARKET.planDailySelection({ newItems, carriedItems });
+  assert.deepEqual(plan.selected.map((item) => item.id), ['n1', 'c1', 'n2', 'c2']);
+  assert.equal(plan.selected[0], n1, 'selected keeps the input item reference');
+  assert.deepEqual(plan.carry, {
+    count: 0,
+    items: [],
+    deferred: 0,
+    incoming: { merged: 2, selected: 2 },
+  });
+  assert.deepEqual(plan.counts, {
+    clearedBarCount: 2,
+    selected: 4,
+    carried: 0,
+    deferred: 0,
+    incomingMerged: 2,
+    incomingSelected: 2,
+  });
+  assert.deepEqual(newItems.map((item) => item.id), ['n2', 'n1'], 'newItems is not mutated');
+  assert.deepEqual(carriedItems.map((item) => item.id), ['c2', 'c1'], 'carriedItems is not mutated');
+  assert.ok(Object.isFrozen(plan), 'plan is frozen');
+  assert.ok(Object.isFrozen(plan.selected), 'selected is frozen');
+  assert.ok(Object.isFrozen(plan.carry), 'carry is frozen');
+  assert.ok(Object.isFrozen(plan.carry.items), 'carry.items is frozen');
+  assert.ok(Object.isFrozen(plan.carry.incoming), 'carry.incoming is frozen');
+  assert.ok(Object.isFrozen(plan.counts), 'counts is frozen');
+});
+
+test('planDailySelection ranks the merged pool with rankItems tier and tie ordering (K2)', () => {
+  const newItems = [
+    selectionItem('n-market-late', { sizeRatio: 2, publicationTime: '2026-12-09T10:00:00+08:00' }),
+    selectionItem('n-rule', { tier: 2, issuingScope: 'national', publicationTime: '2026-12-09T07:00:00+08:00' }),
+    selectionItem('n-explainer', { tier: 3, publicationTime: '2026-12-09T06:00:00+08:00' }),
+  ];
+  const carriedItems = [
+    selectionItem('c-market-early', { sizeRatio: 2, publicationTime: '2026-12-08T10:00:00+08:00' }),
+    selectionItem('c-rule', { tier: 2, issuingScope: 'global', publicationTime: '2026-12-09T11:00:00+08:00' }),
+    selectionItem('c-explainer', { tier: 3, publicationTime: '2026-12-07T06:00:00+08:00' }),
+  ];
+  const plan = MARKET.planDailySelection({ newItems, carriedItems });
+  const expected = rankItems([...newItems, ...carriedItems]).map((item) => item.id);
+  assert.deepEqual(expected, [
+    'c-market-early',
+    'n-market-late',
+    'c-rule',
+    'n-rule',
+    'c-explainer',
+    'n-explainer',
+  ]);
+  assert.deepEqual(plan.selected.map((item) => item.id), expected.slice(0, 5));
+  assert.deepEqual(plan.carry.items.map((item) => item.id), ['n-explainer']);
+  assert.equal(plan.carry.count, 1);
+  assert.equal(plan.counts.carried, 1);
+  assert.equal(plan.counts.deferred, 0);
+  assert.deepEqual(plan.carry.incoming, { merged: 3, selected: 3 });
+});
+
+test('planDailySelection caps selected at five, carries at most five and counts deferred overflow (K2)', () => {
+  const newItems = selectionItems('new', 7, 20, 1);
+  const carriedItems = selectionItems('carried', 5, 13, 8);
+  const plan = MARKET.planDailySelection({ newItems, carriedItems });
+  assert.equal(plan.selected.length, 5);
+  assert.deepEqual(plan.selected.map((item) => item.id), ['new-1', 'new-2', 'new-3', 'new-4', 'new-5']);
+  assert.equal(plan.carry.count, 5);
+  assert.deepEqual(plan.carry.items.map((item) => item.id), [
+    'new-6',
+    'new-7',
+    'carried-1',
+    'carried-2',
+    'carried-3',
+  ]);
+  assert.equal(plan.carry.deferred, 2);
+  assert.deepEqual(plan.carry.incoming, { merged: 5, selected: 0 });
+  assert.deepEqual(plan.counts, {
+    clearedBarCount: 7,
+    selected: 5,
+    carried: 5,
+    deferred: 2,
+    incomingMerged: 5,
+    incomingSelected: 0,
+  });
+  assert.ok(plan.selected.length <= 5, 'selected cap holds');
+  assert.ok(plan.carry.count <= 5, 'carry cap holds');
+  assert.ok(plan.carry.deferred >= 0, 'deferred is non-negative');
+
+  const plan8 = MARKET.planDailySelection({
+    newItems: selectionItems('a', 8, 10, 1),
+    carriedItems: [],
+  });
+  assert.equal(plan8.selected.length, 5);
+  assert.equal(plan8.carry.count, 3);
+  assert.equal(plan8.carry.deferred, 0);
+  assert.equal(plan8.counts.carried, 3);
+  assert.equal(plan8.counts.deferred, 0);
+
+  const plan6 = MARKET.planDailySelection({
+    newItems: selectionItems('b', 6, 10, 1),
+    carriedItems: [],
+  });
+  assert.equal(plan6.selected.length, 5);
+  assert.equal(plan6.carry.count, 1);
+  assert.equal(plan6.carry.deferred, 0);
+
+  const plan5 = MARKET.planDailySelection({
+    newItems: selectionItems('c', 5, 10, 1),
+    carriedItems: [],
+  });
+  assert.equal(plan5.selected.length, 5);
+  assert.equal(plan5.carry.count, 0);
+  assert.equal(plan5.carry.deferred, 0);
+
+  const empty = MARKET.planDailySelection({ newItems: [], carriedItems: [] });
+  assert.deepEqual(empty.selected, []);
+  assert.deepEqual(empty.carry, {
+    count: 0,
+    items: [],
+    deferred: 0,
+    incoming: { merged: 0, selected: 0 },
+  });
+  assert.deepEqual(empty.counts, {
+    clearedBarCount: 0,
+    selected: 0,
+    carried: 0,
+    deferred: 0,
+    incomingMerged: 0,
+    incomingSelected: 0,
+  });
+});
+
+test('planDailySelection counts only selected carried items in incoming.selected (K2)', () => {
+  const carriedItems = selectionItems('c', 6, 20, 1);
+  const newItems = selectionItems('n', 5, 5, 8);
+  const plan = MARKET.planDailySelection({ newItems, carriedItems });
+  assert.equal(plan.selected.length, 5);
+  assert.ok(plan.selected.every((item) => item.id.startsWith('c-')), 'only the carried items are selected');
+  assert.deepEqual(plan.carry.incoming, { merged: 6, selected: 5 });
+  assert.equal(plan.counts.incomingMerged, 6);
+  assert.equal(plan.counts.incomingSelected, 5);
+  assert.equal(plan.carry.count, 5);
+  assert.equal(plan.carry.deferred, 1);
+  assert.deepEqual(plan.carry.items.map((item) => item.id), ['c-6', 'n-1', 'n-2', 'n-3', 'n-4']);
+  assert.deepEqual(plan.counts, {
+    clearedBarCount: 5,
+    selected: 5,
+    carried: 5,
+    deferred: 1,
+    incomingMerged: 6,
+    incomingSelected: 5,
+  });
+});
+
+test('unselected carried items roll forward into the next run and are consumed without silent drop (K2)', () => {
+  const run1 = MARKET.planDailySelection({
+    newItems: selectionItems('d1', 7, 7, 1),
+    carriedItems: [],
+  });
+  assert.deepEqual(run1.selected.map((item) => item.id), ['d1-1', 'd1-2', 'd1-3', 'd1-4', 'd1-5']);
+  assert.deepEqual(run1.carry.items.map((item) => item.id), ['d1-6', 'd1-7']);
+  assert.deepEqual(run1.carry.incoming, { merged: 0, selected: 0 });
+
+  const run2 = MARKET.planDailySelection({
+    newItems: [
+      selectionItem('d4-1', { sizeRatio: 10, publicationTime: '2026-12-04T09:00:00+08:00' }),
+      selectionItem('d4-2', { sizeRatio: 9, publicationTime: '2026-12-04T10:00:00+08:00' }),
+      selectionItem('d4-3', { sizeRatio: 8, publicationTime: '2026-12-04T11:00:00+08:00' }),
+      selectionItem('d4-4', { sizeRatio: 7, publicationTime: '2026-12-04T12:00:00+08:00' }),
+    ],
+    carriedItems: run1.carry.items,
+  });
+  assert.deepEqual(run2.selected.map((item) => item.id), ['d4-1', 'd4-2', 'd4-3', 'd4-4', 'd1-6']);
+  assert.deepEqual(run2.carry.items.map((item) => item.id), ['d1-7']);
+  assert.deepEqual(run2.carry.incoming, { merged: 2, selected: 1 });
+  assert.deepEqual(run2.counts, {
+    clearedBarCount: 4,
+    selected: 5,
+    carried: 1,
+    deferred: 0,
+    incomingMerged: 2,
+    incomingSelected: 1,
+  });
+
+  const run3 = MARKET.planDailySelection({
+    newItems: [],
+    carriedItems: run2.carry.items,
+  });
+  assert.deepEqual(run3.selected.map((item) => item.id), ['d1-7']);
+  assert.deepEqual(run3.carry.items, []);
+  assert.deepEqual(run3.carry.incoming, { merged: 1, selected: 1 });
+  assert.equal(run3.counts.carried, 0);
+  assert.equal(run3.counts.deferred, 0);
 });

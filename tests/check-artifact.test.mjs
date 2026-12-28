@@ -4287,3 +4287,104 @@ test('the daily gate requires canonical contract or roll-adjusted disclosure on 
     assert.match(result.stdout, /daily-tape-context \(gold:series\)/);
   }
 });
+
+test('the gate accepts a conforming incoming carry queue line and a rendered incoming artifact (K2)', () => {
+  const withIncoming = dailySample().replace(
+    'Cleared the bar: 6.',
+    'Cleared the bar: 6.\n\nIncoming carry queue: 3 item(s) merged into the ranking; 1 selected in this run.',
+  );
+  assertAccepted(runCheck(withIncoming), 'a daily with a consistent incoming carry line');
+
+  const rendered = renderArtifact({
+    cadence: 'daily',
+    date: DATE,
+    timeZone: 'Asia/Shanghai',
+    generatedAt: `${DATE} 20:00 (Asia/Shanghai)`,
+    marketSummary: tapeSummaryRows(),
+    clearedBarCount: 2,
+    items: [],
+    carry: {
+      count: 1,
+      items: ['a'],
+      deferred: 0,
+      incoming: { merged: 3, selected: 1 },
+    },
+    retries: [],
+    rehearsals: [],
+    claimsSettled: [],
+    claimInvitation: 'About one or two claims a week, chosen by the reader.',
+    corrections: null,
+  });
+  assertAccepted(runCheck(rendered.markdown), 'a rendered artifact with an incoming carry line passes');
+
+  const larger = renderArtifact({
+    cadence: 'daily',
+    date: DATE,
+    timeZone: 'Asia/Shanghai',
+    generatedAt: `${DATE} 20:00 (Asia/Shanghai)`,
+    marketSummary: tapeSummaryRows(),
+    clearedBarCount: 0,
+    items: [],
+    carry: {
+      count: 0,
+      items: [],
+      deferred: 0,
+      incoming: { merged: 6, selected: 2 },
+    },
+    retries: [],
+    rehearsals: [],
+    claimsSettled: [],
+    claimInvitation: 'About one or two claims a week, chosen by the reader.',
+    corrections: null,
+  });
+  assertAccepted(runCheck(larger.markdown), 'a merged count above five is not confused with the carry cap');
+  assertAccepted(runCheck(dailySample()), 'the incoming carry line stays optional');
+});
+
+test('the gate rejects malformed or contradictory incoming carry queue lines (K2)', () => {
+  const cases = [
+    [
+      'selected exceeds merged',
+      'Incoming carry queue: 2 item(s) merged into the ranking; 3 selected in this run.',
+    ],
+    [
+      'negative merged',
+      'Incoming carry queue: -1 item(s) merged into the ranking; 0 selected in this run.',
+    ],
+    [
+      'negative selected',
+      'Incoming carry queue: 1 item(s) merged into the ranking; -1 selected in this run.',
+    ],
+    ['missing selected clause', 'Incoming carry queue: 2 item(s) merged into the ranking.'],
+    [
+      'malformed item count',
+      'Incoming carry queue: 2 items merged into the ranking; 1 selected in this run.',
+    ],
+    [
+      'missing final period',
+      'Incoming carry queue: 2 item(s) merged into the ranking; 1 selected in this run',
+    ],
+    [
+      'extra clause',
+      'Incoming carry queue: 2 item(s) merged into the ranking; 1 selected in this run; deferred 3.',
+    ],
+    [
+      'non-numeric counts',
+      'Incoming carry queue: two item(s) merged into the ranking; one selected in this run.',
+    ],
+    [
+      'reversed fields',
+      'Incoming carry queue: 2 item(s) selected in this run; 1 merged into the ranking.',
+    ],
+    ['bare phrase', 'Incoming carry queue: unknown.'],
+  ];
+  for (const [label, line] of cases) {
+    const result = runCheck(`${dailySample()}\n\n${line}\n`);
+    assertRejected(result, label);
+    assert.match(result.stdout, /incoming-carry/i, `${label}: the failure names the incoming carry rule`);
+  }
+  const duplicate = `${dailySample()}\n\nIncoming carry queue: 2 item(s) merged into the ranking; 1 selected in this run.\nIncoming carry queue: 2 item(s) merged into the ranking; 1 selected in this run.\n`;
+  const duplicateResult = runCheck(duplicate);
+  assertRejected(duplicateResult, 'two incoming carry lines are contradictory');
+  assert.match(duplicateResult.stdout, /incoming-carry/i);
+});

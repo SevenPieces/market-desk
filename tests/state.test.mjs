@@ -13,7 +13,7 @@
  *       from the current working directory, so replacing the skill files finds
  *       the same records.
  *   openDesk({ recordsDir, env, homedir }) -> {
- *       recordsDir, paths: { records, archive, markers, lock, runState },
+ *       recordsDir, paths: { records, archive, markers, lock, runState, carryQueue },
  *       created }
  *     - creates the records root once and returns `created: false` on later
  *       opens; a second desk never creates a second archive. `runState` is the
@@ -49,6 +49,21 @@
  *       `gap_record` (state 'open', carrying `cadence` and `uncovered`) that a
  *       later `readRecords` returns. A run with no uncovered period records no
  *       gap.
+ *   readCarryQueue({ desk }) -> frozen { items, deferred, updatedAt }
+ *     - the persisted daily carry queue (K2, FR-11); a missing file is the
+ *       empty state `{ items: [], deferred: 0, updatedAt: null }`; a corrupt or
+ *       invalid queue is a StateCorruptionError naming `carry-queue.json`,
+ *       never silently reset.
+ *   writeCarryQueue({ desk, items, deferred = 0, now }) ->
+ *       frozen { items, count, deferred, updatedAt }
+ *     - validates at most five plain-object items and a non-negative integer
+ *       deferred count, writes `{ updatedAt, items, deferred }` atomically with
+ *       `updatedAt` in the declared zone, and refuses to reset a corrupt queue.
+ *   finishRun({ desk, run, period, carry }) -> completed result plus `carry`
+ *     - the optional `carry` is allowed only for the daily cadence (otherwise a
+ *       TypeError), is validated before any state write, and persists the carry
+ *       queue with `updatedAt` equal to the declared-zone period end on
+ *       completion; omitted `carry` leaves the queue unchanged.
  *   abortRun({ desk, run }) -> { aborted: true }
  *     - an interrupted run leaves the completion marker unmoved and earlier
  *       records intact; it only releases the lock, and only when the run owns it.
@@ -110,6 +125,7 @@ import { spawnSync } from 'node:child_process';
 
 import * as STATE from '../scripts/lib/state.mjs';
 import * as PRACTICE from '../scripts/lib/practice.mjs';
+import * as MARKET from '../scripts/lib/market.mjs';
 import { runPeriod } from '../scripts/lib/cadence.mjs';
 
 const NOW = '2026-12-09T12:00:00+08:00';
@@ -4375,4 +4391,511 @@ test('StateCorruptionError counts original path runs for CRLF and terminator pat
     'corrupt persisted state: /tmp/desk/completion-markers.json (short detail)',
     'standard short-detail message exact',
   );
+});
+
+function carryItem(id, overrides = {}) {
+  return {
+    id,
+    tier: 1,
+    sizeRatio: 1,
+    publicationTime: '2026-12-09T09:00:00+08:00',
+    ...overrides,
+  };
+}
+
+function readFileIfExists(file) {
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+}
+
+test('openDesk exposes the carry-queue path at the records root (K2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-path') });
+  assert.equal(
+    desk.paths.carryQueue,
+    path.join(desk.recordsDir, 'carry-queue.json'),
+    'carryQueue is carry-queue.json at the records root',
+  );
+  assert.ok(desk.paths.carryQueue.startsWith(desk.recordsDir), 'the carry queue lives inside the records directory');
+});
+
+test('a missing carry queue is the empty frozen state and write/read round-trips in the declared zone (K2)', (t) => {
+  assert.equal(typeof STATE.readCarryQueue, 'function', 'readCarryQueue is exported');
+  assert.equal(typeof STATE.writeCarryQueue, 'function', 'writeCarryQueue is exported');
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-round-trip') });
+
+  const empty = STATE.readCarryQueue({ desk });
+  assert.deepEqual(empty, { items: [], deferred: 0, updatedAt: null });
+  assert.ok(Object.isFrozen(empty), 'the empty state is frozen');
+  assert.ok(Object.isFrozen(empty.items), 'the empty items array is frozen');
+
+  const items = [carryItem('dev-carry-1'), carryItem('dev-carry-2', { sizeRatio: 1.5 })];
+  const written = STATE.writeCarryQueue({
+    desk,
+    items,
+    deferred: 2,
+    now: '2026-12-09T12:00:00+08:00',
+  });
+  assert.deepEqual(written, {
+    items,
+    count: 2,
+    deferred: 2,
+    updatedAt: '2026-12-09T12:00:00+08:00',
+  });
+  assert.ok(Object.isFrozen(written), 'the write summary is frozen');
+  assert.ok(Object.isFrozen(written.items), 'the write summary items are frozen');
+
+  const raw = JSON.parse(fs.readFileSync(desk.paths.carryQueue, 'utf8'));
+  assert.deepEqual(raw, {
+    updatedAt: '2026-12-09T12:00:00+08:00',
+    items,
+    deferred: 2,
+  });
+  assert.deepEqual(
+    fs.readdirSync(desk.recordsDir).filter((name) => name.includes('.tmp-')),
+    [],
+    'no temporary files remain after the atomic write',
+  );
+
+  const reopened = STATE.openDesk({ recordsDir: desk.recordsDir });
+  const read = STATE.readCarryQueue({ desk: reopened });
+  assert.deepEqual(read, {
+    items,
+    deferred: 2,
+    updatedAt: '2026-12-09T12:00:00+08:00',
+  });
+  assert.ok(Object.isFrozen(read), 'the read state is frozen');
+  assert.ok(Object.isFrozen(read.items), 'the read items are frozen');
+
+  const defaulted = STATE.writeCarryQueue({
+    desk,
+    items: [],
+    now: '2026-12-09T12:00:00Z',
+  });
+  assert.equal(defaulted.count, 0, 'deferred defaults to zero');
+  assert.equal(defaulted.deferred, 0);
+  assert.equal(
+    defaulted.updatedAt,
+    '2026-12-09T20:00:00.000+08:00',
+    'the updated timestamp is persisted in the declared +08:00 zone',
+  );
+});
+
+test('writeCarryQueue enforces the cap and validates inputs with bounded TypeErrors (K2)', (t) => {
+  assert.equal(typeof STATE.writeCarryQueue, 'function', 'writeCarryQueue is exported');
+  const CANARY = 'CANARY-SECRET-123';
+  const long = `${CANARY}${'A'.repeat(5000 - CANARY.length)}`;
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-validation') });
+  const validItem = carryItem('valid');
+
+  const valid = STATE.writeCarryQueue({ desk, items: [validItem], deferred: 1, now: NOW });
+  assert.equal(valid.count, 1);
+  const before = fs.readFileSync(desk.paths.carryQueue, 'utf8');
+
+  const sixItems = Array.from({ length: 6 }, (_, index) => carryItem(`six-${index}`));
+  const cases = [
+    ['invalid now', { items: [], now: 'not-a-timestamp' }],
+    ['missing now', { items: [] }],
+    ['items not array', { items: 'items', now: NOW }],
+    ['items null', { items: null, now: NOW }],
+    ['items too many', { items: sixItems, now: NOW }],
+    ['item null', { items: [null], now: NOW }],
+    ['item string', { items: ['item'], now: NOW }],
+    ['item array', { items: [[]], now: NOW }],
+    ['item date', { items: [new Date()], now: NOW }],
+    ['deferred negative', { items: [], deferred: -1, now: NOW }],
+    ['deferred fraction', { items: [], deferred: 1.5, now: NOW }],
+    ['deferred string', { items: [], deferred: '2', now: NOW }],
+    ['deferred non-finite', { items: [], deferred: Number.POSITIVE_INFINITY, now: NOW }],
+    ['deferred long hostile', { items: [], deferred: { toJSON: () => { throw new Error(long); } }, now: NOW }],
+  ];
+  for (const [label, args] of cases) {
+    assert.throws(
+      () => STATE.writeCarryQueue({ desk, ...args }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+        const message = String(error.message);
+        assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+        assert.ok(!message.includes(CANARY), `${label}: canary absent`);
+        return true;
+      },
+      label,
+    );
+    assert.equal(
+      fs.readFileSync(desk.paths.carryQueue, 'utf8'),
+      before,
+      `${label}: an invalid write leaves the persisted queue unchanged`,
+    );
+  }
+
+  assert.throws(
+    () => STATE.writeCarryQueue({ desk, items: [validItem], now: { toString: () => long } }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'hostile now throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `hostile now message bounded (${message.length})`);
+      assert.ok(!message.includes(CANARY), 'hostile now canary absent');
+      return true;
+    },
+  );
+});
+
+test('readCarryQueue reports a corrupt or invalid queue naming the file and never resets it (K2)', (t) => {
+  assert.equal(typeof STATE.readCarryQueue, 'function', 'readCarryQueue is exported');
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-corrupt') });
+  const file = desk.paths.carryQueue;
+
+  const invalidPayloads = [
+    ['not JSON', '{not json'],
+    ['array', '[]'],
+    ['null', 'null'],
+    ['string', '"queue"'],
+    ['number', '42'],
+    ['items missing', JSON.stringify({ deferred: 0, updatedAt: null })],
+    ['items object', JSON.stringify({ items: {}, deferred: 0, updatedAt: null })],
+    [
+      'items too many',
+      JSON.stringify({
+        items: Array.from({ length: 6 }, (_, index) => carryItem(`i-${index}`)),
+        deferred: 0,
+        updatedAt: null,
+      }),
+    ],
+    ['item string', JSON.stringify({ items: ['x'], deferred: 0, updatedAt: null })],
+    ['item null', JSON.stringify({ items: [null], deferred: 0, updatedAt: null })],
+    ['deferred missing', JSON.stringify({ items: [], updatedAt: null })],
+    ['deferred negative', JSON.stringify({ items: [], deferred: -1, updatedAt: null })],
+    ['deferred fraction', JSON.stringify({ items: [], deferred: 1.5, updatedAt: null })],
+    ['deferred string', JSON.stringify({ items: [], deferred: '2', updatedAt: null })],
+    ['updatedAt missing', JSON.stringify({ items: [], deferred: 0 })],
+    ['updatedAt invalid', JSON.stringify({ items: [], deferred: 0, updatedAt: 'not-a-timestamp' })],
+    ['updatedAt number', JSON.stringify({ items: [], deferred: 0, updatedAt: 123 })],
+  ];
+  for (const [label, payload] of invalidPayloads) {
+    fs.writeFileSync(file, payload, 'utf8');
+    assert.throws(
+      () => STATE.readCarryQueue({ desk }),
+      (error) => {
+        assert.ok(error instanceof STATE.StateCorruptionError, `${label}: StateCorruptionError`);
+        assert.match(String(error.message), /carry-queue\.json/i, `${label}: names the file`);
+        return true;
+      },
+      label,
+    );
+    assert.equal(fs.readFileSync(file, 'utf8'), payload, `${label}: the corrupt file is not reset`);
+  }
+
+  const validItems = Array.from({ length: 5 }, (_, index) => carryItem(`ok-${index}`));
+  fs.writeFileSync(
+    file,
+    `${JSON.stringify({ items: validItems, deferred: 4, updatedAt: '2026-12-09T12:00:00+08:00' })}\n`,
+    'utf8',
+  );
+  assert.deepEqual(STATE.readCarryQueue({ desk }), {
+    items: validItems,
+    deferred: 4,
+    updatedAt: '2026-12-09T12:00:00+08:00',
+  });
+  fs.writeFileSync(
+    file,
+    `${JSON.stringify({ items: [], deferred: 0, updatedAt: null })}\n`,
+    'utf8',
+  );
+  assert.deepEqual(STATE.readCarryQueue({ desk }), { items: [], deferred: 0, updatedAt: null });
+});
+
+test('writeCarryQueue refuses to silently reset a corrupt queue file (K2)', (t) => {
+  assert.equal(typeof STATE.writeCarryQueue, 'function', 'writeCarryQueue is exported');
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-write-corrupt') });
+  fs.writeFileSync(desk.paths.carryQueue, '{not json', 'utf8');
+  assert.throws(
+    () => STATE.writeCarryQueue({ desk, items: [carryItem('new')], deferred: 0, now: NOW }),
+    (error) => {
+      assert.ok(error instanceof STATE.StateCorruptionError, 'writing over corrupt state is refused');
+      assert.match(String(error.message), /carry-queue\.json/i, 'the error names the file');
+      return true;
+    },
+  );
+  assert.equal(fs.readFileSync(desk.paths.carryQueue, 'utf8'), '{not json', 'the corrupt queue is left intact');
+});
+
+test('finishRun persists the daily carry queue on completion and returns the frozen summary (K2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-finish') });
+  const run = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: NOW });
+  const items = [carryItem('carry-a'), carryItem('carry-b')];
+  const periodEnd = '2026-12-09T20:00:00+08:00';
+  const done = STATE.finishRun({
+    desk,
+    run: run.run,
+    period: { end: periodEnd, uncovered: null },
+    carry: { items, deferred: 3 },
+  });
+  assert.equal(done.completed, true);
+  assert.equal(done.marker, periodEnd);
+  assert.deepEqual(done.carry, {
+    items,
+    count: 2,
+    deferred: 3,
+    updatedAt: periodEnd,
+  });
+  assert.ok(Object.isFrozen(done.carry), 'the returned carry summary is frozen');
+  assert.deepEqual(STATE.readCarryQueue({ desk }), {
+    items,
+    deferred: 3,
+    updatedAt: periodEnd,
+  });
+  assert.equal(STATE.readCompletionMarkers({ desk }).daily, periodEnd);
+  assert.equal(fs.existsSync(desk.paths.lock), false, 'completion releases the lock');
+
+  // A period end in Z persists its declared-zone equivalent.
+  const run2 = STATE.beginRun({
+    desk,
+    cadence: 'daily',
+    owner: 'reader',
+    now: '2026-12-10T12:00:00+08:00',
+  });
+  const done2 = STATE.finishRun({
+    desk,
+    run: run2.run,
+    period: { end: '2026-12-10T12:00:00Z', uncovered: null },
+    carry: { items: [carryItem('carry-c')], deferred: 0 },
+  });
+  assert.equal(done2.carry.updatedAt, '2026-12-10T20:00:00.000+08:00');
+  assert.equal(STATE.readCarryQueue({ desk }).updatedAt, '2026-12-10T20:00:00.000+08:00');
+});
+
+test('finishRun without carry leaves the carry queue file unchanged (K2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-untouched') });
+  const run1 = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: NOW });
+  STATE.finishRun({
+    desk,
+    run: run1.run,
+    period: { end: NOW, uncovered: null },
+    carry: { items: [carryItem('kept')], deferred: 1 },
+  });
+  const before = fs.readFileSync(desk.paths.carryQueue, 'utf8');
+
+  const run2 = STATE.beginRun({
+    desk,
+    cadence: 'daily',
+    owner: 'reader',
+    now: '2026-12-10T12:00:00+08:00',
+  });
+  const done = STATE.finishRun({
+    desk,
+    run: run2.run,
+    period: { end: '2026-12-10T12:00:00+08:00', uncovered: null },
+  });
+  assert.equal(done.completed, true);
+  assert.equal('carry' in done, false, 'no carry summary is returned when carry is omitted');
+  assert.equal(fs.readFileSync(desk.paths.carryQueue, 'utf8'), before, 'the persisted queue is untouched');
+
+  const run3 = STATE.beginRun({
+    desk,
+    cadence: 'weekly',
+    owner: 'reader',
+    now: '2026-12-11T12:00:00+08:00',
+  });
+  const weekly = STATE.finishRun({
+    desk,
+    run: run3.run,
+    period: { end: '2026-12-11T12:00:00+08:00', uncovered: null },
+  });
+  assert.equal(weekly.completed, true);
+  assert.equal(fs.readFileSync(desk.paths.carryQueue, 'utf8'), before, 'a non-daily run leaves the queue untouched');
+
+  // A desk with no carry queue file creates none when carry is omitted.
+  const fresh = STATE.openDesk({ recordsDir: path.join(root, 'carry-untouched-fresh') });
+  const freshRun = STATE.beginRun({ desk: fresh, cadence: 'daily', owner: 'reader', now: NOW });
+  STATE.finishRun({ desk: fresh, run: freshRun.run, period: { end: NOW, uncovered: null } });
+  assert.equal(fs.existsSync(fresh.paths.carryQueue), false, 'no carry queue file is created without carry');
+});
+
+test('finishRun refuses carry for a non-daily cadence before any state write (K2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-non-daily') });
+  const weeklyRun = STATE.beginRun({ desk, cadence: 'weekly', owner: 'reader', now: NOW });
+  const markersBefore = readFileIfExists(desk.paths.markers);
+  const recordsBefore = STATE.readRecords({ desk }).length;
+  assert.throws(
+    () =>
+      STATE.finishRun({
+        desk,
+        run: weeklyRun.run,
+        period: { end: NOW, uncovered: null },
+        carry: { items: [], deferred: 0 },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'weekly carry is a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.match(message, /daily/i, 'the message names the daily cadence');
+      return true;
+    },
+  );
+  assert.equal(readFileIfExists(desk.paths.markers), markersBefore, 'markers are unchanged');
+  assert.equal(STATE.readRecords({ desk }).length, recordsBefore, 'no record is written');
+  assert.equal(fs.existsSync(desk.paths.carryQueue), false, 'no carry file is created');
+  assert.equal(fs.existsSync(desk.paths.lock), true, 'the run lock is still held');
+  STATE.abortRun({ desk, run: weeklyRun.run });
+});
+
+test('finishRun validates the carry shape before any state write (K2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-invalid-finish') });
+  const run = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: NOW });
+  const markersBefore = readFileIfExists(desk.paths.markers);
+  const recordsBefore = STATE.readRecords({ desk }).length;
+  const cases = [
+    ['carry string', 'carry'],
+    ['carry array', []],
+    ['items missing', { deferred: 0 }],
+    ['items not array', { items: 'items', deferred: 0 }],
+    ['items too many', { items: Array.from({ length: 6 }, (_, i) => carryItem(`c-${i}`)), deferred: 0 }],
+    ['item non-object', { items: ['item'], deferred: 0 }],
+    ['deferred missing', { items: [] }],
+    ['deferred negative', { items: [], deferred: -1 }],
+    ['deferred fraction', { items: [], deferred: 0.5 }],
+    ['deferred string', { items: [], deferred: '0' }],
+  ];
+  for (const [label, carry] of cases) {
+    assert.throws(
+      () =>
+        STATE.finishRun({
+          desk,
+          run: run.run,
+          period: { end: NOW, uncovered: null },
+          carry,
+        }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: TypeError`);
+        const message = String(error.message);
+        assert.ok(message.length <= 300, `${label}: bounded (${message.length})`);
+        return true;
+      },
+      label,
+    );
+    assert.equal(readFileIfExists(desk.paths.markers), markersBefore, `${label}: markers unchanged`);
+    assert.equal(STATE.readRecords({ desk }).length, recordsBefore, `${label}: records unchanged`);
+    assert.equal(fs.existsSync(desk.paths.carryQueue), false, `${label}: no carry file written`);
+  }
+  const done = STATE.finishRun({
+    desk,
+    run: run.run,
+    period: { end: NOW, uncovered: null },
+    carry: { items: [carryItem('valid')], deferred: 0 },
+  });
+  assert.equal(done.completed, true, 'a valid carry completes the run');
+  const persisted = STATE.readCarryQueue({ desk });
+  assert.equal(persisted.items.length, 1, 'the valid carry queue is persisted');
+  assert.equal(persisted.deferred, 0);
+});
+
+test('finishRun reports a corrupt carry queue instead of resetting it (K2)', (t) => {
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-finish-corrupt') });
+  fs.writeFileSync(desk.paths.carryQueue, '{not json', 'utf8');
+  const run = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: NOW });
+  const markersBefore = readFileIfExists(desk.paths.markers);
+  assert.throws(
+    () =>
+      STATE.finishRun({
+        desk,
+        run: run.run,
+        period: { end: NOW, uncovered: null },
+        carry: { items: [carryItem('new')], deferred: 0 },
+      }),
+    (error) => {
+      assert.ok(error instanceof STATE.StateCorruptionError, 'corrupt carry state is surfaced');
+      assert.match(String(error.message), /carry-queue\.json/i, 'the error names the file');
+      return true;
+    },
+  );
+  assert.equal(fs.readFileSync(desk.paths.carryQueue, 'utf8'), '{not json', 'the corrupt queue is left intact');
+  assert.equal(readFileIfExists(desk.paths.markers), markersBefore, 'the completion marker is unmoved');
+  STATE.abortRun({ desk, run: run.run });
+});
+
+test('a persisted daily carry queue survives a gap and its items are consumed, not dropped (K2)', (t) => {
+  assert.equal(typeof STATE.readCarryQueue, 'function', 'readCarryQueue is exported');
+  assert.equal(typeof STATE.writeCarryQueue, 'function', 'writeCarryQueue is exported');
+  assert.equal(typeof MARKET.planDailySelection, 'function', 'planDailySelection is exported');
+  const root = tempRoot(t);
+  const desk = STATE.openDesk({ recordsDir: path.join(root, 'carry-gap') });
+  const items = (prefix, count, startRatio, startHour) =>
+    Array.from({ length: count }, (_, index) =>
+      carryItem(`${prefix}-${index + 1}`, {
+        sizeRatio: startRatio - index,
+        publicationTime: `2026-12-${String(startHour).padStart(2, '0')}T09:00:00+08:00`,
+      }),
+    );
+
+  // Day 1: seven qualifying items -> five selected, two carried.
+  const day1 = MARKET.planDailySelection({
+    newItems: items('d1', 7, 7, 1),
+    carriedItems: [],
+  });
+  assert.deepEqual(day1.carry.items.map((item) => item.id), ['d1-6', 'd1-7']);
+  const run1 = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: '2026-12-01T12:00:00+08:00' });
+  const done1 = STATE.finishRun({
+    desk,
+    run: run1.run,
+    period: { end: '2026-12-01T12:00:00+08:00', uncovered: null },
+    carry: { items: day1.carry.items, deferred: day1.carry.deferred },
+  });
+  assert.equal(done1.carry.count, 2);
+  assert.equal(done1.carry.updatedAt, '2026-12-01T12:00:00+08:00');
+  assert.deepEqual(STATE.readCarryQueue({ desk }).items.map((item) => item.id), ['d1-6', 'd1-7']);
+
+  // Day 4, after a gap: the persisted queue joins new items; one item is consumed and one rolls over.
+  const persisted1 = STATE.readCarryQueue({ desk });
+  const day4 = MARKET.planDailySelection({
+    newItems: items('d4', 4, 10, 4),
+    carriedItems: persisted1.items,
+  });
+  assert.deepEqual(day4.selected.map((item) => item.id), ['d4-1', 'd4-2', 'd4-3', 'd4-4', 'd1-6']);
+  assert.deepEqual(day4.carry.items.map((item) => item.id), ['d1-7']);
+  assert.deepEqual(day4.carry.incoming, { merged: 2, selected: 1 });
+  const run4 = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: '2026-12-04T12:00:00+08:00' });
+  STATE.finishRun({
+    desk,
+    run: run4.run,
+    period: { end: '2026-12-04T12:00:00+08:00', uncovered: null },
+    carry: { items: day4.carry.items, deferred: day4.carry.deferred },
+  });
+  assert.deepEqual(STATE.readCarryQueue({ desk }).items.map((item) => item.id), ['d1-7']);
+
+  // Day 7, after another gap: the remaining carried item is outranked but still carried, not dropped.
+  const persisted2 = STATE.readCarryQueue({ desk });
+  assert.deepEqual(persisted2.items.map((item) => item.id), ['d1-7']);
+  const day7 = MARKET.planDailySelection({
+    newItems: items('d7', 9, 30, 7),
+    carriedItems: persisted2.items,
+  });
+  assert.equal(day7.selected.length, 5);
+  assert.ok(
+    day7.carry.items.some((item) => item.id === 'd1-7'),
+    'the carried item remains in the outgoing queue until consumed',
+  );
+  assert.equal(day7.carry.incoming.selected, 0);
+  const run7 = STATE.beginRun({ desk, cadence: 'daily', owner: 'reader', now: '2026-12-07T12:00:00+08:00' });
+  STATE.finishRun({
+    desk,
+    run: run7.run,
+    period: { end: '2026-12-07T12:00:00+08:00', uncovered: null },
+    carry: { items: day7.carry.items, deferred: day7.carry.deferred },
+  });
+  const persisted3 = STATE.readCarryQueue({ desk });
+  assert.ok(persisted3.items.some((item) => item.id === 'd1-7'), 'the item persisted across the gap');
+
+  // Day 10: a quiet day for new items consumes the carried item from the persisted queue.
+  const day10 = MARKET.planDailySelection({ newItems: [], carriedItems: persisted3.items });
+  assert.ok(day10.selected.some((item) => item.id === 'd1-7'), 'the carried item is finally consumed');
+  assert.equal(day10.carry.incoming.merged, persisted3.items.length);
+  assert.equal(day10.carry.incoming.selected, persisted3.items.length);
 });

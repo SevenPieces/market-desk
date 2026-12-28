@@ -202,3 +202,39 @@ test('records-schema.md states legacy queued retries for unadmitted concepts sta
   assert.match(text, /retryNote/, 'names the daily artifact optional retryNote');
   assert.match(text, /Retry\s+filter:/i, 'states the retryNote renders as a Retry filter line');
 });
+
+test('records-schema.md documents the persisted daily carry queue file, integrity and durability (K2)', () => {
+  const schema = readSchema();
+  const text = schema.replace(/[*_`]/g, '').replace(/\s+/g, ' ');
+  assert.match(schema, /carry-queue\.json/, 'names the carry-queue.json state file');
+  assert.match(text, /readCarryQueue/, 'names the readCarryQueue state read');
+  assert.match(text, /writeCarryQueue/, 'names the writeCarryQueue state write');
+  assert.match(text, /finishRun/, 'names the finishRun carry persistence');
+  assert.match(text, /planDailySelection/, 'names the daily selection merge helper');
+  assert.match(
+    text,
+    /replaced\s+atomically\s+when\s+a\s+daily\s+run\s+completes\s+with\s+carry/i,
+    'states the queue is replaced atomically when a daily run completes with carry',
+  );
+  assert.match(
+    text,
+    /corrupt\s+queue\s+is\s+reported,?\s+never\s+reset/i,
+    'states a corrupt queue is reported, never reset',
+  );
+  assert.match(
+    text,
+    /interrupted(?:\s+or\s+non-completing)?\s+run\s+leaves\s+the\s+prior\s+queue\s+intact/i,
+    'states an interrupted or non-completing run leaves the prior queue intact',
+  );
+  assert.match(text, /carried:\s*true/i, 'names legacy carried: true item records');
+  assert.match(
+    text,
+    /never\s+edited\s+or\s+deleted/i,
+    'states legacy carried item records are never edited or deleted',
+  );
+  assert.match(
+    text,
+    /persisted\s+queue\s+is\s+the\s+incoming[- ]carry\s+source/i,
+    'states the persisted queue is the incoming-carry source',
+  );
+});

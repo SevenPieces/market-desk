@@ -189,14 +189,15 @@ function timeOf(value, label) {
 }
 
 function scopeOf(item) {
-  return ISSUING_SCOPES.indexOf(item.issuingScope);
+  return ISSUING_SCOPES.indexOf(readField(item, 'issuingScope', 'item'));
 }
 
 function tierOf(item) {
-  if (item.tier === TIERS.market || item.tier === TIERS.rule || item.tier === TIERS.explainer) {
-    return item.tier;
+  const tier = readField(item, 'tier', 'item');
+  if (tier === TIERS.market || tier === TIERS.rule || tier === TIERS.explainer) {
+    return tier;
   }
-  throw new TypeError(`an item carries one of the three tiers, saw ${boundedValue(item.tier)}`);
+  throw new TypeError(`an item carries one of the three tiers, saw ${boundedValue(tier)}`);
 }
 
 function compareItems(a, b) {
@@ -204,14 +205,19 @@ function compareItems(a, b) {
   const tierB = tierOf(b);
   if (tierA !== tierB) return tierA - tierB;
   if (tierA === TIERS.market) {
-    const difference = (b.sizeRatio ?? 0) - (a.sizeRatio ?? 0);
+    const ratioA = readField(a, 'sizeRatio', 'item') ?? 0;
+    const ratioB = readField(b, 'sizeRatio', 'item') ?? 0;
+    const difference = ratioB - ratioA;
     if (difference !== 0) return difference;
   }
   if (tierA === TIERS.rule) {
     const difference = scopeOf(a) - scopeOf(b);
     if (difference !== 0) return difference;
   }
-  return timeOf(a.publicationTime, 'publication') - timeOf(b.publicationTime, 'publication');
+  return (
+    timeOf(readField(a, 'publicationTime', 'item'), 'publication') -
+    timeOf(readField(b, 'publicationTime', 'item'), 'publication')
+  );
 }
 
 /**
@@ -229,6 +235,55 @@ export function rankItems(items) {
     }
   }
   return Object.freeze([...items].sort(compareItems));
+}
+
+/**
+ * Plan one daily selection from newly qualifying items and the persisted
+ * incoming carry queue (K2, FR-11). Both pools are merged, ranked with the
+ * same significance ordering as rankItems, selected up to five, and the next
+ * five form the outgoing carry queue with any remainder counted as deferred
+ * overflow. `carry.incoming.merged` is the incoming queue size and
+ * `carry.incoming.selected` counts the selected items that came from it. The
+ * input arrays and their items are not mutated; the result is frozen.
+ */
+export function planDailySelection(input) {
+  if (input === null || typeof input !== 'object') {
+    throw new TypeError('planDailySelection requires an options object');
+  }
+  const newItems = readField(input, 'newItems', 'planDailySelection');
+  const carriedItems = readField(input, 'carriedItems', 'planDailySelection');
+  if (!Array.isArray(newItems)) {
+    throw new TypeError('planDailySelection requires an array of newItems');
+  }
+  if (!Array.isArray(carriedItems)) {
+    throw new TypeError('planDailySelection requires an array of carriedItems');
+  }
+  const carriedSet = new Set(carriedItems);
+  const ranked = rankItems([...newItems, ...carriedItems]);
+  const selectedItems = ranked.slice(0, 5);
+  const remaining = ranked.slice(5);
+  const carryItems = remaining.slice(0, 5);
+  const deferred = Math.max(0, remaining.length - 5);
+  let incomingSelected = 0;
+  for (const item of selectedItems) {
+    if (carriedSet.has(item)) incomingSelected += 1;
+  }
+  const selected = Object.freeze([...selectedItems]);
+  const carry = Object.freeze({
+    count: carryItems.length,
+    items: Object.freeze([...carryItems]),
+    deferred,
+    incoming: Object.freeze({ merged: carriedItems.length, selected: incomingSelected }),
+  });
+  const counts = Object.freeze({
+    clearedBarCount: newItems.length,
+    selected: selected.length,
+    carried: carryItems.length,
+    deferred,
+    incomingMerged: carriedItems.length,
+    incomingSelected,
+  });
+  return Object.freeze({ selected, carry, counts });
 }
 
 /**

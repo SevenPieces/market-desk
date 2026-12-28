@@ -1486,10 +1486,34 @@ function checkDailyStructure(lines, cadence, sections) {
     }
   }
 
-  const text = lines.join('\n');
+  // Validate the optional incoming carry queue line (K2): the shipped sentence
+  // form only, non-negative integer counts, selected <= merged, and at most
+  // one incoming summary (two contradictory summaries are refused).
+  const incomingCarryLine = (line) => /Incoming\s+carry\s+queue/i.test(line);
+  const incomingCarryLines = lines.filter(incomingCarryLine);
+  if (incomingCarryLines.length > 1) {
+    problems.push('incoming-carry-duplicate');
+  }
+  const incomingCarryPattern =
+    /^Incoming carry queue: (\d+) item\(s\) merged into the ranking; (\d+) selected in this run\.$/i;
+  for (const line of incomingCarryLines) {
+    const match = incomingCarryPattern.exec(line.trim());
+    if (match === null) {
+      problems.push('incoming-carry-format');
+      continue;
+    }
+    const merged = Number(match[1]);
+    const selected = Number(match[2]);
+    if (selected > merged) {
+      problems.push('incoming-carry-selected-exceeds-merged');
+    }
+  }
+  // The incoming sentence is not the outgoing carry sentence: exclude it from
+  // the carry cap and overflow checks below.
+  const carryText = lines.filter((line) => !incomingCarryLine(line)).join('\n');
   // Read the carry count from the shipped sentence form or any plain phrasing
   // that states the queue size ("the carry queue holds 7 items").
-  for (const carry of text.matchAll(/carry\s+queue[^\n.]{0,80}?(\d+)\s+items?/gi)) {
+  for (const carry of carryText.matchAll(/carry\s+queue[^\n.]{0,80}?(\d+)\s+items?/gi)) {
     if (Number(carry[1]) > 5) {
       problems.push(`carry-queue-over-cap (${carry[1]})`);
       break;
@@ -1499,6 +1523,7 @@ function checkDailyStructure(lines, cadence, sections) {
   // cap of five: a deferred claim needs the queue at its cap, and "nothing was
   // deferred" cannot be paired with deferred wording (F3).
   for (const line of lines) {
+    if (incomingCarryLine(line)) continue;
     if (!/Carry queue:/i.test(line)) continue;
     const countMatch = /Carry queue:\s*(\d+)/i.exec(line);
     const count = countMatch === null ? null : Number(countMatch[1]);
@@ -1528,7 +1553,9 @@ function checkDailyStructure(lines, cadence, sections) {
     }
   }
   // Also cap the listed carry items, whatever the sentence says.
-  const carryIndex = lines.findIndex((line) => /Carry queue:/i.test(line));
+  const carryIndex = lines.findIndex(
+    (line) => /Carry queue:/i.test(line) && !incomingCarryLine(line),
+  );
   if (carryIndex >= 0) {
     let items = 0;
     for (let index = carryIndex + 1; index < lines.length; index += 1) {

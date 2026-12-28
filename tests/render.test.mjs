@@ -15,7 +15,8 @@
  *         marketSummary: tapeRow results in the 9.8 summary order,
  *         clearedBarCount: number,
  *         items: createItem results (at most five),
- *         carry: { count: number, items: string[] } | null,
+ *         carry: { count: number, items: string[], deferred?: number,
+ *                  incoming?: { merged: number, selected: number } } | null,
  *         retries: string[], rehearsals: string[],
  *         claimsSettled: string[], claimInvitation: string,
  *         corrections: string[] | null,
@@ -2588,6 +2589,154 @@ test('daily carry.count validation bounds long or hostile values and keeps the c
       return true;
     },
   );
+});
+
+test('the optional incoming carry line renders in Market summary Markdown and HTML (K2)', () => {
+  const artifact = makeArtifact({
+    carry: {
+      count: 2,
+      items: ['dev-3', 'dev-4'],
+      deferred: 0,
+      incoming: { merged: 3, selected: 1 },
+    },
+  });
+  const rendered = renderArtifact(artifact);
+  const lines = rendered.markdown.split('\n');
+  const marketStart = lines.findIndex((line) => /^## Market summary$/.test(line));
+  const marketEnd = lines.findIndex((line) => /^## Selected items$/.test(line));
+  assert.ok(marketStart >= 0 && marketEnd > marketStart, 'the Market summary section is present');
+  const marketLines = lines.slice(marketStart, marketEnd);
+  const incomingLine = marketLines.find((line) => /^Incoming carry queue:/.test(line));
+  assert.equal(
+    incomingLine,
+    'Incoming carry queue: 3 item(s) merged into the ranking; 1 selected in this run.',
+    'the incoming line states the shipped sentence inside Market summary',
+  );
+  const carryLine = marketLines.find((line) => /^Carry queue:/.test(line));
+  assert.equal(
+    carryLine,
+    'Carry queue: 2 item(s) carried from this run (cap five); nothing was deferred.',
+    'the existing carry sentence is unchanged',
+  );
+
+  const htmlStart = rendered.html.indexOf('<h2>Market summary</h2>');
+  const htmlEnd = rendered.html.indexOf('<h2>Selected items</h2>');
+  assert.ok(htmlStart >= 0 && htmlEnd > htmlStart, 'the HTML Market summary section is present');
+  const htmlMarket = rendered.html.slice(htmlStart, htmlEnd);
+  assert.ok(
+    htmlMarket.includes('Incoming carry queue: 3 item(s) merged into the ranking; 1 selected in this run.'),
+    'HTML renders the shipped incoming carry sentence inside Market summary',
+  );
+  assert.ok(htmlMarket.includes('Carry queue:'), 'the existing HTML carry sentence is unchanged');
+  assert.equal(dailyGateAccepts(rendered.markdown), true, 'the rendered incoming line passes the gate');
+});
+
+test('no incoming carry line renders when the incoming queue is absent (K2)', () => {
+  for (const carry of [
+    { count: 0, items: [], deferred: 0 },
+    { count: 0, items: [], deferred: 0, incoming: null },
+  ]) {
+    const rendered = renderArtifact(makeArtifact({ carry }));
+    assert.doesNotMatch(rendered.markdown, /Incoming carry queue/i);
+    assert.doesNotMatch(rendered.html, /Incoming carry queue/i);
+  }
+  const withoutCarry = makeArtifact();
+  delete withoutCarry.carry;
+  const rendered = renderArtifact(withoutCarry);
+  assert.doesNotMatch(rendered.markdown, /Incoming carry queue/i);
+  assert.doesNotMatch(rendered.html, /Incoming carry queue/i);
+});
+
+test('the renderer validates the incoming carry counts and bounds hostile values (K2)', () => {
+  const CANARY = 'CANARY-SECRET-123';
+  const long = `${CANARY}${'A'.repeat(5000 - CANARY.length)}`;
+  const base = makeArtifact();
+  const withIncoming = (incoming) => ({
+    ...base,
+    carry: { count: 0, items: [], deferred: 0, incoming },
+  });
+  for (const [label, incoming] of [
+    ['missing merged', { selected: 0 }],
+    ['missing selected', { merged: 1 }],
+    ['merged negative', { merged: -1, selected: 0 }],
+    ['selected negative', { merged: 1, selected: -1 }],
+    ['merged non-integer', { merged: 1.5, selected: 1 }],
+    ['selected non-integer', { merged: 2, selected: 0.5 }],
+    ['merged string', { merged: '2', selected: 1 }],
+    ['selected string', { merged: 2, selected: '1' }],
+    ['selected exceeds merged', { merged: 1, selected: 2 }],
+    ['array incoming', [1, 2]],
+    ['string incoming', 'incoming'],
+    ['number incoming', 3],
+  ]) {
+    assert.throws(
+      () => renderArtifact(withIncoming(incoming)),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws TypeError`);
+        const message = String(error.message);
+        assert.ok(message.length <= 300, `${label}: message bounded (${message.length})`);
+        assert.ok(!message.includes(CANARY), `${label}: canary absent`);
+        return true;
+      },
+      label,
+    );
+  }
+  const hostile = { toString: () => long, toJSON: () => { throw new Error(long); } };
+  assert.throws(
+    () => renderArtifact(withIncoming({ merged: hostile, selected: 0 })),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a hostile merged value throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(CANARY), 'canary absent');
+      return true;
+    },
+  );
+  const throwing = {};
+  Object.defineProperty(throwing, 'merged', {
+    enumerable: true,
+    get() {
+      throw new Error(long);
+    },
+  });
+  assert.throws(
+    () => renderArtifact(withIncoming(throwing)),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a throwing getter throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(CANARY), 'canary absent');
+      return true;
+    },
+  );
+  const hostileCarry = {};
+  Object.defineProperty(hostileCarry, 'count', { enumerable: true, get() { return 0; } });
+  Object.defineProperty(hostileCarry, 'items', { enumerable: true, get() { return []; } });
+  Object.defineProperty(hostileCarry, 'deferred', { enumerable: true, get() { return 0; } });
+  Object.defineProperty(hostileCarry, 'incoming', {
+    enumerable: true,
+    get() {
+      throw new Error(long);
+    },
+  });
+  assert.throws(
+    () => renderArtifact({ ...base, carry: hostileCarry }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a hostile incoming getter throws a TypeError');
+      const message = String(error.message);
+      assert.ok(message.length <= 300, `message bounded (${message.length})`);
+      assert.ok(!message.includes(CANARY), 'canary absent');
+      return true;
+    },
+  );
+
+  const accepted = renderArtifact(withIncoming({ merged: 6, selected: 6 }));
+  assert.match(
+    accepted.markdown,
+    /Incoming carry queue: 6 item\(s\) merged into the ranking; 6 selected in this run\./,
+    'a larger merged count renders the shipped sentence',
+  );
+  assert.equal(dailyGateAccepts(accepted.markdown), true, 'the gate accepts the rendered merged count');
 });
 
 const renderSeriesFor = (instrument) => `Example Market Data ${instrument} daily closes`;

@@ -219,6 +219,7 @@ export function openDesk({ recordsDir, env = process.env, homedir = os.homedir()
     markers: path.join(root, 'completion-markers.json'),
     lock: path.join(root, 'run.lock'),
     runState: path.join(root, 'run-state.json'),
+    carryQueue: path.join(root, 'carry-queue.json'),
   };
 
   fs.mkdirSync(paths.records, { recursive: true });
@@ -267,6 +268,147 @@ function writeJsonAtomic(file, value) {
   }
   fs.writeFileSync(temp, `${serialized}\n`, 'utf8');
   fs.renameSync(temp, file);
+}
+
+/** The daily carry queue is capped at five items per run (FR-11). */
+const CARRY_QUEUE_CAP = 5;
+
+/** A missing carry-queue file is the documented empty state. */
+const CARRY_QUEUE_MISSING = Symbol('carry-queue-missing');
+
+function carryQueuePath(desk, where) {
+  if (desk === null || typeof desk !== 'object') {
+    throw new TypeError(`${where}: invalid desk`);
+  }
+  let file;
+  try {
+    file = desk.paths?.carryQueue;
+  } catch {
+    throw new TypeError(`${where}: invalid desk`);
+  }
+  if (typeof file !== 'string' || file.length === 0) {
+    throw new TypeError(`${where}: invalid desk`);
+  }
+  return file;
+}
+
+function emptyCarryQueueState() {
+  return Object.freeze({ items: Object.freeze([]), deferred: 0, updatedAt: null });
+}
+
+/** Validate the persisted carry-queue shape; any violation names the file. */
+function validateCarryQueueShape(file, stored) {
+  if (!isPlainObject(stored)) {
+    throw new StateCorruptionError(file, 'carry queue is not a JSON object');
+  }
+  let items;
+  let deferred;
+  let updatedAt;
+  try {
+    items = stored.items;
+    deferred = stored.deferred;
+    updatedAt = stored.updatedAt;
+  } catch {
+    throw new StateCorruptionError(file, 'carry queue fields are unreadable');
+  }
+  if (!Array.isArray(items) || items.length > CARRY_QUEUE_CAP) {
+    throw new StateCorruptionError(file, 'invalid carry queue items');
+  }
+  for (let index = 0; index < items.length; index += 1) {
+    let item;
+    try {
+      item = items[index];
+    } catch {
+      throw new StateCorruptionError(file, `invalid carry queue item ${index}`);
+    }
+    if (!isPlainObject(item)) {
+      throw new StateCorruptionError(file, `invalid carry queue item ${index}`);
+    }
+  }
+  if (!Number.isInteger(deferred) || deferred < 0) {
+    throw new StateCorruptionError(file, 'invalid carry queue deferred count');
+  }
+  if (updatedAt !== null && !isTimestamp(updatedAt)) {
+    throw new StateCorruptionError(file, 'invalid carry queue updatedAt');
+  }
+  return { items, deferred, updatedAt };
+}
+
+/** Validate caller-supplied carry items and deferred count with bounded errors. */
+function validateCarryInputs(items, deferred, where) {
+  if (!Array.isArray(items)) {
+    throw new TypeError(`${where}: carry items must be an array`);
+  }
+  if (items.length > CARRY_QUEUE_CAP) {
+    throw new TypeError(`${where}: daily carry queue is capped at five, saw ${items.length} items`);
+  }
+  const validated = [];
+  for (let index = 0; index < items.length; index += 1) {
+    let item;
+    try {
+      item = items[index];
+    } catch {
+      throw new TypeError(`${where}: carry item ${index} is unreadable`);
+    }
+    if (!isPlainObject(item)) {
+      throw new TypeError(`${where}: carry item ${index} must be a plain object`);
+    }
+    validated.push(item);
+  }
+  if (!Number.isInteger(deferred) || deferred < 0) {
+    throw new TypeError(
+      `${where}: carry deferred count must be a non-negative integer, saw ${boundedValue(deferred)}`,
+    );
+  }
+  return { items: validated, deferred };
+}
+
+/**
+ * Read the persisted daily carry queue (K2, FR-11). A missing file is the
+ * empty state; a corrupt or invalid file is a visible state-corruption error
+ * naming `carry-queue.json`, never silently reset. The returned state and its
+ * item array are frozen.
+ */
+export function readCarryQueue({ desk } = {}) {
+  const file = carryQueuePath(desk, 'readCarryQueue');
+  const stored = readJson(file, CARRY_QUEUE_MISSING);
+  if (stored === CARRY_QUEUE_MISSING) return emptyCarryQueueState();
+  const { items, deferred, updatedAt } = validateCarryQueueShape(file, stored);
+  return Object.freeze({
+    items: Object.freeze(items.map((item) => Object.freeze(item))),
+    deferred,
+    updatedAt,
+  });
+}
+
+/**
+ * Persist the daily carry queue atomically (K2, FR-11): `updatedAt` is the
+ * caller's instant rendered in the declared +08:00 zone, at most five plain
+ * item objects are kept, and the deferred overflow count is a non-negative
+ * integer. A corrupt existing queue is surfaced rather than silently reset.
+ */
+export function writeCarryQueue({ desk, items, deferred = 0, now } = {}) {
+  const file = carryQueuePath(desk, 'writeCarryQueue');
+  if (!isTimestamp(now)) {
+    throw new TypeError('writeCarryQueue: invalid now');
+  }
+  const validated = validateCarryInputs(items, deferred, 'writeCarryQueue');
+  const existing = readJson(file, CARRY_QUEUE_MISSING);
+  if (existing !== CARRY_QUEUE_MISSING) {
+    validateCarryQueueShape(file, existing);
+  }
+  const updatedAt = declaredZoneTimestamp(now);
+  writeJsonAtomic(file, {
+    updatedAt,
+    items: validated.items,
+    deferred: validated.deferred,
+  });
+  return Object.freeze({
+    items: Object.freeze([...validated.items]),
+    count: validated.items.length,
+    deferred: validated.deferred,
+    updatedAt,
+  });
 }
 
 /** The lock file's recorded owner, or null when it cannot be read as one. */
@@ -825,7 +967,7 @@ export function writeCompletionMarker({ desk, cadence, marker, uncovered } = {})
  * period alongside the markers) so it survives the run, and release the lock.
  * The marker still advances only on completion.
  */
-export function finishRun({ desk, run, period } = {}) {
+export function finishRun({ desk, run, period, carry } = {}) {
   if (!isPlainObject(period)) {
     throw new TypeError('finishRun: invalid period');
   }
@@ -860,6 +1002,34 @@ export function finishRun({ desk, run, period } = {}) {
     }
     uncovered = declaredZonePeriod(periodUncovered);
   }
+  // The optional daily carry queue (K2): only the daily cadence persists it,
+  // and its shape is validated before any state write.
+  const carryProvided = carry !== undefined && carry !== null;
+  let finishCarry = null;
+  if (carryProvided) {
+    if (cadenceValue !== 'daily') {
+      throw new TypeError(
+        `finishRun: carry is only persisted for the daily cadence, saw ${boundedValue(cadenceValue)}`,
+      );
+    }
+    if (!isPlainObject(carry)) {
+      throw new TypeError('finishRun: invalid carry');
+    }
+    let carryItems;
+    let carryDeferred;
+    try {
+      carryItems = carry.items;
+      carryDeferred = carry.deferred;
+    } catch {
+      throw new TypeError('finishRun: invalid carry [unprintable]');
+    }
+    finishCarry = validateCarryInputs(carryItems, carryDeferred, 'finishRun');
+    try {
+      JSON.stringify({ updatedAt: declaredZoneTimestamp(periodEnd), ...finishCarry });
+    } catch {
+      throw new TypeError('finishRun: carry queue could not be serialized');
+    }
+  }
   let runToken;
   try {
     runToken = run.token;
@@ -888,6 +1058,14 @@ export function finishRun({ desk, run, period } = {}) {
     const storedMarkers = assertStateObject(markersFile, readJson(markersFile, {}), 'completion markers');
     validateStoredCompletionState(markersFile, storedMarkers);
   }
+  if (finishCarry) {
+    // A corrupt persisted queue must surface untouched rather than be reset.
+    const carryFile = carryQueuePath(desk, 'finishRun');
+    const existingCarry = readJson(carryFile, CARRY_QUEUE_MISSING);
+    if (existingCarry !== CARRY_QUEUE_MISSING) {
+      validateCarryQueueShape(carryFile, existingCarry);
+    }
+  }
   let existingRecords;
   try {
     existingRecords = readRecords({ desk });
@@ -895,6 +1073,7 @@ export function finishRun({ desk, run, period } = {}) {
     throw new StateCorruptionError(recordsLogPath(desk), 'invalid record log', error);
   }
   const marker = declaredZoneTimestamp(periodEnd);
+  let carrySummary = null;
   try {
     if (uncovered) {
       writeRecord({
@@ -946,13 +1125,26 @@ export function finishRun({ desk, run, period } = {}) {
       marker,
       uncovered,
     });
+    if (finishCarry) {
+      carrySummary = writeCarryQueue({
+        desk,
+        items: finishCarry.items,
+        deferred: finishCarry.deferred,
+        now: marker,
+      });
+    }
     clearFailedRunState(desk, cadenceValue);
   } finally {
     releaseLock({ desk, run });
   }
   // The persisted forms are in the declared zone; the API return keeps the
   // caller's covered period unchanged.
-  return { completed: true, marker: periodEnd, uncovered: periodUncovered ?? null };
+  return {
+    completed: true,
+    marker: periodEnd,
+    uncovered: periodUncovered ?? null,
+    ...(carrySummary === null ? {} : { carry: carrySummary }),
+  };
 }
 
 /**

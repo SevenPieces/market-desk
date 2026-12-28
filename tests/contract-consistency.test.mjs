@@ -702,3 +702,79 @@ test('the docs state the admission-filtered due retries, legacy retry reconcilia
     );
   }
 });
+
+test('the docs state the persisted daily carry queue, incoming merge and consumption (K2)', () => {
+  const output = read('../reference/output-contract.md');
+  const operations = read('../reference/operations.md');
+  const skill = read('../SKILL.md');
+  const schema = read('../reference/records-schema.md');
+  for (const [name, text] of [
+    ['output-contract.md', output],
+    ['operations.md', operations],
+    ['SKILL.md', skill],
+    ['records-schema.md', schema],
+  ]) {
+    const flat = normalize(text);
+    assert.match(flat, /planDailySelection/, `${name}: names planDailySelection`);
+    assert.match(flat, /readCarryQueue/, `${name}: names readCarryQueue`);
+    assert.match(flat, /writeCarryQueue/, `${name}: names writeCarryQueue`);
+    assert.match(flat, /finishRun/, `${name}: names finishRun carry persistence`);
+    assert.match(
+      flat,
+      /persisted (?:incoming )?carry queue/i,
+      `${name}: states the persisted carry queue`,
+    );
+    assert.match(flat, /carried:\s*true/, `${name}: names legacy carried: true item records`);
+    assert.match(
+      flat,
+      /never\s+edited\s+or\s+deleted/i,
+      `${name}: states legacy carried records are never edited or deleted`,
+    );
+    assert.match(
+      flat,
+      /persisted\s+queue\s+is\s+the\s+incoming[- ]carry\s+source/i,
+      `${name}: states the persisted queue is the incoming-carry source`,
+    );
+    assert.match(flat, /across a gap/i, `${name}: states unselected items carry across a gap`);
+    assert.match(
+      flat,
+      /until\s+(?:they\s+are\s+)?consumed/i,
+      `${name}: states carried items persist until consumed`,
+    );
+    assert.match(flat, /atomic(?:ally)?/i, `${name}: states atomic persistence`);
+    assert.match(flat, /Incoming carry queue:/i, `${name}: states the incoming carry line`);
+    assert.match(flat, /carry-queue\.json/, `${name}: names carry-queue.json`);
+  }
+
+  const flatSchema = normalize(schema);
+  assert.match(
+    flatSchema,
+    /corrupt\s+queue\s+is\s+reported,?\s+never\s+reset/i,
+    'records-schema states a corrupt queue is reported, never reset',
+  );
+  assert.match(
+    flatSchema,
+    /interrupted(?:\s+or\s+non-completing)?\s+run\s+leaves\s+the\s+prior\s+queue\s+intact/i,
+    'records-schema states an interrupted or non-completing run leaves the prior queue intact',
+  );
+  assert.match(
+    flatSchema,
+    /replaced\s+atomically\s+when\s+a\s+daily\s+run\s+completes\s+with\s+carry/i,
+    'records-schema states the queue is replaced atomically when a daily run completes with carry',
+  );
+
+  const flatOutput = normalize(output);
+  assert.match(
+    flatOutput,
+    /artifact\.carry\.incoming\s*=\s*\{\s*merged,\s*selected\s*\}/,
+    'output-contract names artifact.carry.incoming = { merged, selected }',
+  );
+  assert.match(
+    flatOutput,
+    /selected\s*<=?\s*merged/i,
+    'output-contract states selected does not exceed merged',
+  );
+  assert.match(flatOutput, /non-negative integers/i, 'output-contract states non-negative integers');
+  // The renderer refuses malformed incoming counts and the gate validates the line.
+  assert.match(flatOutput, /gate\s+validates|validates\s+the\s+optional\s+incoming/i);
+});
