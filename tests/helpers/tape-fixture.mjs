@@ -11,6 +11,13 @@
  */
 import { tapeRow } from '../../scripts/lib/market.mjs';
 import { TAPE_INSTRUMENTS } from '../../scripts/lib/parameters.mjs';
+import {
+  formatChange,
+  formatNativeValue,
+  movedForChange,
+  nativeChange,
+  ratioForChange,
+} from '../../scripts/lib/tape-format.mjs';
 
 export const TAPE_FIXTURE_SOURCE = 'Example Market Data';
 export const TAPE_FIXTURE_PUBLISHED = '2026-12-09T15:00:00+08:00';
@@ -69,15 +76,6 @@ export function tapeSummaryRows(overrides = {}) {
 export const TAPE_MARKDOWN_HEADER =
   '| Instrument | Status | Value | Change (derived) | Prior close (source, as of) | Normal-range ratio / moved (derived) | Normal-range bar (series, source, as of) | Source | Published (Asia/Shanghai) | As of (Asia/Shanghai) |';
 
-function round3(value) {
-  return Math.round(value * 1000) / 1000;
-}
-
-function changeText(change) {
-  if (change === 0) return '0.00';
-  return `${change > 0 ? '+' : ''}${change.toFixed(2)}`;
-}
-
 /**
  * The twenty tape instruments in 9.8 order as Markdown data rows for the
  * market-summary table (D7 columns). `publishedDisplay`/`asOfDisplay` override
@@ -90,27 +88,33 @@ export function tapeMarkdownRows({ overrides = {}, date = '2026-12-09' } = {}) {
     if (status === 'unavailable') {
       return `| ${instrument} | unavailable | — | — | — | — | — | — | — | — |`;
     }
-    const value = row.value === undefined || row.value === null ? '—' : String(row.value);
+    const value =
+      row.value === undefined || row.value === null
+        ? '—'
+        : formatNativeValue(instrument, row.value);
     const source = row.source ?? '—';
     const published = row.publishedDisplay ?? `${date} 15:00`;
     const asOf = row.asOfDisplay ?? `${date} 15:00`;
     const prior = row.priorClose;
     const change =
       Number.isFinite(row.value) && Number.isFinite(prior?.value)
-        ? Math.round((row.value - prior.value) * 1e6) / 1e6
+        ? nativeChange(instrument, row.value, prior.value)
         : null;
     const ratio =
-      change !== null && Number.isFinite(row.normalRange) && row.normalRange > 0
-        ? round3(Math.abs(change) / row.normalRange)
+      change !== null && Number.isFinite(row.normalRange)
+        ? ratioForChange(change, row.normalRange)
         : null;
-    const moved = change !== null && Number.isFinite(row.normalRange) ? Math.abs(change) > row.normalRange : false;
+    const moved =
+      change !== null && Number.isFinite(row.normalRange)
+        ? movedForChange(change, row.normalRange)
+        : false;
     const priorCell = prior
-      ? `${prior.value} — ${prior.source}, published ${prior.publicationTime}, as of ${prior.asOf}`
+      ? `${formatNativeValue(instrument, prior.value)} — ${prior.source}, published ${prior.publicationTime}, as of ${prior.asOf}`
       : '—';
     const ratioCell = ratio === null ? `— — ${moved ? 'moved' : 'not moved'}` : `${ratio} — ${moved ? 'moved' : 'not moved'}`;
     const barCell = Number.isFinite(row.normalRange)
       ? `${row.normalRange} — ${row.series} — ${row.normalRangeSource}, published ${row.normalRangePublicationTime}, as of ${row.normalRangeAsOf}`
       : '—';
-    return `| ${instrument} | ${status} | ${value} | ${change === null ? '—' : changeText(change)} | ${priorCell} | ${ratioCell} | ${barCell} | ${source} | ${published} | ${asOf} |`;
+    return `| ${instrument} | ${status} | ${value} | ${change === null ? '—' : formatChange(instrument, change)} | ${priorCell} | ${ratioCell} | ${barCell} | ${source} | ${published} | ${asOf} |`;
   });
 }

@@ -2205,3 +2205,214 @@ test('daily carry.count validation bounds long or hostile values and keeps the c
     },
   );
 });
+
+const renderSeriesFor = (instrument) => `Example Market Data ${instrument} daily closes`;
+
+function renderPriorFor(instrument, value) {
+  return {
+    value,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-24T15:00:00+08:00',
+    asOf: '2026-12-24T16:00:00+08:00',
+    series: renderSeriesFor(instrument),
+  };
+}
+
+function renderRealRowOverrides(instrument, value, prior, normalRange) {
+  return {
+    [instrument]: {
+      status: 'open',
+      value,
+      priorClose: renderPriorFor(instrument, prior),
+      normalRange,
+      normalRangeSource: 'Example Market Data',
+      normalRangeAsOf: '2026-12-27T15:00:00+08:00',
+      normalRangePublicationTime: '2026-12-27T14:00:00+08:00',
+      series: renderSeriesFor(instrument),
+    },
+  };
+}
+
+function renderTableCellMap(markdown) {
+  const lines = markdown.split('\n');
+  const headerLine = lines.find(
+    (line) => /^\| Instrument \|/.test(line) && /Change \(derived\)/.test(line),
+  );
+  assert.ok(headerLine, 'the Market summary header renders');
+  const headers = headerLine.split('|').slice(1, -1).map((cell) => cell.trim());
+  return (instrument) => {
+    const line = lines.find((candidate) => candidate.startsWith(`| ${instrument} |`));
+    assert.ok(line, `${instrument} row renders`);
+    const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+    return Object.fromEntries(headers.map((heading, index) => [heading, cells[index]]));
+  };
+}
+
+test('the daily tape renders native value/prior precision and basis-point change cells consistently (H1)', () => {
+  const realOverrides = {
+    ...renderRealRowOverrides('US 10-year yield', 5.011, 4.98, 0.064),
+    ...renderRealRowOverrides('China 10-year yield', 1.5389, 1.5339, 0.0144),
+    ...renderRealRowOverrides('US dollar index', 106.244, 106.109, 0.48),
+    ...renderRealRowOverrides('USD/CNH', 6.6845, 6.6794, 0.0067),
+    ...renderRealRowOverrides('copper', 5.5125, 5.411, 0.115),
+  };
+  const rendered = renderArtifact(makeArtifact({ marketSummary: tapeSummaryRows(realOverrides) }));
+  const cell = renderTableCellMap(rendered.markdown);
+
+  const us10 = cell('US 10-year yield');
+  assert.equal(us10.Value, '5.0110', 'yield value renders at 4 decimals');
+  assert.equal(us10['Change (derived)'], '+3.10 bp', 'yield change renders in basis points');
+  assert.match(us10['Prior close (source, as of)'], /^4\.9800 — /, 'prior close renders at 4 decimals');
+  assert.equal(us10['Normal-range ratio / moved (derived)'], '0.484 — not moved');
+
+  const china = cell('China 10-year yield');
+  assert.equal(china.Value, '1.5389');
+  assert.equal(china['Change (derived)'], '+0.50 bp');
+  assert.match(china['Prior close (source, as of)'], /^1\.5339 — /);
+  assert.equal(china['Normal-range ratio / moved (derived)'], '0.347 — not moved');
+
+  const dxy = cell('US dollar index');
+  assert.equal(dxy.Value, '106.244', 'DXY value renders at 3 decimals');
+  assert.equal(dxy['Change (derived)'], '+0.135');
+  assert.match(dxy['Prior close (source, as of)'], /^106\.109 — /);
+  assert.equal(dxy['Normal-range ratio / moved (derived)'], '0.281 — not moved');
+
+  const cnh = cell('USD/CNH');
+  assert.equal(cnh.Value, '6.6845', 'USD/CNH value renders at 4 decimals');
+  assert.equal(cnh['Change (derived)'], '+0.0051');
+  assert.match(cnh['Prior close (source, as of)'], /^6\.6794 — /);
+  assert.equal(cnh['Normal-range ratio / moved (derived)'], '0.761 — not moved');
+
+  const copper = cell('copper');
+  assert.equal(copper.Value, '5.5125', 'copper value renders at 4 decimals');
+  assert.equal(copper['Change (derived)'], '+0.1015');
+  assert.match(copper['Prior close (source, as of)'], /^5\.4110 — /);
+  assert.equal(copper['Normal-range ratio / moved (derived)'], '0.883 — not moved');
+
+  assert.equal(dailyGateAccepts(rendered.markdown), true, 'the real-data tape passes the daily gate');
+
+  const moved = renderArtifact(
+    makeArtifact({
+      marketSummary: tapeSummaryRows(
+        renderRealRowOverrides('China 10-year yield', 1.5638, 1.5456, 0.0145),
+      ),
+    }),
+  );
+  const movedChina = renderTableCellMap(moved.markdown)('China 10-year yield');
+  assert.equal(movedChina['Change (derived)'], '+1.82 bp');
+  assert.equal(movedChina['Normal-range ratio / moved (derived)'], '1.255 — moved');
+  assert.equal(dailyGateAccepts(moved.markdown), true, 'the moved-yield tape passes the daily gate');
+});
+
+test('daily Conflict and Corroboration lines show a reading own prior close when present (J1)', () => {
+  const conflictOverrides = renderRealRowOverrides('China 10-year yield', 1.5389, 1.5339, 0.0144);
+  conflictOverrides['China 10-year yield'].conflict = {
+    ambiguous: true,
+    readings: [
+      {
+        value: 1.539,
+        source: 'CNBC',
+        publicationTime: '2026-12-23T17:47:00+08:00',
+        asOf: '2026-12-23 17:47',
+        priorClose: {
+          value: 1.506,
+          source: 'CNBC',
+          publicationTime: '2026-12-22T16:00:00+08:00',
+          asOf: '2026-12-22 16:00',
+        },
+      },
+    ],
+  };
+  const rendered = renderArtifact(makeArtifact({ marketSummary: tapeSummaryRows(conflictOverrides) }));
+  const conflictLine = rendered.markdown
+    .split('\n')
+    .find((line) => /^- Conflict:/.test(line));
+  assert.ok(conflictLine, 'the Conflict line renders');
+  assert.ok(
+    conflictLine.includes(
+      '1.539 (CNBC, as of 2026-12-23 17:47; prior close 1.506 CNBC, as of 2026-12-22 16:00)',
+    ),
+    `the reading own prior close is shown (saw ${conflictLine})`,
+  );
+  assert.ok(
+    rendered.html.includes('prior close 1.506 CNBC, as of 2026-12-22 16:00'),
+    'the HTML Conflict entry carries the own prior close',
+  );
+  assert.equal(dailyGateAccepts(rendered.markdown), true, 'the own-prior Conflict passes the gate');
+
+  const corroborationOverrides = renderRealRowOverrides('China 10-year yield', 1.5389, 1.5339, 0.0144);
+  corroborationOverrides['China 10-year yield'].conflict = {
+    ambiguous: false,
+    readings: [
+      {
+        value: 1.535,
+        source: 'CNBC',
+        publicationTime: '2026-12-23T17:47:00+08:00',
+        asOf: '2026-12-23 17:47',
+        priorClose: {
+          value: 1.53,
+          source: 'CNBC',
+          publicationTime: '2026-12-22T16:00:00+08:00',
+          asOf: '2026-12-22 16:00',
+        },
+      },
+    ],
+  };
+  const corroborated = renderArtifact(
+    makeArtifact({ marketSummary: tapeSummaryRows(corroborationOverrides) }),
+  );
+  const corroborationLine = corroborated.markdown
+    .split('\n')
+    .find((line) => /^- Corroboration:/.test(line));
+  assert.ok(corroborationLine, 'the Corroboration line renders');
+  assert.ok(
+    corroborationLine.includes(
+      '1.535 (CNBC, as of 2026-12-23 17:47; prior close 1.53 CNBC, as of 2026-12-22 16:00)',
+    ),
+    `the Corroboration line shows the own prior close (saw ${corroborationLine})`,
+  );
+  assert.equal(
+    dailyGateAccepts(corroborated.markdown),
+    true,
+    'the own-prior Corroboration passes the gate',
+  );
+});
+
+test('the renderer validates a conflict reading priorClose and refuses malformed attribution (J1)', () => {
+  const baseRows = tapeSummaryRows(renderRealRowOverrides('China 10-year yield', 1.5389, 1.5339, 0.0144));
+  const index = baseRows.findIndex((row) => row.instrument === 'China 10-year yield');
+  const badPrior = {
+    value: 1.506,
+    source: '',
+    publicationTime: '2026-12-22T16:00:00+08:00',
+    asOf: '2026-12-22 16:00',
+  };
+  const mutated = baseRows.map((row, position) =>
+    position === index
+      ? {
+          ...row,
+          conflict: {
+            ambiguous: true,
+            readings: [
+              {
+                value: 1.539,
+                source: 'CNBC',
+                publicationTime: '2026-12-23T17:47:00+08:00',
+                asOf: '2026-12-23 17:47',
+                priorClose: badPrior,
+              },
+            ],
+          },
+        }
+      : row,
+  );
+  assert.throws(
+    () => renderArtifact(makeArtifact({ marketSummary: mutated })),
+    (error) => {
+      assert.ok(error instanceof TypeError);
+      assert.match(String(error.message), /China 10-year yield/);
+      assert.match(String(error.message), /priorClose/);
+      return true;
+    },
+  );
+});

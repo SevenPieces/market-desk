@@ -15,6 +15,7 @@ import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { qualifies } from './market.mjs';
 import { createRecord } from './records.mjs';
 import { isRealSource } from './source.mjs';
+import { movedForChange, nativeChange } from './tape-format.mjs';
 import { boundedValue, isTimestamp, toMillis } from './time.mjs';
 
 /** The 9.8 calendar bodies whose scheduled releases and decisions the week lists, in 9.8 order. */
@@ -390,7 +391,44 @@ function comparisonSection({ tape, week, previousWeek }) {
         if (!isTimestamp(reading.asOf)) {
           throw new TypeError(`${where}: ${field}.asOf must be a valid timestamp`);
         }
-        return { value: reading.value, source: reading.source, publicationTime: reading.publicationTime, asOf: reading.asOf };
+        let priorClose = null;
+        if (reading.priorClose !== undefined && reading.priorClose !== null) {
+          if (typeof reading.priorClose !== 'object' || Array.isArray(reading.priorClose)) {
+            throw new TypeError(`${where}: ${field}.priorClose must be an object`);
+          }
+          if (
+            typeof reading.priorClose.value !== 'number' ||
+            !Number.isFinite(reading.priorClose.value)
+          ) {
+            throw new TypeError(`${where}: ${field}.priorClose.value must be a finite number`);
+          }
+          if (!isRealSource(reading.priorClose.source)) {
+            throw new TypeError(
+              `${where}: ${field}.priorClose.source must be a real source, not a placeholder`,
+            );
+          }
+          if (!isTimestamp(reading.priorClose.publicationTime)) {
+            throw new TypeError(
+              `${where}: ${field}.priorClose.publicationTime must be a valid timestamp`,
+            );
+          }
+          if (!isTimestamp(reading.priorClose.asOf)) {
+            throw new TypeError(`${where}: ${field}.priorClose.asOf must be a valid timestamp`);
+          }
+          priorClose = {
+            value: reading.priorClose.value,
+            source: reading.priorClose.source,
+            publicationTime: reading.priorClose.publicationTime,
+            asOf: reading.priorClose.asOf,
+          };
+        }
+        return {
+          value: reading.value,
+          source: reading.source,
+          publicationTime: reading.publicationTime,
+          asOf: reading.asOf,
+          ...(priorClose === null ? {} : { priorClose }),
+        };
       });
       const priorClose = row.priorClose;
       if (priorClose === null || typeof priorClose !== 'object' || Array.isArray(priorClose)) {
@@ -429,12 +467,14 @@ function comparisonSection({ tape, week, previousWeek }) {
           `${where}: conflict requires a finite current value and a normal range`,
         );
       }
-      const movedFor = (value) => {
-        const delta = round(value - dailyPriorClose);
-        return normalRange > 0 ? Math.abs(delta) > normalRange : Math.abs(delta) > 0;
+      const movedFor = (value, ownPriorClose) => {
+        const priorValue = ownPriorClose === null ? dailyPriorClose : ownPriorClose.value;
+        return movedForChange(nativeChange(row.instrument, value, priorValue), normalRange);
       };
-      const primaryMoved = movedFor(currentValue);
-      const material = readings.some((reading) => movedFor(reading.value) !== primaryMoved);
+      const primaryMoved = movedFor(currentValue, null);
+      const material = readings.some(
+        (reading) => movedFor(reading.value, reading.priorClose ?? null) !== primaryMoved,
+      );
       if (material && row.conflict.ambiguous !== true) {
         throw new TypeError(
           `${where}: a conflicting reading that changes qualification must be marked ambiguous`,

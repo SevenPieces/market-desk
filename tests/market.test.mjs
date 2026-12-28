@@ -892,3 +892,184 @@ test('over-limit instrument, tier and actorDomain values are bounded with a leng
   bounded('rankItems tier', () => rankItems([{ tier: long }]));
   bounded('assignDomain actorDomain', () => assignDomain({ actorDomain: long }));
 });
+
+function realTapeRow(instrument, { value, prior, normalRange, conflict }) {
+  const series = `Example Market Data ${instrument} daily closes`;
+  const params = {
+    instrument,
+    status: 'open',
+    value,
+    source: 'Example Market Data',
+    publicationTime: '2026-12-27T15:00:00+08:00',
+    asOf: '2026-12-27T15:00:00+08:00',
+    series,
+    priorClose: {
+      value: prior,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-24T15:00:00+08:00',
+      asOf: '2026-12-24T16:00:00+08:00',
+      series,
+    },
+    normalRange,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-27T15:00:00+08:00',
+    normalRangePublicationTime: '2026-12-27T14:00:00+08:00',
+  };
+  if (conflict !== undefined) params.conflict = conflict;
+  return tapeRow(params);
+}
+
+test('a tape row rounds the change at instrument native precision and derives ratio/moved from it (H1)', () => {
+  const cases = [
+    ['US 10-year yield', 5.011, 4.98, 0.064, 0.031, 0.484, false],
+    ['China 10-year yield', 1.5389, 1.5339, 0.0144, 0.005, 0.347, false],
+    ['China 10-year yield', 1.5638, 1.5456, 0.0145, 0.0182, 1.255, true],
+    ['US dollar index', 106.244, 106.109, 0.48, 0.135, 0.281, false],
+    ['USD/CNH', 6.6845, 6.6794, 0.0067, 0.0051, 0.761, false],
+    ['copper', 5.5125, 5.411, 0.115, 0.1015, 0.883, false],
+  ];
+  for (const [instrument, value, prior, normalRange, change, ratio, moved] of cases) {
+    const row = realTapeRow(instrument, { value, prior, normalRange });
+    assert.equal(row.change, change, `${instrument}: native-rounded change`);
+    assert.equal(row.normalRangeRatio, ratio, `${instrument}: ratio from rounded change`);
+    assert.equal(row.moved, moved, `${instrument}: moved from rounded change`);
+  }
+
+  // A raw move just over the range that rounds down to the range is not moved.
+  const boundary = realTapeRow('China 10-year yield', {
+    value: 1.5483,
+    prior: 1.53386,
+    normalRange: 0.0144,
+  });
+  assert.equal(boundary.change, 0.0144);
+  assert.equal(boundary.moved, false, 'moved uses the rounded native change');
+  assert.equal(boundary.normalRangeRatio, 1);
+});
+
+test('a conflict reading is judged against its own prior close when present (J1)', () => {
+  const reading = (overrides = {}) => ({
+    value: 1.539,
+    source: 'CNBC',
+    publicationTime: '2026-12-23T17:47:00+08:00',
+    asOf: '2026-12-23T17:47:00+08:00',
+    ...overrides,
+  });
+  const readingPrior = {
+    value: 1.506,
+    source: 'CNBC',
+    publicationTime: '2026-12-22T16:00:00+08:00',
+    asOf: '2026-12-22T16:00:00+08:00',
+  };
+  // Without its own prior close, CNBC 1.539 vs the shared prior 1.5339 is
+  // +0.0051, not moved, so the reading is corroboration only.
+  const corroborated = realTapeRow('China 10-year yield', {
+    value: 1.5389,
+    prior: 1.5339,
+    normalRange: 0.0144,
+    conflict: { ambiguous: false, readings: [reading()] },
+  });
+  assert.equal(corroborated.ambiguous, false, 'shared prior keeps the reading non-material');
+  assert.ok(!('priorClose' in corroborated.conflict.readings[0]));
+  assert.throws(
+    () =>
+      realTapeRow('China 10-year yield', {
+        value: 1.5389,
+        prior: 1.5339,
+        normalRange: 0.0144,
+        conflict: { ambiguous: true, readings: [reading()] },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError);
+      assert.match(String(error.message), /China 10-year yield/);
+      return true;
+    },
+  );
+
+  // With its own prior close 1.506, CNBC 1.539 is +0.033 (moved) while the
+  // primary +0.005 is not moved: the conflict is material and refuses an
+  // ambiguous:false declaration.
+  assert.throws(
+    () =>
+      realTapeRow('China 10-year yield', {
+        value: 1.5389,
+        prior: 1.5339,
+        normalRange: 0.0144,
+        conflict: { ambiguous: false, readings: [reading({ priorClose: readingPrior })] },
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'material own-prior conflict refuses ambiguous:false');
+      assert.match(String(error.message), /China 10-year yield/);
+      return true;
+    },
+  );
+  const held = realTapeRow('China 10-year yield', {
+    value: 1.5389,
+    prior: 1.5339,
+    normalRange: 0.0144,
+    conflict: { ambiguous: true, readings: [reading({ priorClose: readingPrior })] },
+  });
+  assert.equal(held.ambiguous, true, 'material own-prior conflict marks the row ambiguous');
+  assert.deepEqual(held.conflict.readings[0].priorClose, readingPrior, 'own prior preserved');
+  assert.ok(Object.isFrozen(held.conflict.readings[0].priorClose), 'own prior is frozen');
+  assert.deepEqual(
+    selectableTapeRows([held]).map((row) => row.instrument),
+    [],
+    'the ambiguous row is held out of selection',
+  );
+});
+
+test('a reading priorClose is optional and validated when present (J1)', () => {
+  const readingPrior = {
+    value: 1.506,
+    source: 'CNBC',
+    publicationTime: '2026-12-22T16:00:00+08:00',
+    asOf: '2026-12-22T16:00:00+08:00',
+  };
+  const readingWith = (priorClose) => ({
+    value: 1.5389,
+    source: 'CNBC',
+    publicationTime: '2026-12-23T17:47:00+08:00',
+    asOf: '2026-12-23T17:47:00+08:00',
+    priorClose,
+  });
+  for (const priorClose of [undefined, null]) {
+    const row = realTapeRow('China 10-year yield', {
+      value: 1.5389,
+      prior: 1.5339,
+      normalRange: 0.0144,
+      conflict: { ambiguous: false, readings: [readingWith(priorClose)] },
+    });
+    assert.equal(row.ambiguous, false, 'null/undefined priorClose falls back to the row prior');
+    assert.ok(!('priorClose' in row.conflict.readings[0]));
+  }
+
+  const badPriors = [
+    ['non-object priorClose', 1.506],
+    ['array priorClose', [1.506]],
+    ['non-finite value', { ...readingPrior, value: NaN }],
+    ['missing value', { source: 'CNBC', publicationTime: '2026-12-22T16:00:00+08:00', asOf: '2026-12-22T16:00:00+08:00' }],
+    ['placeholder source', { ...readingPrior, source: 'n/a' }],
+    ['invalid publicationTime', { ...readingPrior, publicationTime: 'banana' }],
+    ['invalid asOf', { ...readingPrior, asOf: '2026-02-30 09:00' }],
+    ['blank asOf', { ...readingPrior, asOf: '' }],
+  ];
+  for (const [label, priorClose] of badPriors) {
+    assert.throws(
+      () =>
+        realTapeRow('China 10-year yield', {
+          value: 1.5389,
+          prior: 1.5339,
+          normalRange: 0.0144,
+          conflict: { ambiguous: true, readings: [readingWith(priorClose)] },
+        }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /China 10-year yield/, `${label}: names the instrument`);
+        assert.match(message, /priorClose/, `${label}: names the priorClose field`);
+        assert.ok(message.length <= 200, `${label}: message bounded`);
+        return true;
+      },
+    );
+  }
+});

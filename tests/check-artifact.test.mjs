@@ -3994,3 +3994,172 @@ test('the quarterly Claim record accepts case variants and notes, and rejects du
     assert.match(result.stdout, /quarterly-claim-record/, `${label}: reports quarterly-claim-record`);
   }
 });
+
+function gateSeriesFor(instrument) {
+  return `Example Market Data ${instrument} daily closes`;
+}
+
+function gateRealRowOverrides(instrument, value, prior, normalRange) {
+  return {
+    [instrument]: {
+      status: 'open',
+      value,
+      priorClose: {
+        value: prior,
+        source: 'Example Market Data',
+        publicationTime: '2026-12-24T15:00:00+08:00',
+        asOf: '2026-12-24T16:00:00+08:00',
+        series: gateSeriesFor(instrument),
+      },
+      normalRange,
+      normalRangeSource: 'Example Market Data',
+      normalRangeAsOf: '2026-12-27T15:00:00+08:00',
+      normalRangePublicationTime: '2026-12-27T14:00:00+08:00',
+      series: gateSeriesFor(instrument),
+    },
+  };
+}
+
+function gateRealArtifact(overrides) {
+  return renderArtifact({
+    cadence: 'daily',
+    date: '2026-12-27',
+    timeZone: 'Asia/Shanghai',
+    generatedAt: '2026-12-27T17:11:00+08:00',
+    marketSummary: tapeSummaryRows(overrides),
+    clearedBarCount: 0,
+    items: [],
+    carry: { count: 0, items: [], deferred: 0 },
+    retries: [],
+    rehearsals: [],
+    claimsSettled: [],
+    claimInvitation: 'The reader may record about one or two claims this week, chosen by the reader.',
+    corrections: null,
+  }).markdown;
+}
+
+function replaceTapeCell(markdown, instrument, columnPrefix, value) {
+  const lines = markdown.split('\n');
+  const headerAt = lines.findIndex(
+    (line) => line.startsWith('| Instrument | Status | Value |') && line.includes('Change (derived)'),
+  );
+  assert.ok(headerAt >= 0, 'the tape header exists');
+  const headers = lines[headerAt].split('|').slice(1, -1).map((cell) => cell.trim());
+  const columnAt = headers.findIndex((heading) => heading.startsWith(columnPrefix));
+  assert.ok(columnAt >= 0, `the ${columnPrefix} column exists`);
+  const rowAt = lines.findIndex((line, index) => index > headerAt + 1 && line.startsWith(`| ${instrument} |`));
+  assert.ok(rowAt >= 0, `the ${instrument} row exists`);
+  const cells = lines[rowAt].split('|').slice(1, -1).map((cell) => cell.trim());
+  cells[columnAt] = value;
+  const next = [...lines];
+  next[rowAt] = `| ${cells.join(' | ')} |`;
+  return next.join('\n');
+}
+
+test('a rendered real-data daily artifact with native precision and basis-point changes passes the gate (H1)', () => {
+  const overrides = {
+    ...gateRealRowOverrides('US 10-year yield', 5.011, 4.98, 0.064),
+    ...gateRealRowOverrides('China 10-year yield', 1.5389, 1.5339, 0.0144),
+    ...gateRealRowOverrides('US dollar index', 106.244, 106.109, 0.48),
+    ...gateRealRowOverrides('USD/CNH', 6.6845, 6.6794, 0.0067),
+    ...gateRealRowOverrides('copper', 5.5125, 5.411, 0.115),
+  };
+  const markdown = gateRealArtifact(overrides);
+  assertAccepted(runCheck(markdown), 'the H1 real-data artifact passes the daily gate');
+  assert.match(markdown, /\| US 10-year yield \| open \| 5\.0110 \| \+3\.10 bp \|/);
+  assert.match(markdown, /\| China 10-year yield \| open \| 1\.5389 \| \+0\.50 bp \|/);
+  assert.match(markdown, /\| US dollar index \| open \| 106\.244 \| \+0\.135 \|/);
+  assert.match(markdown, /\| USD\/CNH \| open \| 6\.6845 \| \+0\.0051 \|/);
+  assert.match(markdown, /\| copper \| open \| 5\.5125 \| \+0\.1015 \|/);
+
+  const moved = gateRealArtifact(gateRealRowOverrides('China 10-year yield', 1.5638, 1.5456, 0.0145));
+  assertAccepted(runCheck(moved), 'the moved China 10-year artifact passes the daily gate');
+  assert.match(moved, /\| China 10-year yield \| open \| 1\.5638 \| \+1\.82 bp \|/);
+  assert.match(moved, /\| 1\.255 — moved \|/);
+});
+
+test('the daily gate enforces per-instrument change units and the rounded-change ratio (H1)', () => {
+  const markdown = gateRealArtifact({
+    ...gateRealRowOverrides('US 10-year yield', 5.011, 4.98, 0.064),
+    ...gateRealRowOverrides('S&P 500', 5123.45, 5100, 20),
+  });
+  assertAccepted(runCheck(markdown), 'the base real-data artifact passes');
+
+  // A yield row must use the bp form.
+  const nativeYieldChange = replaceTapeCell(markdown, 'US 10-year yield', 'Change', '+0.0310');
+  const nativeYieldResult = runCheck(nativeYieldChange);
+  assert.equal(nativeYieldResult.status, 1, 'a yield row without bp fails');
+  assert.match(nativeYieldResult.stdout, /daily-tape-context \(US 10-year yield:change\)/);
+
+  // A non-yield row must not use bp.
+  const bpEquityChange = replaceTapeCell(markdown, 'S&P 500', 'Change', '+100.00 bp');
+  const bpEquityResult = runCheck(bpEquityChange);
+  assert.equal(bpEquityResult.status, 1, 'a non-yield row with bp fails');
+  assert.match(bpEquityResult.stdout, /daily-tape-context \(S&P 500:change\)/);
+
+  // The ratio and moved flag must come from the displayed change cell.
+  const wrongRatio = replaceTapeCell(
+    replaceTapeCell(markdown, 'US 10-year yield', 'Normal-range ratio', '0.469 — not moved'),
+    'US 10-year yield',
+    'Change',
+    '+3.10 bp',
+  );
+  const wrongRatioResult = runCheck(wrongRatio);
+  assert.equal(wrongRatioResult.status, 1, 'a ratio from the unrounded change fails');
+  assert.match(wrongRatioResult.stdout, /daily-tape-context \(US 10-year yield:ratio\)/);
+
+  const wrongMoved = replaceTapeCell(
+    replaceTapeCell(markdown, 'US 10-year yield', 'Normal-range ratio', '0.484 — moved'),
+    'US 10-year yield',
+    'Change',
+    '+3.10 bp',
+  );
+  const wrongMovedResult = runCheck(wrongMoved);
+  assert.equal(wrongMovedResult.status, 1, 'a moved flag contradicting the displayed change fails');
+  assert.match(wrongMovedResult.stdout, /daily-tape-context \(US 10-year yield:ratio\)/);
+
+  const malformedBp = replaceTapeCell(markdown, 'US 10-year yield', 'Change', '+3.10bp');
+  const malformedBpResult = runCheck(malformedBp);
+  assert.equal(malformedBpResult.status, 1, 'a bp change without the space fails');
+  assert.match(malformedBpResult.stdout, /daily-tape-context \(US 10-year yield:change\)/);
+});
+
+test('the daily gate accepts and validates a reading own prior close in Conflict and Corroboration lines (J1)', () => {
+  const sample = dailySample();
+  const insert = (line) => sample.replace('\n## Selected items', `\n${line}\n\n## Selected items`);
+  const conflictLine =
+    '- Conflict: China 10-year yield — primary 1.5638 (Eastmoney, as of 2026-12-27 16:00) vs 1.543 (CNBC, as of 2026-12-27 17:47; prior close 1.5456 CNBC, as of 2026-12-24 16:00); marked ambiguous and held out from selection until resolved.';
+  assertAccepted(runCheck(insert(conflictLine)), 'a Conflict line with a reading own prior close passes');
+  const corroborationLine =
+    '- Corroboration: China 10-year yield — 1.543 (CNBC, as of 2026-12-27 17:47; prior close 1.5456 CNBC, as of 2026-12-24 16:00); the other reading does not change qualification.';
+  assertAccepted(
+    runCheck(insert(corroborationLine)),
+    'a Corroboration line with a reading own prior close passes',
+  );
+
+  const malformedPriors = [
+    ['missing prior source', '1.543 (CNBC, as of 2026-12-27 17:47; prior close 1.5456, as of 2026-12-24 16:00)'],
+    ['nonnumeric prior value', '1.543 (CNBC, as of 2026-12-27 17:47; prior close abc CNBC, as of 2026-12-24 16:00)'],
+    ['missing prior as-of', '1.543 (CNBC, as of 2026-12-27 17:47; prior close 1.5456 CNBC)'],
+    ['placeholder prior source', '1.543 (CNBC, as of 2026-12-27 17:47; prior close 1.5456 —, as of 2026-12-24 16:00)'],
+    ['invalid prior as-of', '1.543 (CNBC, as of 2026-12-27 17:47; prior close 1.5456 CNBC, as of banana)'],
+    ['missing semicolon marker', '1.543 (CNBC, as of 2026-12-27 17:47 prior close 1.5456 CNBC, as of 2026-12-24 16:00)'],
+    ['trailing junk', '1.543 (CNBC, as of 2026-12-27 17:47; prior close 1.5456 CNBC, as of 2026-12-24 16:00; extra)'],
+  ];
+  for (const [label, reading] of malformedPriors) {
+    const sampleWith = insert(
+      `- Corroboration: China 10-year yield — ${reading}; the other reading does not change qualification.`,
+    );
+    const result = runCheck(sampleWith);
+    assert.equal(result.status, 1, `${label}: the gate rejects the malformed own prior`);
+    assert.match(result.stdout, /daily-conflict/, `${label}: reports daily-conflict`);
+  }
+  for (const [label, reading] of malformedPriors) {
+    const sampleWith = insert(
+      `- Conflict: China 10-year yield — primary 1.5638 (Eastmoney, as of 2026-12-27 16:00) vs ${reading}; marked ambiguous and held out from selection until resolved.`,
+    );
+    const result = runCheck(sampleWith);
+    assert.equal(result.status, 1, `${label}: the gate rejects a Conflict line with a malformed own prior`);
+    assert.match(result.stdout, /daily-conflict/, `${label}: reports daily-conflict on the Conflict line`);
+  }
+});

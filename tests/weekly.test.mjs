@@ -2495,3 +2495,221 @@ test('a long weekly comparison instrument produces bounded gate output (observat
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const WEEKLY_CHINA_SERIES = 'Eastmoney China 10-year yield daily closes';
+
+function weeklyChinaRow(conflict) {
+  return {
+    instrument: 'China 10-year yield',
+    value: 1.5389,
+    driver: 'Policy rates and money',
+    series: WEEKLY_CHINA_SERIES,
+    dailyChanges: [0.02],
+    dailyChangeDates: ['2026-12-07'],
+    normalRange: 0.0144,
+    normalRangeSource: 'Example Market Data',
+    normalRangeAsOf: '2026-12-11T14:00:00+08:00',
+    normalRangePublicationTime: '2026-12-11T13:00:00+08:00',
+    source: 'Example Market Data',
+    publicationTime: '2026-12-11T15:00:00+08:00',
+    asOf: '2026-12-11T15:00:00+08:00',
+    priorClose: {
+      value: 1.5339,
+      series: WEEKLY_CHINA_SERIES,
+      source: 'Example Market Data',
+      publicationTime: '2026-12-10T15:00:00+08:00',
+      asOf: '2026-12-10T16:00:00+08:00',
+    },
+    ...(conflict === undefined ? {} : { conflict }),
+  };
+}
+
+const WEEKLY_CNBC_PRIOR = Object.freeze({
+  value: 1.506,
+  source: 'CNBC',
+  publicationTime: '2026-12-10T16:00:00+08:00',
+  asOf: '2026-12-10 16:00',
+});
+
+function weeklyCnbcReading(overrides = {}) {
+  return {
+    value: 1.539,
+    source: 'CNBC',
+    publicationTime: '2026-12-11T17:47:00+08:00',
+    asOf: '2026-12-11 17:47',
+    ...overrides,
+  };
+}
+
+function weeklyWithChinaRow(conflict) {
+  const input = weeklyInput();
+  return artifact({
+    tape: {
+      current: [...input.tape.current, weeklyChinaRow(conflict)],
+      previous: input.tape.previous,
+    },
+  });
+}
+
+test('weekly conflict materiality uses a reading own prior close when present (J1)', () => {
+  // Without its own prior close, CNBC 1.539 vs the shared prior 1.5339 is
+  // +0.0051, not moved, so the reading is non-material corroboration.
+  assert.throws(
+    () =>
+      weeklyWithChinaRow({
+        ambiguous: true,
+        readings: [weeklyCnbcReading()],
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a non-material conflict marked ambiguous is refused');
+      assert.match(String(error.message), /China 10-year yield/);
+      return true;
+    },
+  );
+  const corroborated = weeklyWithChinaRow({
+    ambiguous: false,
+    readings: [weeklyCnbcReading()],
+  }).sections['Week-over-week comparison'];
+  const corroboratedRow = corroborated.rows.find((row) => row.instrument === 'China 10-year yield');
+  assert.equal(corroboratedRow.ambiguous, false, 'shared prior keeps the reading non-material');
+  assert.ok(!('priorClose' in corroboratedRow.conflict.readings[0]));
+  assert.deepEqual(corroborated.heldOut, []);
+
+  // With its own prior close 1.506, CNBC 1.539 is +0.033 (moved) while the
+  // primary +0.005 is not: the conflict is material and must be ambiguous.
+  assert.throws(
+    () =>
+      weeklyWithChinaRow({
+        ambiguous: false,
+        readings: [weeklyCnbcReading({ priorClose: WEEKLY_CNBC_PRIOR })],
+      }),
+    (error) => {
+      assert.ok(error instanceof TypeError, 'a material conflict marked non-ambiguous is refused');
+      assert.match(String(error.message), /China 10-year yield/);
+      return true;
+    },
+  );
+  const held = weeklyWithChinaRow({
+    ambiguous: true,
+    readings: [weeklyCnbcReading({ priorClose: WEEKLY_CNBC_PRIOR })],
+  }).sections['Week-over-week comparison'];
+  const heldRow = held.rows.find((row) => row.instrument === 'China 10-year yield');
+  assert.equal(heldRow.ambiguous, true);
+  assert.deepEqual(heldRow.conflict.readings[0].priorClose, WEEKLY_CNBC_PRIOR);
+  assert.ok(held.heldOut.includes('China 10-year yield'), 'the ambiguous row is held out');
+  assert.ok(!held.moved.includes('China 10-year yield'), 'the ambiguous row is excluded from moved');
+});
+
+test('weekly conflict reading priorClose is validated when present (J1)', () => {
+  const badPriors = [
+    ['non-object', 1.506],
+    ['array', [1.506]],
+    ['non-finite value', { ...WEEKLY_CNBC_PRIOR, value: NaN }],
+    ['missing source', { value: 1.506, publicationTime: '2026-12-10T16:00:00+08:00', asOf: '2026-12-10 16:00' }],
+    ['placeholder source', { ...WEEKLY_CNBC_PRIOR, source: 'n/a' }],
+    ['invalid publicationTime', { ...WEEKLY_CNBC_PRIOR, publicationTime: 'banana' }],
+    ['invalid asOf', { ...WEEKLY_CNBC_PRIOR, asOf: '2026-02-30 09:00' }],
+  ];
+  for (const [label, priorClose] of badPriors) {
+    assert.throws(
+      () =>
+        weeklyWithChinaRow({
+          ambiguous: true,
+          readings: [weeklyCnbcReading({ priorClose })],
+        }),
+      (error) => {
+        assert.ok(error instanceof TypeError, `${label}: throws a TypeError`);
+        const message = String(error.message);
+        assert.match(message, /China 10-year yield/, `${label}: names the instrument`);
+        assert.match(message, /priorClose/, `${label}: names the field`);
+        assert.ok(message.length <= 200, `${label}: message bounded`);
+        return true;
+      },
+    );
+  }
+});
+
+test('weekly Conflict and Corroboration lines show a reading own prior close and the gate validates it (J1)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-desk-weekly-own-prior-'));
+  const check = (markdown) => {
+    const file = path.join(dir, '2026-12-13-weekly.md');
+    fs.writeFileSync(file, markdown, 'utf8');
+    return spawnSync(process.execPath, [CLI_PATH, '--check', file], { encoding: 'utf8' });
+  };
+  try {
+    const conflictArtifact = weeklyWithChinaRow({
+      ambiguous: true,
+      readings: [weeklyCnbcReading({ priorClose: WEEKLY_CNBC_PRIOR })],
+    });
+    const rendered = renderArtifact(conflictArtifact);
+    const conflictLine = rendered.markdown.split('\n').find((line) => /Conflict:/.test(line));
+    assert.ok(conflictLine, 'the weekly Conflict line renders');
+    assert.ok(
+      conflictLine.includes(
+        '1.539 (CNBC, as of 2026-12-11 17:47; prior close 1.506 CNBC, as of 2026-12-10 16:00)',
+      ),
+      `the weekly Conflict line shows the own prior close (saw ${conflictLine})`,
+    );
+    assert.ok(
+      rendered.html.includes('prior close 1.506 CNBC, as of 2026-12-10 16:00'),
+      'the weekly HTML Conflict entry shows the own prior close',
+    );
+    assert.equal(check(rendered.markdown).status, 0, 'the valid own-prior weekly passes the gate');
+
+    const corroborationArtifact = weeklyWithChinaRow({
+      ambiguous: false,
+      readings: [
+        weeklyCnbcReading({
+          value: 1.535,
+          priorClose: {
+            value: 1.53,
+            source: 'CNBC',
+            publicationTime: '2026-12-10T16:00:00+08:00',
+            asOf: '2026-12-10 16:00',
+          },
+        }),
+      ],
+    });
+    const corroborated = renderArtifact(corroborationArtifact);
+    const corroborationLine = corroborated.markdown
+      .split('\n')
+      .find((line) => /Corroboration:/.test(line));
+    assert.ok(corroborationLine, 'the weekly Corroboration line renders');
+    assert.ok(
+      corroborationLine.includes(
+        '1.535 (CNBC, as of 2026-12-11 17:47; prior close 1.53 CNBC, as of 2026-12-10 16:00)',
+      ),
+      `the weekly Corroboration line shows the own prior close (saw ${corroborationLine})`,
+    );
+    assert.equal(check(corroborated.markdown).status, 0, 'the valid own-prior weekly corroboration passes');
+
+    const lines = rendered.markdown.split('\n');
+    const lineAt = lines.findIndex((line) => /Conflict:/.test(line));
+    const conflictCellPiece =
+      '1.539 (CNBC, as of 2026-12-11 17:47; prior close 1.506 CNBC, as of 2026-12-10 16:00)';
+    for (const [label, replacement] of [
+      [
+        'missing prior source',
+        lines[lineAt].replace(
+          conflictCellPiece,
+          '1.539 (CNBC, as of 2026-12-11 17:47; prior close 1.506, as of 2026-12-10 16:00)',
+        ),
+      ],
+      [
+        'missing prior as-of',
+        lines[lineAt].replace(
+          conflictCellPiece,
+          '1.539 (CNBC, as of 2026-12-11 17:47; prior close 1.506 CNBC)',
+        ),
+      ],
+    ]) {
+      const next = [...lines];
+      next[lineAt] = replacement;
+      const out = check(next.join('\n'));
+      assert.equal(out.status, 1, `${label}: malformed own prior fails the weekly gate`);
+      assert.match(out.stdout, /weekly-conflict/, `${label}: reports weekly-conflict`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

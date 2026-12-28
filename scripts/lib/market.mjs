@@ -8,6 +8,11 @@
  */
 import { DOMAINS, TAPE_INSTRUMENTS } from './parameters.mjs';
 import { isRealSource } from './source.mjs';
+import {
+  movedForChange,
+  nativeChange,
+  ratioForChange,
+} from './tape-format.mjs';
 import { boundedValue, isTimestamp, toMillis } from './time.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -203,11 +208,6 @@ function requireFinite(value, label) {
 }
 
 
-function round(value, places = 6) {
-  const factor = 10 ** places;
-  return Math.round(value * factor) / factor;
-}
-
 function requireText(value, where, field) {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new TypeError(`${where}: ${field} must be non-empty text`);
@@ -220,6 +220,26 @@ function requireSource(value, where, field) {
     throw new TypeError(`${where}: ${field} must be a real source, not a placeholder`);
   }
   return value;
+}
+
+function requireReadingPriorClose(value, where, field) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(`${where}: ${field} must be an object`);
+  }
+  if (typeof value.value !== 'number' || !Number.isFinite(value.value)) {
+    throw new TypeError(`${where}: ${field}.value must be a finite number`);
+  }
+  const source = requireSource(value.source, where, `${field}.source`);
+  const publicationTime = requireText(value.publicationTime, where, `${field}.publicationTime`);
+  const asOf = requireText(value.asOf, where, `${field}.asOf`);
+  if (!isTimestamp(publicationTime)) {
+    throw new TypeError(`${where}: ${field}.publicationTime must be a valid timestamp`);
+  }
+  if (!isTimestamp(asOf)) {
+    throw new TypeError(`${where}: ${field}.asOf must be a valid timestamp`);
+  }
+  return Object.freeze({ value: value.value, source, publicationTime, asOf });
 }
 
 function requireReading(value, where, field) {
@@ -238,7 +258,18 @@ function requireReading(value, where, field) {
   if (!isTimestamp(asOf)) {
     throw new TypeError(`${where}: ${field}.asOf must be a valid timestamp`);
   }
-  return Object.freeze({ value: value.value, source, publicationTime, asOf });
+  const priorClose = requireReadingPriorClose(
+    value.priorClose,
+    where,
+    `${field}.priorClose`,
+  );
+  return Object.freeze({
+    value: value.value,
+    source,
+    publicationTime,
+    asOf,
+    ...(priorClose === null ? {} : { priorClose }),
+  });
 }
 
 function validateConflict(conflict, where) {
@@ -311,19 +342,15 @@ function tapeContext(
   };
 }
 
-function normalRangeMoved(change, normalRange) {
-  return normalRange > 0 ? Math.abs(change) > normalRange : Math.abs(change) > 0;
-}
-
-function normalRangeRatio(change, normalRange) {
-  return normalRange > 0 ? round(Math.abs(change) / normalRange, 3) : null;
-}
-
-function conflictMateriality({ conflict, value, priorClose, normalRange, where }) {
+function conflictMateriality({ conflict, instrument, value, priorClose, normalRange, where }) {
   if (conflict === null) return null;
-  const primaryMoved = normalRangeMoved(round(value - priorClose.value), normalRange);
+  const movedFor = (candidate, priorValue) =>
+    movedForChange(nativeChange(instrument, candidate, priorValue), normalRange);
+  const primaryMoved = movedFor(value, priorClose.value);
   const material = conflict.readings.some(
-    (reading) => normalRangeMoved(round(reading.value - priorClose.value), normalRange) !== primaryMoved,
+    (reading) =>
+      movedFor(reading.value, reading.priorClose ? reading.priorClose.value : priorClose.value) !==
+      primaryMoved,
   );
   if (material && conflict.ambiguous !== true) {
     throw new TypeError(
@@ -388,9 +415,10 @@ export function tapeRow({
       where,
     );
     const validatedConflict = validateConflict(conflict, where);
-    const change = round(value - context.priorClose.value);
+    const change = nativeChange(instrument, value, context.priorClose.value);
     conflictMateriality({
       conflict: validatedConflict,
+      instrument,
       value,
       priorClose: context.priorClose,
       normalRange: context.normalRange,
@@ -405,8 +433,8 @@ export function tapeRow({
       publicationTime,
       ...context,
       change,
-      normalRangeRatio: normalRangeRatio(change, context.normalRange),
-      moved: normalRangeMoved(change, context.normalRange),
+      normalRangeRatio: ratioForChange(change, context.normalRange),
+      moved: movedForChange(change, context.normalRange),
       conflict: validatedConflict,
       ambiguous: validatedConflict?.ambiguous === true,
     });
@@ -436,9 +464,10 @@ export function tapeRow({
       where,
     );
     const validatedConflict = validateConflict(conflict, where);
-    const change = round(lastClose - context.priorClose.value);
+    const change = nativeChange(instrument, lastClose, context.priorClose.value);
     conflictMateriality({
       conflict: validatedConflict,
+      instrument,
       value: lastClose,
       priorClose: context.priorClose,
       normalRange: context.normalRange,
@@ -455,8 +484,8 @@ export function tapeRow({
       mark: 'closed',
       ...context,
       change,
-      normalRangeRatio: normalRangeRatio(change, context.normalRange),
-      moved: normalRangeMoved(change, context.normalRange),
+      normalRangeRatio: ratioForChange(change, context.normalRange),
+      moved: movedForChange(change, context.normalRange),
       conflict: validatedConflict,
       ambiguous: validatedConflict?.ambiguous === true,
     });

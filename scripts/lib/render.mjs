@@ -8,9 +8,16 @@
  * network, no external asset and no I/O at render time.
  */
 import { DECLARED_TIME_ZONE, REQUIRED_SECTIONS, toDeclaredZone } from './contract.mjs';
-import { boundedValue, safeText } from './time.mjs';
+import { boundedValue, isTimestamp, safeText } from './time.mjs';
 import { TAPE_INSTRUMENTS } from './parameters.mjs';
 import { containsPlaceholderToken, isRealSource, policyRateHeadIssue } from './source.mjs';
+import {
+  formatChange,
+  formatNativeValue,
+  movedForChange,
+  nativeChange,
+  ratioForChange,
+} from './tape-format.mjs';
 
 const safeString = safeText;
 
@@ -311,6 +318,47 @@ function validateTapeConflict(conflict, where) {
     if (typeof reading.value !== 'number' || !Number.isFinite(reading.value)) {
       throw new TypeError(`${where}: ${field}.value must be a finite number`);
     }
+    let priorClose = null;
+    if (reading.priorClose !== undefined && reading.priorClose !== null) {
+      if (typeof reading.priorClose !== 'object' || Array.isArray(reading.priorClose)) {
+        throw new TypeError(`${where}: ${field}.priorClose must be an object`);
+      }
+      if (
+        typeof reading.priorClose.value !== 'number' ||
+        !Number.isFinite(reading.priorClose.value)
+      ) {
+        throw new TypeError(`${where}: ${field}.priorClose.value must be a finite number`);
+      }
+      const priorSource = requireSource(
+        reading.priorClose.source,
+        where,
+        `${field}.priorClose.source`,
+      );
+      const priorPublicationTime = requireContextText(
+        reading.priorClose.publicationTime,
+        where,
+        `${field}.priorClose.publicationTime`,
+      );
+      const priorAsOf = requireContextText(
+        reading.priorClose.asOf,
+        where,
+        `${field}.priorClose.asOf`,
+      );
+      if (!isTimestamp(priorPublicationTime)) {
+        throw new TypeError(
+          `${where}: ${field}.priorClose.publicationTime must be a valid timestamp`,
+        );
+      }
+      if (!isTimestamp(priorAsOf)) {
+        throw new TypeError(`${where}: ${field}.priorClose.asOf must be a valid timestamp`);
+      }
+      priorClose = {
+        value: reading.priorClose.value,
+        source: priorSource,
+        publicationTime: priorPublicationTime,
+        asOf: priorAsOf,
+      };
+    }
     return {
       value: reading.value,
       source: requireSource(reading.source, where, `${field}.source`),
@@ -320,6 +368,7 @@ function validateTapeConflict(conflict, where) {
         `${field}.publicationTime`,
       ),
       asOf: requireContextText(reading.asOf, where, `${field}.asOf`),
+      ...(priorClose === null ? {} : { priorClose }),
     };
   });
   return { ambiguous: conflict.ambiguous, readings };
@@ -384,15 +433,13 @@ function buildDailyTapeRow(row, index) {
   if (priorSeries !== series) {
     throw new TypeError(`${where}: priorClose.series must be the same named series as the quote`);
   }
-  const change = renderRound(row.value - prior.value);
+  const change = nativeChange(name, row.value, prior.value);
   // A zero normal range (flat series) has no ratio; the moved flag compares
   // the change against zero (ADV-5).
-  const ratio =
-    row.normalRange > 0 ? renderRound(Math.abs(change) / row.normalRange, 3) : null;
-  const moved = row.normalRange > 0 ? Math.abs(change) > row.normalRange : Math.abs(change) > 0;
-  const changeText =
-    change === 0 ? '0.00' : `${change > 0 ? '+' : ''}${change.toFixed(2)}`;
-  const priorText = `${showValue(prior.value)} — ${display(priorSource)}, published ${boundedLabel(priorPublication, 40)}, as of ${boundedLabel(priorAsOf, 40)}`;
+  const ratio = ratioForChange(change, row.normalRange);
+  const moved = movedForChange(change, row.normalRange);
+  const changeText = formatChange(name, change);
+  const priorText = `${formatNativeValue(name, prior.value)} — ${display(priorSource)}, published ${boundedLabel(priorPublication, 40)}, as of ${boundedLabel(priorAsOf, 40)}`;
   const ratioText = `${ratio === null ? '—' : showValue(ratio)} — ${moved ? 'moved' : 'not moved'}`;
   const barText = `${showValue(row.normalRange)} — ${display(series)} — ${display(normalRangeSource)}, published ${boundedLabel(normalRangePublication, 40)}, as of ${boundedLabel(normalRangeAsOf, 40)}`;
   return {
@@ -405,7 +452,7 @@ function buildDailyTapeRow(row, index) {
     cells: [
       name,
       status,
-      showValue(row.value),
+      formatNativeValue(name, row.value),
       changeText,
       priorText,
       ratioText,
@@ -425,16 +472,37 @@ function boundedLabel(value, limit = 40) {
   return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit)}...`;
 }
 
+/**
+ * One daily conflict/corroboration reading piece. When the reading carries its
+ * own prior close, its value, source and as-of are shown inside the same
+ * attribution parenthesis: `<value> (<source>, as of <asOf>; prior close
+ * <priorValue> <priorSource>, as of <priorAsOf>)` (J1).
+ */
+function dailyReadingPieceMarkdown(reading) {
+  const prior = reading.priorClose;
+  const ownPrior =
+    prior === null || prior === undefined
+      ? ''
+      : `; prior close ${showValue(prior.value)} ${labelText(boundedLabel(prior.source))}, as of ${labelText(boundedLabel(prior.asOf))}`;
+  return `${showValue(reading.value)} (${labelText(boundedLabel(reading.source))}, as of ${labelText(boundedLabel(reading.asOf))}${ownPrior})`;
+}
+
+function dailyReadingPieceHtml(reading) {
+  const prior = reading.priorClose;
+  const ownPrior =
+    prior === null || prior === undefined
+      ? ''
+      : `; prior close ${escapeHtml(showValue(prior.value))} ${escapeHtml(boundedLabel(prior.source))}, as of ${escapeHtml(boundedLabel(prior.asOf))}`;
+  return `${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source))}, as of ${escapeHtml(boundedLabel(reading.asOf))}${ownPrior})`;
+}
+
 function conflictMarkdownLines(tapeDisplay) {
   const lines = [];
   for (const entry of tapeDisplay) {
     if (entry.conflict === null) continue;
     if (entry.conflict.ambiguous) {
       const readings = entry.conflict.readings
-        .map(
-          (reading) =>
-            `${showValue(reading.value)} (${labelText(boundedLabel(reading.source))}, as of ${labelText(boundedLabel(reading.asOf))})`,
-        )
+        .map((reading) => dailyReadingPieceMarkdown(reading))
         .join(' vs ');
       lines.push(
         `- Conflict: ${labelText(boundedLabel(entry.instrument))} — primary ${showValue(entry.value)} (${labelText(boundedLabel(entry.source ?? '—'))}, as of ${labelText(boundedLabel(entry.asOf ?? '—'))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
@@ -442,7 +510,7 @@ function conflictMarkdownLines(tapeDisplay) {
     } else {
       for (const reading of entry.conflict.readings) {
         lines.push(
-          `- Corroboration: ${labelText(boundedLabel(entry.instrument))} — ${showValue(reading.value)} (${labelText(boundedLabel(reading.source))}, as of ${labelText(boundedLabel(reading.asOf))}); the other reading does not change qualification.`,
+          `- Corroboration: ${labelText(boundedLabel(entry.instrument))} — ${dailyReadingPieceMarkdown(reading)}; the other reading does not change qualification.`,
         );
       }
     }
@@ -456,10 +524,7 @@ function conflictHtml(tapeDisplay) {
     if (entry.conflict === null) continue;
     if (entry.conflict.ambiguous) {
       const readings = entry.conflict.readings
-        .map(
-          (reading) =>
-            `${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source))}, as of ${escapeHtml(boundedLabel(reading.asOf))})`,
-        )
+        .map((reading) => dailyReadingPieceHtml(reading))
         .join(' vs ');
       items.push(
         `Conflict: ${escapeHtml(boundedLabel(entry.instrument))} — primary ${escapeHtml(showValue(entry.value))} (${escapeHtml(boundedLabel(entry.source ?? '—'))}, as of ${escapeHtml(boundedLabel(entry.asOf ?? '—'))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
@@ -467,7 +532,7 @@ function conflictHtml(tapeDisplay) {
     } else {
       for (const reading of entry.conflict.readings) {
         items.push(
-          `Corroboration: ${escapeHtml(boundedLabel(entry.instrument))} — ${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source))}, as of ${escapeHtml(boundedLabel(reading.asOf))}); the other reading does not change qualification.`,
+          `Corroboration: ${escapeHtml(boundedLabel(entry.instrument))} — ${dailyReadingPieceHtml(reading)}; the other reading does not change qualification.`,
         );
       }
     }
@@ -1456,16 +1521,22 @@ function weeklyPriorCloseMarkdownText(prior) {
   return `prior close ${showValue(entry.value)} (${labelText(boundedLabel(entry.source ?? '—', 120))}, published ${labelText(boundedLabel(entry.publicationTime ?? '—', 40))}, as of ${labelText(boundedLabel(entry.asOf ?? '—', 40))})`;
 }
 
+function weeklyReadingPieceMarkdown(reading) {
+  const prior = reading.priorClose;
+  const ownPrior =
+    prior === null || prior === undefined
+      ? ''
+      : `; prior close ${showValue(prior.value)} ${labelText(boundedLabel(prior.source, 120))}, as of ${labelText(boundedLabel(prior.asOf, 40))}`;
+  return `${showValue(reading.value)} (${labelText(boundedLabel(reading.source, 120))}, as of ${labelText(boundedLabel(reading.asOf, 40))}${ownPrior})`;
+}
+
 function weeklyConflictMarkdownLines(section) {
   const lines = [];
   for (const entry of weeklyConflictEntries(section)) {
     const priorText = weeklyPriorCloseMarkdownText(entry.priorClose);
     if (entry.ambiguous) {
       const readings = entry.readings
-        .map(
-          (reading) =>
-            `${showValue(reading.value)} (${labelText(boundedLabel(reading.source, 120))}, as of ${labelText(boundedLabel(reading.asOf, 40))})`,
-        )
+        .map((reading) => weeklyReadingPieceMarkdown(reading))
         .join(' vs ');
       lines.push(
         `- Conflict: ${labelText(boundedLabel(entry.instrument, 120))} — ${priorText} — primary ${showValue(entry.value)} (${labelText(boundedLabel(entry.source ?? '—', 120))}, as of ${labelText(boundedLabel(entry.asOf ?? '—', 40))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
@@ -1473,7 +1544,7 @@ function weeklyConflictMarkdownLines(section) {
     } else {
       for (const reading of entry.readings) {
         lines.push(
-          `- Corroboration: ${labelText(boundedLabel(entry.instrument, 120))} — ${priorText} — ${showValue(reading.value)} (${labelText(boundedLabel(reading.source, 120))}, as of ${labelText(boundedLabel(reading.asOf, 40))}); the other reading does not change qualification.`,
+          `- Corroboration: ${labelText(boundedLabel(entry.instrument, 120))} — ${priorText} — ${weeklyReadingPieceMarkdown(reading)}; the other reading does not change qualification.`,
         );
       }
     }
@@ -1486,16 +1557,22 @@ function weeklyPriorCloseHtmlText(prior) {
   return `prior close ${escapeHtml(showValue(entry.value))} (${escapeHtml(boundedLabel(entry.source ?? '—', 120))}, published ${escapeHtml(boundedLabel(entry.publicationTime ?? '—', 40))}, as of ${escapeHtml(boundedLabel(entry.asOf ?? '—', 40))})`;
 }
 
+function weeklyReadingPieceHtml(reading) {
+  const prior = reading.priorClose;
+  const ownPrior =
+    prior === null || prior === undefined
+      ? ''
+      : `; prior close ${escapeHtml(showValue(prior.value))} ${escapeHtml(boundedLabel(prior.source, 120))}, as of ${escapeHtml(boundedLabel(prior.asOf, 40))}`;
+  return `${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source, 120))}, as of ${escapeHtml(boundedLabel(reading.asOf, 40))}${ownPrior})`;
+}
+
 function weeklyConflictHtml(section) {
   const items = [];
   for (const entry of weeklyConflictEntries(section)) {
     const priorText = weeklyPriorCloseHtmlText(entry.priorClose);
     if (entry.ambiguous) {
       const readings = entry.readings
-        .map(
-          (reading) =>
-            `${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source, 120))}, as of ${escapeHtml(boundedLabel(reading.asOf, 40))})`,
-        )
+        .map((reading) => weeklyReadingPieceHtml(reading))
         .join(' vs ');
       items.push(
         `Conflict: ${escapeHtml(boundedLabel(entry.instrument, 120))} — ${priorText} — primary ${escapeHtml(showValue(entry.value))} (${escapeHtml(boundedLabel(entry.source ?? '—', 120))}, as of ${escapeHtml(boundedLabel(entry.asOf ?? '—', 40))}) vs ${readings}; marked ambiguous and held out from selection until resolved.`,
@@ -1503,7 +1580,7 @@ function weeklyConflictHtml(section) {
     } else {
       for (const reading of entry.readings) {
         items.push(
-          `Corroboration: ${escapeHtml(boundedLabel(entry.instrument, 120))} — ${priorText} — ${escapeHtml(showValue(reading.value))} (${escapeHtml(boundedLabel(reading.source, 120))}, as of ${escapeHtml(boundedLabel(reading.asOf, 40))}); the other reading does not change qualification.`,
+          `Corroboration: ${escapeHtml(boundedLabel(entry.instrument, 120))} — ${priorText} — ${weeklyReadingPieceHtml(reading)}; the other reading does not change qualification.`,
         );
       }
     }

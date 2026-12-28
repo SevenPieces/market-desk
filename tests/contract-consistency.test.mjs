@@ -260,3 +260,47 @@ test('the domain set is stated fixed for this revision, and adding one needs a d
   );
   assert.ok(designRevision, 'adding a domain is stated to require a design revision');
 });
+
+test('the docs state the instrument-native tape display precision and per-reading prior-close materiality (H1, J1)', () => {
+  const parameters = read('../reference/parameters.md');
+  assert.match(parameters, /basis points?/i, 'parameters.md states yield changes in basis points');
+  assert.match(parameters, /display precision/i, 'parameters.md carries a display precision rule');
+  assert.match(parameters, /native precision/i, 'parameters.md states native precision');
+  for (const precision of [/\b2 decimals?\b/i, /\b3 decimals?\b/i, /\b4 decimals?\b/i]) {
+    assert.match(parameters, precision, 'parameters.md states the native decimal places');
+  }
+  for (const yieldName of ['US 10-year yield', 'China 10-year yield', 'German 10-year yield']) {
+    assert.ok(parameters.includes(yieldName), `parameters.md names ${yieldName}`);
+  }
+  assert.match(
+    parameters,
+    /(rounded native change|rounded change)[^.]{0,200}(ratio|moved)|(ratio|moved)[^.]{0,200}(rounded native change|rounded change)/i,
+    'parameters.md derives ratio and moved from the rounded native change',
+  );
+  assert.match(
+    parameters,
+    /own prior close|its own prior close|reading[^.]{0,80}prior close/i,
+    'parameters.md states the per-reading prior close for conflict materiality',
+  );
+
+  const output = read('../reference/output-contract.md');
+  const operations = read('../reference/operations.md');
+  const skill = read('../SKILL.md');
+  for (const [name, text] of [
+    ['output-contract.md', output],
+    ['operations.md', operations],
+    ['SKILL.md', skill],
+  ]) {
+    assert.match(text, /basis points/i, `${name}: states yield changes in basis points`);
+    assert.match(
+      text,
+      /(rounded native change|native precision|rounded change)/i,
+      `${name}: states the rounded native change basis`,
+    );
+    assert.match(
+      text,
+      /own prior close|its own prior close|reading's own prior close/i,
+      `${name}: states a reading's own prior close`,
+    );
+  }
+});

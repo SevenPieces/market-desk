@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import { REQUIRED_SECTIONS } from './lib/contract.mjs';
 import { TAPE_INSTRUMENTS } from './lib/parameters.mjs';
 import { containsPlaceholderToken, isPlaceholderText, isRealSource, policyRateHeadIssue } from './lib/source.mjs';
+import { movedForChange, parseDisplayedChange } from './lib/tape-format.mjs';
 import { isTimestamp, toMillis } from './lib/time.mjs';
 
 const DAILY_SECTIONS = REQUIRED_SECTIONS.daily;
@@ -301,20 +302,8 @@ function isValidItemContextLine(line) {
   return false;
 }
 
-function isSignedChangeCell(cell) {
-  const text = String(cell ?? '').trim();
-  if (/^[+-]/.test(text) && parseSignedNumber(text) !== null) return true;
-  return /^0(?:\.0+)?$/.test(text);
-}
-
-/** One conflict side: `<numeric value> (<non-placeholder source>, as of <valid time>)`. */
-function conflictPieceValid(piece) {
-  const text = piece.trim();
-  const open = text.indexOf(' (');
-  if (open < 0 || !text.endsWith(')')) return false;
-  const value = text.slice(0, open).trim();
-  if (!isNumericText(value)) return false;
-  const attributes = text.slice(open + 2, -1);
+/** `<non-placeholder source>, as of <valid time>` inside a reading piece. */
+function conflictAttributionValid(attributes) {
   const asOfAt = attributes.lastIndexOf(', as of ');
   if (asOfAt < 0) return false;
   const source = attributes.slice(0, asOfAt).trim();
@@ -323,6 +312,42 @@ function conflictPieceValid(piece) {
   if (source.includes(', as of ') || source.includes(') vs ')) return false;
   const asOf = attributes.slice(asOfAt + 8).trim();
   return !isPlaceholderSource(source) && isTimestampCell(asOf);
+}
+
+/** `<prior value> <non-placeholder source>, as of <valid time>` (J1). */
+function ownPriorAttributionValid(prior) {
+  const asOfAt = prior.lastIndexOf(', as of ');
+  if (asOfAt < 0) return false;
+  const asOf = prior.slice(asOfAt + 8).trim();
+  if (!isTimestampCell(asOf)) return false;
+  const before = prior.slice(0, asOfAt).trim();
+  const match = /^(\S+)\s+(\S.*)$/.exec(before);
+  if (match === null) return false;
+  const valueToken = match[1];
+  const source = match[2].trim();
+  if (!isNumericText(valueToken) || parseSignedNumber(valueToken) === null) return false;
+  if (source.includes(', as of ') || source.includes(') vs ')) return false;
+  return !isPlaceholderSource(source);
+}
+
+/**
+ * One conflict side: `<numeric value> (<non-placeholder source>, as of
+ * <valid time>)`, optionally followed inside the parenthesis by
+ * `; prior close <prior value> <prior source>, as of <prior valid time>` (J1).
+ */
+function conflictPieceValid(piece) {
+  const text = piece.trim();
+  const open = text.indexOf(' (');
+  if (open < 0 || !text.endsWith(')')) return false;
+  const value = text.slice(0, open).trim();
+  if (!isNumericText(value)) return false;
+  const attributes = text.slice(open + 2, -1);
+  const ownPriorMarker = '; prior close ';
+  const ownPriorAt = attributes.lastIndexOf(ownPriorMarker);
+  if (ownPriorAt < 0) return conflictAttributionValid(attributes);
+  const main = attributes.slice(0, ownPriorAt);
+  const prior = attributes.slice(ownPriorAt + ownPriorMarker.length);
+  return conflictAttributionValid(main) && ownPriorAttributionValid(prior);
 }
 
 function stripStructuralTail(text) {
@@ -677,11 +702,20 @@ function checkFigures(lines) {
       continue;
     }
     const validateComparisonCells = comparisonColumns.length > 0;
-    const comparisonCellValid = (index, trimmed) => {
+    const comparisonCellValid = (index, trimmed, firstCell = '') => {
       if (trimmed === '' || /^[—–-]+$/.test(trimmed)) return true;
       const percentNumeric = trimmed.endsWith('%') && isNumericText(trimmed.slice(0, -1).trim());
       if (isNumericText(trimmed) || percentNumeric) return true;
       const header = headerCells[index] ?? '';
+      // A daily tape row's change cell is formatted per instrument (basis
+      // points for yields, signed native precision otherwise).
+      if (
+        /^change(?:\b|\s|\(|$)/i.test(header.trim()) &&
+        TAPE_INSTRUMENTS.includes(String(firstCell ?? '').trim()) &&
+        parseDisplayedChange(String(firstCell ?? '').trim(), trimmed).ok
+      ) {
+        return true;
+      }
       if (/^previous(?:\b|\s|\(|%|$)/i.test(header) && parsePreviousCell(trimmed)) return true;
       return false;
     };
@@ -705,7 +739,7 @@ function checkFigures(lines) {
         }
         for (let position = 0; position < comparisonColumns.length; position += 1) {
           const index = comparisonColumns[position];
-          if (!comparisonCellValid(index, trimmedCells[position])) return true;
+          if (!comparisonCellValid(index, trimmedCells[position], cells[0])) return true;
         }
       }
       return false;
@@ -961,7 +995,7 @@ function checkFigures(lines) {
       let asOfBad = false;
       if (validateComparisonCells) {
         for (const index of comparisonColumns) {
-          if (!comparisonCellValid(index, cellText(index))) valueBad = true;
+          if (!comparisonCellValid(index, cellText(index), cellText(0))) valueBad = true;
         }
       }
       for (const index of valueColumns) {
@@ -1293,8 +1327,14 @@ function checkDailyStructure(lines, cadence, sections) {
       // Open and closed rows state their reference context with the derived
       // change, ratio/moved flag, prior close and normal-range bar, each
       // carrying its attribution (FR-4, D7, ADV-6/7).
-      if (changeAt >= 0 && !isSignedChangeCell(cells[changeAt] ?? '')) {
-        problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:change)`);
+      let changeNumber = null;
+      if (changeAt >= 0) {
+        const parsedChange = parseDisplayedChange(name, cells[changeAt] ?? '');
+        if (parsedChange.ok) {
+          changeNumber = parsedChange.native;
+        } else if (parsedChange.reason !== 'unknown-instrument') {
+          problems.push(`daily-tape-context (${boundedDiagnostic(name || 'row')}:change)`);
+        }
       }
       const priorCell = priorAt >= 0 ? (cells[priorAt] ?? '') : '';
       const barCell = barAt >= 0 ? (cells[barAt] ?? '') : '';
@@ -1313,8 +1353,6 @@ function checkDailyStructure(lines, cadence, sections) {
         const barSeparator = barText.indexOf(' — ');
         const barRange =
           barSeparator < 0 ? null : parseSignedNumber(barText.slice(0, barSeparator).trim());
-        const changeNumber =
-          changeAt >= 0 ? parseSignedNumber(cells[changeAt] ?? '') : null;
         let ratioValid = false;
         if (
           barRange !== null &&
@@ -1324,7 +1362,7 @@ function checkDailyStructure(lines, cadence, sections) {
           (movedPart === 'moved' || movedPart === 'not moved')
         ) {
           const absoluteChange = Math.abs(changeNumber);
-          const expectedMoved = barRange > 0 ? absoluteChange > barRange : absoluteChange > 0;
+          const expectedMoved = movedForChange(changeNumber, barRange);
           const movedMatches = (movedPart === 'moved') === expectedMoved;
           if (barRange > 0) {
             const ratioNumber =

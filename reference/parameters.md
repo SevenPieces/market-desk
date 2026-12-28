@@ -29,6 +29,19 @@ The market summary covers the twenty tape instruments of 9.8, in this order:
 
 A market measure is a tape instrument in the tape above or a proxy index from the proxy set under FR-26.
 
+## Display precision
+
+Display precision is the number of decimals shown for a quoted figure and its derived change, in the instrument's native unit (native precision):
+
+| Instruments | Native decimals | Change cell |
+|---|---|---|
+| S&P 500, Nasdaq 100, STOXX 600, Nikkei 225, Hang Seng, CSI 300, Shanghai Composite, Shenzhen Component, Brent, gold, Fed funds target upper bound, ECB deposit rate, PBoC seven-day reverse repo | 2 decimals | signed change at native precision |
+| US 10-year yield, China 10-year yield, German 10-year yield | 4 decimals (percentage points) | basis points, 2 decimals, ` bp` suffix (`+3.10 bp`) |
+| US dollar index | 3 decimals | signed change at native precision |
+| USD/JPY, USD/CNH, copper | 4 decimals | signed change at native precision |
+
+The change cell shows the signed change at native precision for every non-yield instrument (`+23.45`, `-0.0012`, `+0.1015`, `0.0000`); zero carries no sign. For the three 10-year yields the change cell is shown in basis points with two decimals and a ` bp` suffix (`+3.10 bp`, `-0.50 bp`, `0.00 bp`), where 1 basis point is 0.01 percentage point and the basis points derive from the native change rounded to 0.0001 percentage points (0.01 bp). The change is rounded to the instrument's native precision first; the normal-range ratio (three decimals, `—` when the normal range is zero) and the moved flag (`|rounded native change| > normal range`, or `> 0` when the range is zero) are derived from that same rounded native change the change cell displays. Displayed value and prior-close numeric tokens use the same native precision, so the displayed inputs stay consistent with the change. The gate parses the displayed change cell per instrument: a yield row requires the ` bp` form, a non-yield row rejects `bp`, and the ratio must be within 0.002 of the displayed change's native magnitude over the bar range, with the moved flag recomputed from the displayed change.
+
 ## Domains
 
 Coverage is the seven domains of 9.8, in this order:
@@ -64,6 +77,10 @@ Large move: a close-to-close change of at least 2 standard deviations of daily c
 ## Normal range
 
 Normal range: the width of the middle 50 per cent of the preceding 60 daily close-to-close changes, in the instrument's native unit; an absolute change exceeding that width is what qualifies an item.
+
+## Conflicting market-data quotes
+
+A conflict reading may carry its own prior close as an optional `priorClose` object `{ value, source, publicationTime, asOf }` (finite value, real non-placeholder source, valid publication and as-of times). Conflict materiality compares the primary's moved status with each reading's moved status using that reading's own `priorClose.value` when present and the row prior close otherwise, with the same instrument-native change rounding and moved derivation as the row (and the daily normal-range rule for the covered day in the weekly comparison). Materiality is symmetric: a material conflict must be marked ambiguous and is held out of selection, and a non-material conflict must not be marked ambiguous (it is corroboration). The Conflict and Corroboration lines show a reading's own prior close when present, with its value, source and as-of time.
 
 ## Base rate
 
